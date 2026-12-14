@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
             granted = hasAccess()
-            if (granted) vm.refresh()
+            if (granted) vm.refresh(force = true)
         }
 
     private fun ok(permission: String) =
