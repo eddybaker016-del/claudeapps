@@ -1,6 +1,7 @@
 package com.example.photos
 
 import android.net.Uri
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
@@ -28,6 +29,7 @@ private const val DOUBLE_TAP_ZOOM = 2.5f
  * to zoom in or back out. While it is zoomed, [onZoomed] reports true so the viewer
  * stops swiping to the next photo.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ZoomableImage(
     uri: Uri,
