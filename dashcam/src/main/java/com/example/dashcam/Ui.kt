@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 
 package com.example.dashcam
 
@@ -20,11 +20,14 @@ import android.view.SurfaceView
 import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +53,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.LockOpen
@@ -61,6 +65,7 @@ import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -487,6 +492,17 @@ private fun VideosScreen(rec: RecState) {
         rec.previews.keys.mapNotNull { f -> clips.filter { !it.locked && it.name.endsWith("_${f.tag}.mp4") }.maxByOrNull { it.name }?.name }.toSet()
     } else emptySet()
     var playing by remember { mutableStateOf<Clip?>(null) }
+    // Paths of the videos picked for deleting. Press and hold a video to start picking.
+    var selected by remember { mutableStateOf(emptySet<String>()) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val selecting = selected.isNotEmpty()
+    // Forget picks that no longer exist (deleted, or replaced by loop recording).
+    LaunchedEffect(clips) {
+        val paths = clips.map { it.file.path }.toSet()
+        selected = selected.filter { it in paths }.toSet()
+    }
+    BackHandler(enabled = selecting) { selected = emptySet() }
 
     if (clips.isEmpty()) {
         Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
@@ -494,35 +510,94 @@ private fun VideosScreen(rec: RecState) {
         }
         return
     }
-    LazyColumn(Modifier.fillMaxSize()) {
-        item {
-            Text(
-                "${clips.size} videos · ${Clips.formatSize(clips.sumOf { it.size })} · stored privately in the app",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(16.dp),
-            )
-        }
-        items(clips, key = { it.file.path }) { clip ->
-            val inProgress = clip.name in busy
+    val pickable = clips.filter { it.name !in busy }
+    Column(Modifier.fillMaxSize()) {
+        if (selecting) {
             Row(
-                Modifier.fillMaxWidth()
-                    .clickable(enabled = !inProgress) { playing = clip }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Thumb(clip.file, inProgress)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(title(clip), style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        if (inProgress) "Recording now" else "${Clips.formatSize(clip.size)}${durationText(clip.file)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (inProgress) Color(0xFFFF6B5E) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                    )
-                }
-                if (clip.locked) Icon(Icons.Filled.Lock, "Locked", tint = MaterialTheme.colorScheme.primary)
+                IconButton({ selected = emptySet() }) { Icon(Icons.Outlined.Close, "Cancel selection") }
+                Text("${selected.size} selected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton({
+                    selected = if (selected.size == pickable.size) emptySet() else pickable.map { it.file.path }.toSet()
+                }) { Text(if (selected.size == pickable.size) "Select none" else "Select all") }
+                IconButton({ confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete selected") }
             }
         }
+        LazyColumn(Modifier.fillMaxSize()) {
+            item {
+                Text(
+                    if (selecting) "Tap videos to add or remove them."
+                    else "${clips.size} videos · ${Clips.formatSize(clips.sumOf { it.size })} · press and hold to select several",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+            items(clips, key = { it.file.path }) { clip ->
+                val inProgress = clip.name in busy
+                val path = clip.file.path
+                val isPicked = path in selected
+                fun toggle() {
+                    selected = if (isPicked) selected - path else selected + path
+                }
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(if (isPicked) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .combinedClickable(
+                            enabled = !inProgress,
+                            onClick = { if (selecting) toggle() else playing = clip },
+                            onLongClick = { toggle() },
+                        )
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (selecting) {
+                        Checkbox(checked = isPicked, onCheckedChange = { toggle() }, enabled = !inProgress)
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Thumb(clip.file, inProgress)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(title(clip), style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (inProgress) "Recording now" else "${Clips.formatSize(clip.size)}${durationText(clip.file)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (inProgress) Color(0xFFFF6B5E) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                        )
+                    }
+                    if (clip.locked) Icon(Icons.Filled.Lock, "Locked", tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        val picked = clips.filter { it.file.path in selected }
+        val lockedCount = picked.count { it.locked }
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(if (picked.size == 1) "Delete this video?" else "Delete ${picked.size} videos?") },
+            text = {
+                Text(
+                    "They're deleted from the app for good (${Clips.formatSize(picked.sumOf { it.size })})." +
+                        if (lockedCount > 0) " $lockedCount of them ${if (lockedCount == 1) "is" else "are"} locked." else "",
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    confirmDelete = false
+                    scope.launch {
+                        val failed = withContext(Dispatchers.IO) { picked.count { !it.file.delete() } }
+                        selected = emptySet()
+                        RecorderService.clipsChanged()
+                        refresh++
+                        if (failed > 0) Toast.makeText(ctx, "Couldn't delete $failed videos", Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton({ confirmDelete = false }) { Text("Cancel") } },
+        )
     }
 
     playing?.let { clip ->
