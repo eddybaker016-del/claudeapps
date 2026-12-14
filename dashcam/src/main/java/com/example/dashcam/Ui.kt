@@ -1,0 +1,742 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+
+package com.example.dashcam
+
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import android.util.LruCache
+import android.util.Size
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.widget.MediaController
+import android.widget.Toast
+import android.widget.VideoView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+@Composable
+fun DashcamApp() {
+    var tab by remember { mutableIntStateOf(0) }
+    var showUpdates by remember { mutableStateOf(false) }
+    val rec by RecorderService.state.collectAsState()
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Dashcam") },
+                actions = {
+                    IconButton({ showUpdates = true }) { Icon(Icons.Outlined.SystemUpdate, "App updates") }
+                },
+            )
+        },
+        bottomBar = {
+            NavigationBar {
+                NavigationBarItem(
+                    selected = tab == 0,
+                    onClick = { tab = 0 },
+                    icon = { Icon(Icons.Outlined.Videocam, null) },
+                    label = { Text("Record") },
+                )
+                NavigationBarItem(
+                    selected = tab == 1,
+                    onClick = { tab = 1 },
+                    icon = { Icon(Icons.Outlined.VideoLibrary, null) },
+                    label = { Text("Videos") },
+                )
+            }
+        },
+    ) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            if (tab == 0) RecordScreen(rec) else VideosScreen(rec)
+        }
+    }
+
+    if (showUpdates) UpdateDialog { showUpdates = false }
+}
+
+// ---------------------------------------------------------------- Record
+
+@Composable
+private fun RecordScreen(rec: RecState) {
+    val ctx = LocalContext.current
+    var settings by remember { mutableStateOf(Prefs.load(ctx)) }
+    fun change(s: RecordSettings) {
+        settings = s
+        Prefs.save(ctx, s)
+    }
+
+    val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        if (granted(ctx, Manifest.permission.CAMERA)) {
+            RecorderService.start(ctx)
+        } else {
+            Toast.makeText(ctx, "Dashcam needs the camera to record", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    fun startRecording() {
+        val needed = buildList {
+            add(Manifest.permission.CAMERA)
+            if (settings.sound) add(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+        }.filterNot { granted(ctx, it) }
+        if (needed.isEmpty()) RecorderService.start(ctx) else permissions.launch(needed.toTypedArray())
+    }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        PreviewArea(rec)
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RecordButton(rec.recording, onStart = ::startRecording, onStop = { RecorderService.stop(ctx) })
+            Spacer(Modifier.width(16.dp))
+            Column {
+                if (rec.recording) {
+                    Timer(rec.startedAt)
+                    Text("Keeps filming with the screen off or the app closed. Stop here or from the notification.",
+                        style = MaterialTheme.typography.bodySmall)
+                } else {
+                    Text("Ready", style = MaterialTheme.typography.titleLarge)
+                    Text("Footage is saved privately inside the app.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        rec.message?.let { msg ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(msg, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    TextButton({ RecorderService.clearMessage() }) { Text("OK") }
+                }
+            }
+        }
+
+        val locked = rec.recording
+        if (locked) Text("Settings apply to the next recording.", style = MaterialTheme.typography.bodySmall)
+
+        Section("Camera") {
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                CameraMode.entries.forEachIndexed { i, m ->
+                    SegmentedButton(
+                        selected = settings.mode == m,
+                        onClick = { change(settings.copy(mode = m)) },
+                        shape = SegmentedButtonDefaults.itemShape(i, CameraMode.entries.size),
+                        enabled = !locked,
+                    ) { Text(m.label) }
+                }
+            }
+            if (settings.mode == CameraMode.DUAL) {
+                Text(
+                    "Films the road and your face at the same time, as two separate videos, up to 720p each. Not every phone can run both cameras at once; if yours can't, it records with the back camera.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+
+        Section("Quality") {
+            val cams = if (settings.mode == CameraMode.DUAL) 2 else 1
+            Quality.entries.forEach { q ->
+                val hevc = remember(q) { Codecs.hevcSupported(q.width, q.height) }
+                Row(
+                    Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .selectable(selected = settings.quality == q, enabled = !locked) { change(settings.copy(quality = q)) }
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = settings.quality == q, onClick = null, enabled = !locked)
+                    Spacer(Modifier.width(8.dp))
+                    Column {
+                        Text(q.label, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${q.summary} · about ${q.mbPerMinute(hevc) * cams} MB per minute",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        }
+
+        Section("Loop recording") {
+            SwitchRow(
+                "Replace the oldest clips when full",
+                "Clips you lock are never replaced.",
+                settings.loop,
+                enabled = !locked,
+            ) { change(settings.copy(loop = it)) }
+            Text("Clip length", style = MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Prefs.SEGMENT_CHOICES.forEach { m ->
+                    FilterChip(
+                        selected = settings.segmentMinutes == m,
+                        onClick = { change(settings.copy(segmentMinutes = m)) },
+                        label = { Text("$m min") },
+                        enabled = !locked,
+                    )
+                }
+            }
+            if (settings.loop) {
+                Text("Space for videos", style = MaterialTheme.typography.labelLarge)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Prefs.LIMIT_CHOICES.forEach { gb ->
+                        FilterChip(
+                            selected = settings.limitGb == gb,
+                            onClick = { change(settings.copy(limitGb = gb)) },
+                            label = { Text("$gb GB") },
+                            enabled = !locked,
+                        )
+                    }
+                }
+            }
+        }
+
+        Section("Sound") {
+            SwitchRow("Record sound", "Uses the microphone.", settings.sound, enabled = !locked) {
+                change(settings.copy(sound = it))
+            }
+        }
+
+        StorageInfo(rec.clipsVersion)
+        BatteryTip()
+    }
+}
+
+private fun granted(ctx: Context, p: String) =
+    ContextCompat.checkSelfPermission(ctx, p) == PackageManager.PERMISSION_GRANTED
+
+@Composable
+private fun Section(title: String, content: @Composable () -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
+    }
+}
+
+@Composable
+private fun RecordButton(recording: Boolean, onStart: () -> Unit, onStop: () -> Unit) {
+    Box(
+        Modifier.size(80.dp).clip(CircleShape)
+            .background(if (recording) Color(0xFF3A3F45) else Color(0xFFE53935))
+            .clickable { if (recording) onStop() else onStart() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            if (recording) Icons.Filled.Stop else Icons.Filled.FiberManualRecord,
+            if (recording) "Stop recording" else "Start recording",
+            tint = Color.White,
+            modifier = Modifier.size(40.dp),
+        )
+    }
+}
+
+@Composable
+private fun Timer(startedAt: Long) {
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(startedAt) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(500)
+        }
+    }
+    val sec = ((now - startedAt) / 1000).coerceAtLeast(0)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(12.dp).clip(CircleShape).background(Color(0xFFE53935)))
+        Spacer(Modifier.width(8.dp))
+        Text(
+            String.format(Locale.US, "%d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60),
+            style = MaterialTheme.typography.titleLarge,
+        )
+    }
+}
+
+/** The live picture while recording: the back camera big, the front camera in the corner. */
+@Composable
+private fun PreviewArea(rec: RecState) {
+    val main = rec.previews[Facing.BACK]?.let { Facing.BACK to it } ?: rec.previews[Facing.FRONT]?.let { Facing.FRONT to it }
+    val corner = if (main?.first == Facing.BACK) rec.previews[Facing.FRONT] else null
+    Box(
+        Modifier.fillMaxWidth().aspectRatio(3f / 4f).clip(RoundedCornerShape(16.dp)).background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (main == null) {
+            Text(
+                if (rec.recording) "Starting camera" else "The live picture shows here while recording",
+                color = Color.White.copy(alpha = 0.7f),
+                modifier = Modifier.padding(24.dp),
+            )
+        } else {
+            key(main.first, main.second) {
+                CameraSurface(main.first, main.second, Modifier.fillMaxSize(), onTop = false)
+            }
+            if (corner != null) {
+                key(Facing.FRONT, corner) {
+                    CameraSurface(
+                        Facing.FRONT, corner,
+                        Modifier.align(Alignment.BottomEnd).padding(12.dp).width(110.dp)
+                            .aspectRatio(corner.height.toFloat() / corner.width)
+                            .clip(RoundedCornerShape(12.dp)),
+                        onTop = true,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CameraSurface(facing: Facing, size: Size, modifier: Modifier, onTop: Boolean) {
+    // The phone is held upright, so the landscape camera picture shows rotated (taller than wide).
+    Box(modifier, contentAlignment = Alignment.Center) {
+        AndroidView(
+            modifier = Modifier.fillMaxWidth().aspectRatio(size.height.toFloat() / size.width),
+            factory = { c ->
+                SurfaceView(c).apply {
+                    if (onTop) setZOrderMediaOverlay(true)
+                    holder.setFixedSize(size.width, size.height)
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(h: SurfaceHolder) {}
+                        override fun surfaceChanged(h: SurfaceHolder, format: Int, w: Int, height: Int) {
+                            if (w == size.width && height == size.height) RecorderService.setPreview(facing, h.surface)
+                        }
+                        override fun surfaceDestroyed(h: SurfaceHolder) {
+                            RecorderService.setPreview(facing, null)
+                        }
+                    })
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun StorageInfo(version: Int) {
+    val ctx = LocalContext.current
+    val info by produceState(0L to 0L, version) {
+        while (true) {
+            value = withContext(Dispatchers.IO) { Clips.totalBytes(ctx) to Clips.freeBytes(ctx) }
+            delay(10_000)
+        }
+    }
+    Text(
+        "Videos use ${Clips.formatSize(info.first)} · ${Clips.formatSize(info.second)} free on the phone",
+        style = MaterialTheme.typography.bodySmall,
+    )
+}
+
+@Composable
+private fun BatteryTip() {
+    val ctx = LocalContext.current
+    val pm = ctx.getSystemService(PowerManager::class.java)
+    var ignoring by remember { mutableStateOf(pm.isIgnoringBatteryOptimizations(ctx.packageName)) }
+    if (ignoring) return
+    Section("Record without interruptions") {
+        Text(
+            "Some phones pause apps in the background to save battery. Allow Dashcam to run in the background so long recordings aren't cut off.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedButton({
+            try {
+                ctx.startActivity(
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${ctx.packageName}")),
+                )
+            } catch (e: ActivityNotFoundException) {
+                runCatching { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+            }
+            ignoring = true
+        }) { Text("Allow background recording") }
+    }
+}
+
+// ---------------------------------------------------------------- Videos
+
+private val nameFormat = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US)
+private val showFormat = SimpleDateFormat("EEE d MMM yyyy, HH:mm:ss", Locale.getDefault())
+
+private fun title(clip: Clip): String {
+    val stamp = clip.name.substringBeforeLast('_')
+    val cam = when (clip.name.substringAfterLast('_').removeSuffix(".mp4")) {
+        Facing.FRONT.tag -> "Front camera"
+        else -> "Back camera"
+    }
+    val date = runCatching { showFormat.format(nameFormat.parse(stamp)!!) }.getOrDefault(stamp)
+    return "$date · $cam"
+}
+
+@Composable
+private fun VideosScreen(rec: RecState) {
+    val ctx = LocalContext.current
+    var refresh by remember { mutableIntStateOf(0) }
+    val clips by produceState(emptyList<Clip>(), rec.clipsVersion, refresh) {
+        value = withContext(Dispatchers.IO) { Clips.list(ctx) }
+    }
+    // While recording, the newest clip of each camera is still being written.
+    val busy = if (rec.recording) {
+        rec.previews.keys.mapNotNull { f -> clips.filter { !it.locked && it.name.endsWith("_${f.tag}.mp4") }.maxByOrNull { it.name }?.name }.toSet()
+    } else emptySet()
+    var playing by remember { mutableStateOf<Clip?>(null) }
+
+    if (clips.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+            Text("No videos yet. Press record to start filming.", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+        }
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Text(
+                "${clips.size} videos · ${Clips.formatSize(clips.sumOf { it.size })} · stored privately in the app",
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(16.dp),
+            )
+        }
+        items(clips, key = { it.file.path }) { clip ->
+            val inProgress = clip.name in busy
+            Row(
+                Modifier.fillMaxWidth()
+                    .clickable(enabled = !inProgress) { playing = clip }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Thumb(clip.file, inProgress)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(title(clip), style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        if (inProgress) "Recording now" else "${Clips.formatSize(clip.size)}${durationText(clip.file)}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (inProgress) Color(0xFFFF6B5E) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                    )
+                }
+                if (clip.locked) Icon(Icons.Filled.Lock, "Locked", tint = MaterialTheme.colorScheme.primary)
+            }
+        }
+    }
+
+    playing?.let { clip ->
+        PlayerDialog(clip, onClose = { playing = null }, onChanged = {
+            playing = null
+            refresh++
+        })
+    }
+}
+
+private object Thumbs {
+    val cache = LruCache<String, Bitmap>(60)
+    val durations = LruCache<String, Long>(500)
+
+    fun load(file: File): Bitmap? {
+        val key = file.path + file.length()
+        cache.get(key)?.let { return it }
+        val r = MediaMetadataRetriever()
+        return try {
+            r.setDataSource(file.path)
+            r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.let { durations.put(file.path, it) }
+            val frame = r.getFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: return null
+            val w = 240
+            val h = (frame.height * w / frame.width.coerceAtLeast(1)).coerceAtLeast(1)
+            Bitmap.createScaledBitmap(frame, w, h, true).also {
+                if (it != frame) frame.recycle()
+                cache.put(key, it)
+            }
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { r.release() }
+        }
+    }
+}
+
+private fun durationText(file: File): String {
+    val ms = Thumbs.durations.get(file.path) ?: return ""
+    val s = ms / 1000
+    return String.format(Locale.US, " · %d:%02d", s / 60, s % 60)
+}
+
+@Composable
+private fun Thumb(file: File, inProgress: Boolean) {
+    val bmp by produceState<Bitmap?>(null, file.path, inProgress) {
+        value = if (inProgress) null else withContext(Dispatchers.IO) { Thumbs.load(file) }
+    }
+    Box(
+        Modifier.width(96.dp).height(64.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A2E33)),
+        contentAlignment = Alignment.Center,
+    ) {
+        val b = bmp
+        if (b != null) {
+            Image(b.asImageBitmap(), null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else {
+            Icon(Icons.Outlined.Videocam, null, tint = Color.White.copy(alpha = 0.5f))
+        }
+    }
+}
+
+@Composable
+private fun PlayerDialog(clip: Clip, onClose: () -> Unit, onChanged: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    fun save() {
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) { Clips.exportToGallery(ctx, clip) }
+            Toast.makeText(ctx, if (ok) "Saved to Movies/Dashcam" else "Couldn't save the video", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) save() else Toast.makeText(ctx, "Storage access is needed to save to the phone", Toast.LENGTH_SHORT).show()
+    }
+
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxSize().background(Color.Black)) {
+            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClose) { Text("Close") }
+                Spacer(Modifier.weight(1f))
+                IconButton({
+                    if (Clips.setLocked(ctx, clip, !clip.locked)) {
+                        Toast.makeText(
+                            ctx,
+                            if (clip.locked) "Unlocked: loop recording may replace it" else "Locked: loop recording won't replace it",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        onChanged()
+                    }
+                }) {
+                    Icon(if (clip.locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock, if (clip.locked) "Unlock" else "Lock", tint = Color.White)
+                }
+                IconButton({
+                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", clip.file)
+                    val send = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    ctx.startActivity(Intent.createChooser(send, "Share video"))
+                }) { Icon(Icons.Outlined.Share, "Share", tint = Color.White) }
+                IconButton({
+                    if (Build.VERSION.SDK_INT < 29 && !granted(ctx, Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+                        storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    } else {
+                        save()
+                    }
+                }) { Icon(Icons.Outlined.Download, "Save to phone gallery", tint = Color.White) }
+                IconButton({ confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete", tint = Color.White) }
+            }
+            Text(title(clip), color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                AndroidView(
+                    factory = { c ->
+                        VideoView(c).apply {
+                            val controls = MediaController(c)
+                            controls.setAnchorView(this)
+                            setMediaController(controls)
+                            setVideoPath(clip.file.path)
+                            setOnPreparedListener { start() }
+                        }
+                    },
+                    onRelease = { it.stopPlayback() },
+                )
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete this video?") },
+            text = { Text("It's deleted from the app for good.") },
+            confirmButton = {
+                TextButton({
+                    clip.file.delete()
+                    confirmDelete = false
+                    RecorderService.clipsChanged()
+                    onChanged()
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton({ confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+// ---------------------------------------------------------------- Updates
+
+private sealed interface UpdateState {
+    data object Checking : UpdateState
+    data object UpToDate : UpdateState
+    data class Available(val info: UpdateInfo) : UpdateState
+    data class Downloading(val percent: Int) : UpdateState
+    data class Ready(val file: File) : UpdateState
+    data class Error(val message: String) : UpdateState
+}
+
+@Composable
+private fun UpdateDialog(onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var state by remember { mutableStateOf<UpdateState>(UpdateState.Checking) }
+    LaunchedEffect(Unit) {
+        state = try {
+            val info = Updater.check()
+            if (info.versionCode > BuildConfig.VERSION_CODE) UpdateState.Available(info) else UpdateState.UpToDate
+        } catch (e: Exception) {
+            UpdateState.Error("Couldn't check for updates: ${e.message}")
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("App updates") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Version ${BuildConfig.VERSION_NAME}. Your videos never leave this phone. The internet is only used to check for and download app updates.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                when (val s = state) {
+                    UpdateState.Checking -> {
+                        Text("Checking for updates")
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    UpdateState.UpToDate -> Text("You have the latest version.")
+                    is UpdateState.Available -> {
+                        Text("Version ${s.info.versionName} is available.")
+                        if (s.info.notes.isNotBlank()) Text(s.info.notes, style = MaterialTheme.typography.bodySmall)
+                    }
+                    is UpdateState.Downloading -> {
+                        Text("Downloading ${s.percent}%")
+                        LinearProgressIndicator(progress = { s.percent / 100f }, modifier = Modifier.fillMaxWidth())
+                    }
+                    is UpdateState.Ready -> Text("Downloaded. Tap Install; Android asks you to confirm.")
+                    is UpdateState.Error -> Text(s.message, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            when (val s = state) {
+                is UpdateState.Available -> TextButton({
+                    scope.launch {
+                        state = UpdateState.Downloading(0)
+                        state = try {
+                            UpdateState.Ready(Updater.download(ctx, s.info) { p -> state = UpdateState.Downloading(p) })
+                        } catch (e: Exception) {
+                            UpdateState.Error("Download failed: ${e.message}")
+                        }
+                    }
+                }) { Text("Download ${s.info.versionName}") }
+                is UpdateState.Ready -> TextButton({
+                    if (!Updater.install(ctx, s.file)) state = UpdateState.Error("This phone has no installer to open")
+                }) { Text("Install") }
+                else -> {}
+            }
+        },
+        dismissButton = { TextButton(onClose) { Text("Close") } },
+    )
+}
