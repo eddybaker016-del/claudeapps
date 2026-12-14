@@ -5,6 +5,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -25,7 +28,10 @@ jobs:
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           gradle assembleDebug --no-daemon --stacktrace
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Photos-apk
-          path: app/build/outputs/apk/debug/*.apk
+      - name: Publish APK as a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk Photos.apk
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest Photos.apk --title "Photos APK" --notes "Latest build of the Photos app." --target "$GITHUB_SHA"
