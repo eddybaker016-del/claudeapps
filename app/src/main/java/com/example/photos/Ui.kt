@@ -59,6 +59,10 @@ import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.SelectAll
+import android.widget.Toast
+import java.text.SimpleDateFormat as PdfDateFormat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -143,6 +147,8 @@ fun PhotosApp(vm: AppViewModel) {
     var confirmDelete by remember { mutableStateOf<List<Photo>?>(null) }
     var confirmAlbumDelete by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    var pdfTarget by remember { mutableStateOf<List<Photo>?>(null) }
+    val pdf by vm.pdf.collectAsState()
 
     // ---- deleting from the phone (camera roll). Backed up copies are not touched.
     val scope = rememberCoroutineScope()
@@ -189,6 +195,11 @@ fun PhotosApp(vm: AppViewModel) {
         else -> emptyList()
     }
     val chosen = context.filter { it.key in selected }
+    // For the PDF: pages follow the order you tapped the photos in.
+    val chosenInTapOrder = run {
+        val byKey = context.associateBy { it.key }
+        selected.mapNotNull { byKey[it] }
+    }
     val source: Src = when {
         album != null -> Src.Album(album.id)
         tab == Tab.Backup -> Src.Vault
@@ -232,11 +243,21 @@ fun PhotosApp(vm: AppViewModel) {
                 topBar = {
                     when {
                         selected.isNotEmpty() -> TopAppBar(
-                            title = { Text("${selected.size} selected") },
+                            title = { Text("${selected.size}") },
                             navigationIcon = {
                                 IconButton({ selected = emptySet() }) { Icon(Icons.Outlined.Close, "Clear selection") }
                             },
                             actions = {
+                                if (selected.size < context.size) {
+                                    IconButton({ selected = context.map { it.key }.toSet() }) {
+                                        Icon(Icons.Outlined.SelectAll, "Select all")
+                                    }
+                                }
+                                if (chosen.any { !it.video }) {
+                                    IconButton({ pdfTarget = chosenInTapOrder.filter { !it.video } }) {
+                                        Icon(Icons.Outlined.PictureAsPdf, "Make PDF")
+                                    }
+                                }
                                 IconButton({ albumTarget = chosen }) { Icon(Icons.Outlined.CreateNewFolder, "Add to album") }
                                 if (chosen.any { !it.backedUp }) {
                                     IconButton({
@@ -469,6 +490,31 @@ fun PhotosApp(vm: AppViewModel) {
                 }) { Text("Delete") }
             },
             dismissButton = { TextButton({ confirmPhoneDelete = null }) { Text("Cancel") } },
+        )
+    }
+
+    pdfTarget?.let { photos ->
+        PdfNameDialog(
+            count = photos.size,
+            onConfirm = { name ->
+                vm.makePdf(photos, name)
+                pdfTarget = null
+                selected = emptySet()
+            },
+            onDismiss = { pdfTarget = null },
+        )
+    }
+
+    if (pdf != PdfState.Idle) {
+        PdfStatusDialog(
+            state = pdf,
+            onOpen = { uri ->
+                if (!PdfMaker.open(ctx, uri)) {
+                    Toast.makeText(ctx, "No app to open PDFs. Try Share instead.", Toast.LENGTH_LONG).show()
+                }
+            },
+            onShare = { PdfMaker.share(ctx, it) },
+            onDismiss = { vm.closePdf() },
         )
     }
 
@@ -924,5 +970,80 @@ fun SettingsDialog(
             }
         },
         dismissButton = { TextButton(onDismiss) { Text("Close") } },
+    )
+}
+
+@Composable
+fun PdfNameDialog(count: Int, onConfirm: (String) -> Unit, onDismiss: () -> Unit) {
+    val default = remember { "Photos " + PdfDateFormat("yyyy-MM-dd HH.mm", Locale.getDefault()).format(Date()) }
+    var name by remember { mutableStateOf(default) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (count == 1) "Make a PDF from 1 photo" else "Make a PDF from $count photos") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "One photo per page, in the order you selected them. It's saved to your Downloads folder.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("File name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = { TextButton({ onConfirm(name) }, enabled = name.isNotBlank()) { Text("Make PDF") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun PdfStatusDialog(
+    state: PdfState,
+    onOpen: (Uri) -> Unit,
+    onShare: (Uri) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = { if (state !is PdfState.Making) onDismiss() },
+        title = {
+            Text(
+                when (state) {
+                    is PdfState.Done -> "PDF saved"
+                    is PdfState.Error -> "PDF not made"
+                    else -> "Making PDF"
+                },
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                when (state) {
+                    is PdfState.Making -> {
+                        Text("Adding page ${state.done} of ${state.total}")
+                        LinearProgressIndicator(
+                            progress = { if (state.total == 0) 0f else state.done.toFloat() / state.total },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    is PdfState.Done -> Text("${state.name} is in your Downloads folder.")
+                    is PdfState.Error -> Text(state.message, color = MaterialTheme.colorScheme.error)
+                    PdfState.Idle -> {}
+                }
+            }
+        },
+        confirmButton = {
+            if (state is PdfState.Done) {
+                Row {
+                    TextButton({ onShare(state.uri) }) { Text("Share") }
+                    TextButton({ onOpen(state.uri) }) { Text("Open") }
+                }
+            }
+        },
+        dismissButton = {
+            if (state !is PdfState.Making) TextButton(onDismiss) { Text("Close") }
+        },
     )
 }

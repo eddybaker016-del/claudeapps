@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -28,7 +29,36 @@ sealed interface UpdateState {
     data class Error(val message: String) : UpdateState
 }
 
+sealed interface PdfState {
+    data object Idle : PdfState
+    data class Making(val done: Int, val total: Int) : PdfState
+    data class Done(val uri: Uri, val name: String) : PdfState
+    data class Error(val message: String) : PdfState
+}
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
+    val pdf = MutableStateFlow<PdfState>(PdfState.Idle)
+
+    fun makePdf(photos: List<Photo>, name: String) {
+        if (pdf.value is PdfState.Making) return
+        val images = photos.filter { !it.video }
+        if (images.isEmpty()) return
+        val fileName = PdfMaker.cleanName(name)
+        pdf.value = PdfState.Making(0, images.size)
+        viewModelScope.launch {
+            pdf.value = try {
+                val uri = PdfMaker.make(getApplication(), images, fileName) { d, t -> pdf.value = PdfState.Making(d, t) }
+                PdfState.Done(uri, fileName)
+            } catch (e: Throwable) {
+                PdfState.Error("The PDF couldn't be made. Try fewer photos, or check that your phone has free space.")
+            }
+        }
+    }
+
+    fun closePdf() {
+        if (pdf.value !is PdfState.Making) pdf.value = PdfState.Idle
+    }
+
     private val dao = AppDb.get(app).dao()
     private val prefs = app.getSharedPreferences("photos", Context.MODE_PRIVATE)
     val update = MutableStateFlow<UpdateState>(UpdateState.Idle)
@@ -89,10 +119,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val id = dao.addAlbum(AlbumEntity(name = name.trim()))
             if (keys.isNotEmpty()) dao.addItems(keys.map { AlbumItemEntity(id, it) })
         }
+        backupKeys(keys)
     }
 
     fun addToAlbum(id: Long, keys: List<String>) {
         viewModelScope.launch { dao.addItems(keys.map { AlbumItemEntity(id, it) }) }
+        backupKeys(keys)
+    }
+
+    /** Anything put in an album is backed up too, so the album survives deleting the original. */
+    private fun backupKeys(keys: List<String>) {
+        val wanted = keys.toSet()
+        backup(library.value.filter { it.key in wanted })
     }
 
     fun removeFromAlbum(id: Long, keys: List<String>) {
@@ -120,13 +158,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // ------------------------------------------------------------ backup
 
+    // Waiting list for backups. New requests join the queue instead of being dropped
+    // while another backup is still running. Only touched on the main thread.
+    private val backupQueue = LinkedHashMap<String, Photo>()
+    private var backupJob: Job? = null
+
     fun backup(photos: List<Photo>) {
-        val todo = photos.filter { !it.backedUp }.distinctBy { it.key }
-        if (todo.isEmpty() || backupProgress.value != null) return
-        viewModelScope.launch {
-            todo.forEachIndexed { i, p ->
-                backupProgress.value = (i + 1) to todo.size
-                Vault.copy(getApplication(), p)?.let { dao.addBackup(it) }
+        photos.filter { !it.backedUp && it.uri.scheme == "content" }
+            .forEach { backupQueue.putIfAbsent(it.key, it) }
+        if (backupQueue.isEmpty() || backupJob?.isActive == true) return
+        backupJob = viewModelScope.launch {
+            var done = 0
+            while (backupQueue.isNotEmpty()) {
+                val key = backupQueue.keys.first()
+                val p = backupQueue.remove(key) ?: continue
+                done++
+                backupProgress.value = done to (done + backupQueue.size)
+                if (dao.backupFor(p.key) == null) {
+                    Vault.copy(getApplication(), p)?.let { dao.addBackup(it) }
+                }
             }
             backupProgress.value = null
         }
