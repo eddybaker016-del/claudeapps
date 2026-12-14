@@ -200,7 +200,6 @@ class RecorderService : Service() {
                 val chars = cm.getCameraCharacteristics(id)
                 val size = CameraPicker.pickSize(chars, maxW, maxH)
                 val hevc = Codecs.hevcSupported(size.width, size.height)
-                val full = if (hevc) q.hevcBitrate else q.avcBitrate
                 val scale = (size.width.toDouble() * size.height / (q.width * q.height)).coerceAtMost(1.0)
                 val rig = CameraRig(
                     ctx = this,
@@ -209,7 +208,8 @@ class RecorderService : Service() {
                     sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90,
                     videoSize = size,
                     fpsRange = CameraPicker.pickFps(chars, q.fps),
-                    bitrate = (full * scale).toInt().coerceAtLeast(800_000),
+                    hevcBitrate = (q.hevcBitrate * scale).toInt().coerceAtLeast(800_000),
+                    avcBitrate = (q.avcBitrate * scale).toInt().coerceAtLeast(1_200_000),
                     hevc = hevc,
                     // One microphone track is enough; with two cameras it goes with the first.
                     audioBitrate = if (withSound && i == 0) q.audioBitrate else null,
