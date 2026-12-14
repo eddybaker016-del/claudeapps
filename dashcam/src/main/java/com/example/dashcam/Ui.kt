@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 
 package com.example.dashcam
 
@@ -20,11 +20,14 @@ import android.view.SurfaceView
 import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +36,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -50,6 +54,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.LockOpen
@@ -61,6 +66,7 @@ import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -86,6 +92,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -465,14 +472,28 @@ private fun BatteryTip() {
 private val nameFormat = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US)
 private val showFormat = SimpleDateFormat("EEE d MMM yyyy, HH:mm:ss", Locale.getDefault())
 
-private fun title(clip: Clip): String {
-    val stamp = clip.name.substringBeforeLast('_')
-    val cam = when (clip.name.substringAfterLast('_').removeSuffix(".mp4")) {
-        Facing.FRONT.tag -> "Front camera"
-        else -> "Back camera"
-    }
-    val date = runCatching { showFormat.format(nameFormat.parse(stamp)!!) }.getOrDefault(stamp)
-    return "$date · $cam"
+private fun camLabel(clip: Clip): String =
+    if (clip.name.substringAfterLast('_').removeSuffix(".mp4") == Facing.FRONT.tag) "Front" else "Back"
+
+/** One recording: a single video, or the back and front videos filmed together with Both. */
+private class Recording(val stamp: String, val clips: List<Clip>) {
+    val paths: Set<String> = clips.map { it.file.path }.toSet()
+    val key: String = clips.joinToString("|") { it.file.path }
+    val size: Long get() = clips.sumOf { it.size }
+    val anyLocked: Boolean get() = clips.any { it.locked }
+    val allLocked: Boolean get() = clips.all { it.locked }
+}
+
+/** Puts the back and front videos that started at the same moment together, back first. */
+private fun group(clips: List<Clip>): List<Recording> =
+    clips.groupBy { it.name.substringBeforeLast('_') }
+        .map { (stamp, list) -> Recording(stamp, list.sortedBy { camLabel(it) != "Back" }) }
+        .sortedByDescending { it.stamp }
+
+private fun title(rec: Recording): String {
+    val date = runCatching { showFormat.format(nameFormat.parse(rec.stamp)!!) }.getOrDefault(rec.stamp)
+    val cams = if (rec.clips.size > 1) "Back + Front" else "${camLabel(rec.clips.first())} camera"
+    return "$date · $cams"
 }
 
 @Composable
@@ -482,51 +503,128 @@ private fun VideosScreen(rec: RecState) {
     val clips by produceState(emptyList<Clip>(), rec.clipsVersion, refresh) {
         value = withContext(Dispatchers.IO) { Clips.list(ctx) }
     }
+    val recordings = remember(clips) { group(clips) }
     // While recording, the newest clip of each camera is still being written.
     val busy = if (rec.recording) {
-        rec.previews.keys.mapNotNull { f -> clips.filter { !it.locked && it.name.endsWith("_${f.tag}.mp4") }.maxByOrNull { it.name }?.name }.toSet()
+        rec.previews.keys.mapNotNull { f -> clips.filter { !it.locked && it.name.endsWith("_${f.tag}.mp4") }.maxByOrNull { it.name }?.file?.path }.toSet()
     } else emptySet()
-    var playing by remember { mutableStateOf<Clip?>(null) }
+    var playing by remember { mutableStateOf<Recording?>(null) }
+    // Paths of the videos picked for deleting. Press and hold a recording to start picking.
+    var selected by remember { mutableStateOf(emptySet<String>()) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val selecting = selected.isNotEmpty()
+    // Forget picks that no longer exist (deleted, or replaced by loop recording).
+    LaunchedEffect(clips) {
+        val paths = clips.map { it.file.path }.toSet()
+        selected = selected.filter { it in paths }.toSet()
+    }
+    BackHandler(enabled = selecting) { selected = emptySet() }
 
-    if (clips.isEmpty()) {
+    if (recordings.isEmpty()) {
         Box(Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
             Text("No videos yet. Press record to start filming.", color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
         }
         return
     }
-    LazyColumn(Modifier.fillMaxSize()) {
-        item {
-            Text(
-                "${clips.size} videos · ${Clips.formatSize(clips.sumOf { it.size })} · stored privately in the app",
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(16.dp),
-            )
-        }
-        items(clips, key = { it.file.path }) { clip ->
-            val inProgress = clip.name in busy
+    val pickable = recordings.filter { r -> r.paths.none { it in busy } }
+    val allPicked = pickable.isNotEmpty() && pickable.all { r -> r.paths.all { it in selected } }
+    Column(Modifier.fillMaxSize()) {
+        if (selecting) {
+            val count = recordings.count { r -> r.paths.any { it in selected } }
             Row(
-                Modifier.fillMaxWidth()
-                    .clickable(enabled = !inProgress) { playing = clip }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Thumb(clip.file, inProgress)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(title(clip), style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        if (inProgress) "Recording now" else "${Clips.formatSize(clip.size)}${durationText(clip.file)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (inProgress) Color(0xFFFF6B5E) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                    )
+                IconButton({ selected = emptySet() }) { Icon(Icons.Outlined.Close, "Cancel selection") }
+                Text("$count selected", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton({
+                    selected = if (allPicked) emptySet() else pickable.flatMap { it.paths }.toSet()
+                }) { Text(if (allPicked) "Select none" else "Select all") }
+                IconButton({ confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete selected") }
+            }
+        }
+        LazyColumn(Modifier.fillMaxSize()) {
+            item {
+                Text(
+                    if (selecting) "Tap recordings to add or remove them."
+                    else "${clips.size} videos · ${Clips.formatSize(clips.sumOf { it.size })} · press and hold to select several",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(16.dp),
+                )
+            }
+            items(recordings, key = { it.key }) { r ->
+                val inProgress = r.paths.any { it in busy }
+                val isPicked = r.paths.all { it in selected }
+                fun toggle() {
+                    selected = if (isPicked) selected - r.paths else selected + r.paths
                 }
-                if (clip.locked) Icon(Icons.Filled.Lock, "Locked", tint = MaterialTheme.colorScheme.primary)
+                Row(
+                    Modifier.fillMaxWidth()
+                        .background(if (isPicked) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
+                        .combinedClickable(
+                            enabled = !inProgress,
+                            onClick = { if (selecting) toggle() else playing = r },
+                            onLongClick = { toggle() },
+                        )
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (selecting) {
+                        Checkbox(checked = isPicked, onCheckedChange = { toggle() }, enabled = !inProgress)
+                        Spacer(Modifier.width(4.dp))
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // The back and front videos of one recording sit side by side.
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            r.clips.forEach { clip ->
+                                Thumb(clip.file, clip.file.path in busy, if (r.clips.size > 1) camLabel(clip) else null)
+                            }
+                        }
+                        Text(title(r), style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (inProgress) "Recording now"
+                            else Clips.formatSize(r.size) + durationText(r.clips.first().file),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (inProgress) Color(0xFFFF6B5E) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                        )
+                    }
+                    if (r.anyLocked) Icon(Icons.Filled.Lock, "Locked", tint = MaterialTheme.colorScheme.primary)
+                }
             }
         }
     }
 
-    playing?.let { clip ->
-        PlayerDialog(clip, onClose = { playing = null }, onChanged = {
+    if (confirmDelete) {
+        val picked = clips.filter { it.file.path in selected }
+        val lockedCount = picked.count { it.locked }
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(if (picked.size == 1) "Delete this video?" else "Delete ${picked.size} videos?") },
+            text = {
+                Text(
+                    "They're deleted from the app for good (${Clips.formatSize(picked.sumOf { it.size })})." +
+                        if (lockedCount > 0) " $lockedCount of them ${if (lockedCount == 1) "is" else "are"} locked." else "",
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    confirmDelete = false
+                    scope.launch {
+                        val failed = withContext(Dispatchers.IO) { picked.count { !it.file.delete() } }
+                        selected = emptySet()
+                        RecorderService.clipsChanged()
+                        refresh++
+                        if (failed > 0) Toast.makeText(ctx, "Couldn't delete $failed videos", Toast.LENGTH_SHORT).show()
+                    }
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton({ confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
+
+    playing?.let { r ->
+        PlayerDialog(r, onClose = { playing = null }, onChanged = {
             playing = null
             refresh++
         })
@@ -566,12 +664,12 @@ private fun durationText(file: File): String {
 }
 
 @Composable
-private fun Thumb(file: File, inProgress: Boolean) {
+private fun Thumb(file: File, inProgress: Boolean, label: String?) {
     val bmp by produceState<Bitmap?>(null, file.path, inProgress) {
         value = if (inProgress) null else withContext(Dispatchers.IO) { Thumbs.load(file) }
     }
     Box(
-        Modifier.width(96.dp).height(64.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A2E33)),
+        Modifier.width(110.dp).height(72.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A2E33)),
         contentAlignment = Alignment.Center,
     ) {
         val b = bmp
@@ -580,18 +678,32 @@ private fun Thumb(file: File, inProgress: Boolean) {
         } else {
             Icon(Icons.Outlined.Videocam, null, tint = Color.White.copy(alpha = 0.5f))
         }
+        if (label != null) {
+            Text(
+                label,
+                color = Color.White,
+                style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.align(Alignment.BottomStart).padding(4.dp)
+                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 4.dp, vertical = 1.dp),
+            )
+        }
     }
 }
 
+/** Plays one video, or the back and front videos of a Both recording side by side, in step. */
 @Composable
-private fun PlayerDialog(clip: Clip, onClose: () -> Unit, onChanged: () -> Unit) {
+private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var confirmDelete by remember { mutableStateOf(false) }
+    val dual = rec.clips.size > 1
+    val views = remember { mutableStateListOf<VideoView>() }
+    var paused by remember { mutableStateOf(false) }
 
     fun save() {
         scope.launch {
-            val ok = withContext(Dispatchers.IO) { Clips.exportToGallery(ctx, clip) }
+            val ok = withContext(Dispatchers.IO) { rec.clips.all { Clips.exportToGallery(ctx, it) } }
             Toast.makeText(ctx, if (ok) "Saved to Movies/Dashcam" else "Couldn't save the video", Toast.LENGTH_SHORT).show()
         }
     }
@@ -605,21 +717,24 @@ private fun PlayerDialog(clip: Clip, onClose: () -> Unit, onChanged: () -> Unit)
                 TextButton(onClose) { Text("Close") }
                 Spacer(Modifier.weight(1f))
                 IconButton({
-                    if (Clips.setLocked(ctx, clip, !clip.locked)) {
+                    val lock = !rec.allLocked
+                    if (rec.clips.filter { it.locked != lock }.all { Clips.setLocked(ctx, it, lock) }) {
                         Toast.makeText(
                             ctx,
-                            if (clip.locked) "Unlocked: loop recording may replace it" else "Locked: loop recording won't replace it",
+                            if (lock) "Locked: loop recording won't replace it" else "Unlocked: loop recording may replace it",
                             Toast.LENGTH_SHORT,
                         ).show()
-                        onChanged()
                     }
+                    onChanged()
                 }) {
-                    Icon(if (clip.locked) Icons.Outlined.LockOpen else Icons.Outlined.Lock, if (clip.locked) "Unlock" else "Lock", tint = Color.White)
+                    Icon(if (rec.allLocked) Icons.Outlined.LockOpen else Icons.Outlined.Lock, if (rec.allLocked) "Unlock" else "Lock", tint = Color.White)
                 }
                 IconButton({
-                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", clip.file)
-                    val send = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    val uris = ArrayList(rec.clips.map { FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", it.file) })
+                    val send = (
+                        if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.first())
+                        else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                        ).setType("video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     ctx.startActivity(Intent.createChooser(send, "Share video"))
                 }) { Icon(Icons.Outlined.Share, "Share", tint = Color.White) }
                 IconButton({
@@ -631,20 +746,55 @@ private fun PlayerDialog(clip: Clip, onClose: () -> Unit, onChanged: () -> Unit)
                 }) { Icon(Icons.Outlined.Download, "Save to phone gallery", tint = Color.White) }
                 IconButton({ confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete", tint = Color.White) }
             }
-            Text(title(clip), color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                AndroidView(
-                    factory = { c ->
-                        VideoView(c).apply {
-                            val controls = MediaController(c)
-                            controls.setAnchorView(this)
-                            setMediaController(controls)
-                            setVideoPath(clip.file.path)
-                            setOnPreparedListener { start() }
+            Text(title(rec), color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
+            Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                rec.clips.forEach { clip ->
+                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        AndroidView(
+                            factory = { c ->
+                                VideoView(c).apply {
+                                    if (!dual) {
+                                        val controls = MediaController(c)
+                                        controls.setAnchorView(this)
+                                        setMediaController(controls)
+                                    }
+                                    setVideoPath(clip.file.path)
+                                    setOnPreparedListener { start() }
+                                    views += this
+                                }
+                            },
+                            onRelease = {
+                                it.stopPlayback()
+                                views.remove(it)
+                            },
+                        )
+                        if (dual) {
+                            Text(
+                                camLabel(clip),
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
+                                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
                         }
-                    },
-                    onRelease = { it.stopPlayback() },
-                )
+                    }
+                }
+            }
+            if (dual) {
+                // One set of controls drives both videos so they stay in step.
+                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.Center) {
+                    TextButton({
+                        views.forEach { it.seekTo(0) }
+                        views.forEach { it.start() }
+                        paused = false
+                    }) { Text("Restart") }
+                    Spacer(Modifier.width(24.dp))
+                    TextButton({
+                        if (paused) views.forEach { it.start() } else views.forEach { it.pause() }
+                        paused = !paused
+                    }) { Text(if (paused) "Play" else "Pause") }
+                }
             }
         }
     }
@@ -652,11 +802,11 @@ private fun PlayerDialog(clip: Clip, onClose: () -> Unit, onChanged: () -> Unit)
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete this video?") },
-            text = { Text("It's deleted from the app for good.") },
+            title = { Text(if (dual) "Delete both videos?" else "Delete this video?") },
+            text = { Text(if (dual) "The back and front videos are deleted from the app for good." else "It's deleted from the app for good.") },
             confirmButton = {
                 TextButton({
-                    clip.file.delete()
+                    rec.clips.forEach { it.file.delete() }
                     confirmDelete = false
                     RecorderService.clipsChanged()
                     onChanged()

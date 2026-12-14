@@ -8,7 +8,6 @@ import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
-import android.media.MediaCodec
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.Handler
@@ -60,9 +59,10 @@ object CameraPicker {
 }
 
 /**
- * One camera filming into a chain of MP4 files. The camera writes into a "persistent" encoder
- * surface, so switching to the next loop clip only swaps the MediaRecorder: the camera keeps
- * running and the gap between clips stays tiny. Every method must run on [handler]'s thread.
+ * One camera filming into a chain of MP4 files. Each clip gets its own MediaRecorder and the
+ * camera session is rebuilt around it, which every phone supports (the gap between loop clips
+ * is well under a second). If the phone's encoder fails, it retries with safer settings by itself.
+ * Every method must run on [handler]'s thread.
  */
 class CameraRig(
     private val ctx: Context,
@@ -70,38 +70,38 @@ class CameraRig(
     private val cameraId: String,
     private val sensorOrientation: Int,
     val videoSize: Size,
-    private val fpsRange: Range<Int>?,
-    private val bitrate: Int,
-    private val hevc: Boolean,
+    private var fpsRange: Range<Int>?,
+    private val hevcBitrate: Int,
+    private val avcBitrate: Int,
+    hevc: Boolean,
     /** Audio bitrate, or null to film without sound. */
     private val audioBitrate: Int?,
     private val stabilize: Boolean,
     private val handler: Handler,
     private val onError: (CameraRig, String) -> Unit,
 ) {
-    private val recorderSurface = MediaCodec.createPersistentInputSurface()
+    private var useHevc = hevc
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var recorder: MediaRecorder? = null
+    private var recorderSurface: android.view.Surface? = null
     private var preview: android.view.Surface? = null
     private var closed = false
+    private var lastDegrees = 0
+    /** Counts session setups, so a late answer from an old setup is ignored. */
+    private var generation = 0
 
     /** The clip being written right now. Loop recording must not delete it. */
     var currentFile: File? = null
         private set
 
     private var pendingFile: File? = null
-    private var pendingRotation = 0
 
     @SuppressLint("MissingPermission")
     fun open(firstFile: File, deviceDegrees: Int) {
         pendingFile = firstFile
-        pendingRotation = deviceDegrees
+        lastDegrees = deviceDegrees
         try {
-            // An encoder surface has to be set up once by a recorder before the camera can use it.
-            val warmup = File(ctx.cacheDir, "warmup-${facing.tag}.mp4")
-            buildRecorder(warmup, 0).release()
-            warmup.delete()
             val cm = ctx.getSystemService(CameraManager::class.java)
             cm.openCamera(cameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
@@ -110,7 +110,9 @@ class CameraRig(
                         return
                     }
                     device = camera
-                    configure(null)
+                    val first = pendingFile ?: return
+                    pendingFile = null
+                    startClip(first, lastDegrees)
                 }
 
                 override fun onDisconnected(camera: CameraDevice) {
@@ -143,84 +145,91 @@ class CameraRig(
             return
         }
         preview = surface
-        if (device == null || closed) {
+        if (device == null || closed || recorderSurface == null) {
             done()
             return
         }
-        configure(done)
+        configure(startRecorder = false, done = done)
     }
 
-    /** Ends the current clip and starts the next one, without stopping the camera. */
+    /** Ends the current clip and starts the next one. */
     fun roll(next: File, deviceDegrees: Int) {
-        if (closed || recorder == null) return
-        val s = session ?: return
-        try {
-            // Briefly send frames only to the preview while the recorders are swapped.
-            val p = preview
-            if (p != null) s.setRepeatingRequest(request(listOf(p)), null, handler) else s.stopRepeating()
-        } catch (e: Exception) {
-            // The session may be switching; the recorder swap below still works.
-        }
+        if (closed || device == null) return
+        stopCapture()
         stopRecorder()
-        try {
-            startRecorder(next, deviceDegrees)
-            repeat()
-        } catch (e: Exception) {
-            fail("Couldn't start the next ${facing.tag} clip: ${e.message}")
-        }
+        startClip(next, deviceDegrees)
     }
 
     fun close() {
         if (closed) return
         closed = true
-        try {
-            session?.stopRepeating()
-        } catch (e: Exception) {
-        }
+        stopCapture()
         stopRecorder()
         runCatching { session?.close() }
         runCatching { device?.close() }
         session = null
         device = null
-        recorderSurface.release()
     }
 
-    private fun configure(done: (() -> Unit)?) {
+    private fun startClip(file: File, deviceDegrees: Int) {
+        lastDegrees = deviceDegrees
+        try {
+            val r = buildRecorder(file, orientationHint(deviceDegrees))
+            recorder = r
+            recorderSurface = r.surface
+            currentFile = file
+            configure(startRecorder = true, done = null)
+        } catch (e: Exception) {
+            stopRecorder()
+            if (!retrySafer(file)) fail("Couldn't start filming with the ${facing.tag} camera: ${e.message}")
+        }
+    }
+
+    /** Builds a camera session that feeds the recorder (and the live picture, if shown). */
+    private fun configure(startRecorder: Boolean, done: (() -> Unit)?) {
         val camera = device
-        if (camera == null) {
+        val target = recorderSurface
+        if (camera == null || target == null) {
             done?.invoke()
             return
         }
-        val outputs = listOfNotNull(recorderSurface, preview)
+        val gen = ++generation
+        val outputs = listOfNotNull(target, preview)
         try {
             @Suppress("DEPRECATION")
             camera.createCaptureSession(outputs, object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
-                    if (closed) {
+                    if (closed || gen != generation) {
                         s.close()
                         done?.invoke()
                         return
                     }
                     session = s
                     try {
-                        val first = pendingFile
-                        if (first != null) {
-                            pendingFile = null
-                            startRecorder(first, pendingRotation)
-                        }
-                        repeat()
+                        s.setRepeatingRequest(request(outputs), null, handler)
+                        if (startRecorder) recorder?.start()
                     } catch (e: Exception) {
+                        val file = currentFile
+                        stopRecorder()
+                        if (startRecorder && file != null && retrySafer(file)) {
+                            done?.invoke()
+                            return
+                        }
                         fail("Couldn't start filming with the ${facing.tag} camera: ${e.message}")
                     }
                     done?.invoke()
                 }
 
                 override fun onConfigureFailed(s: CameraCaptureSession) {
+                    if (gen != generation) {
+                        done?.invoke()
+                        return
+                    }
                     done?.invoke()
                     if (preview != null) {
                         // Try again without the live picture; filming matters more.
                         preview = null
-                        configure(null)
+                        configure(startRecorder, null)
                     } else {
                         fail("The ${facing.tag} camera can't film at ${videoSize.width}x${videoSize.height} on this phone")
                     }
@@ -232,11 +241,39 @@ class CameraRig(
         }
     }
 
-    private fun repeat() {
-        val s = session ?: return
-        val targets = listOfNotNull(if (recorder != null) recorderSurface else null, preview)
-        if (targets.isEmpty()) return
-        s.setRepeatingRequest(request(targets), null, handler)
+    /**
+     * Some phones list settings they then can't film with. Start the clip again with safer
+     * settings: first H.264 instead of H.265, then the camera's own frame rate.
+     * Returns false when there is nothing safer left to try.
+     */
+    private fun retrySafer(file: File): Boolean {
+        if (closed) return false
+        when {
+            useHevc -> useHevc = false
+            fpsRange != null -> fpsRange = null
+            else -> return false
+        }
+        // Keep footage already filmed; only an empty or broken start is thrown away.
+        if (file.length() < 512 * 1024) file.delete()
+        startClip(Clips.newFile(ctx, facing, java.util.Date()), lastDegrees)
+        return true
+    }
+
+    private fun onRecorderError(what: Int, extra: Int) {
+        if (closed) return
+        val file = currentFile
+        stopCapture()
+        stopRecorder()
+        if (file != null && retrySafer(file)) return
+        fail("The ${facing.tag} recorder stopped (error $what/$extra)")
+    }
+
+    private fun stopCapture() {
+        try {
+            session?.stopRepeating()
+            session?.abortCaptures()
+        } catch (e: Exception) {
+        }
     }
 
     private fun request(targets: List<android.view.Surface>): CaptureRequest {
@@ -249,23 +286,16 @@ class CameraRig(
         return b.build()
     }
 
-    private fun startRecorder(file: File, deviceDegrees: Int) {
-        val r = buildRecorder(file, orientationHint(deviceDegrees))
-        r.setOnErrorListener { _, what, extra -> handler.post { fail("The ${facing.tag} recorder stopped (error $what/$extra)") } }
-        r.start()
-        recorder = r
-        currentFile = file
-    }
-
     private fun stopRecorder() {
         val r = recorder ?: return
         val file = currentFile
         recorder = null
+        recorderSurface = null
         currentFile = null
         try {
             r.stop()
         } catch (e: RuntimeException) {
-            // No frames arrived (for example the camera was cut off): the file is unusable.
+            // Never started, or no frames arrived: the file is unusable.
             file?.delete()
         } finally {
             r.release()
@@ -279,8 +309,8 @@ class CameraRig(
             r.setVideoSource(MediaRecorder.VideoSource.SURFACE)
             r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
             r.setOutputFile(file.absolutePath)
-            r.setVideoEncoder(if (hevc) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264)
-            r.setVideoEncodingBitRate(bitrate)
+            r.setVideoEncoder(if (useHevc) MediaRecorder.VideoEncoder.HEVC else MediaRecorder.VideoEncoder.H264)
+            r.setVideoEncodingBitRate(if (useHevc) hevcBitrate else avcBitrate)
             r.setVideoFrameRate(fpsRange?.upper ?: 30)
             r.setVideoSize(videoSize.width, videoSize.height)
             if (audioBitrate != null) {
@@ -290,7 +320,7 @@ class CameraRig(
                 r.setAudioChannels(1)
             }
             r.setOrientationHint(hint)
-            r.setInputSurface(recorderSurface)
+            r.setOnErrorListener { _, what, extra -> handler.post { onRecorderError(what, extra) } }
             r.prepare()
         } catch (e: Exception) {
             r.release()
