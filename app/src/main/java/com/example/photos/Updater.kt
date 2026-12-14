@@ -2,7 +2,10 @@ package com.example.photos
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.SigningInfo
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
@@ -11,6 +14,7 @@ import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 data class UpdateInfo(
     val versionCode: Int,
@@ -53,11 +57,14 @@ object Updater {
         val conn = open(BuildConfig.UPDATE_URL, 10000)
         try {
             val j = JSONObject(conn.inputStream.bufferedReader().readText())
+            val apkUrl = j.getString("apkUrl")
+            // Only ever download from this app's own GitHub releases.
+            require(apkUrl.startsWith(RELEASES_PREFIX) && ".." !in apkUrl) { "Unexpected download address" }
             UpdateInfo(
                 versionCode = j.getInt("versionCode"),
                 versionName = j.getString("versionName"),
-                apkUrl = j.getString("apkUrl"),
-                notes = j.optString("notes"),
+                apkUrl = apkUrl,
+                notes = j.optString("notes").take(500),
             )
         } finally {
             conn.disconnect()
@@ -96,23 +103,80 @@ object Updater {
             } finally {
                 conn.disconnect()
             }
+            if (!isGenuine(ctx, file, info.versionCode)) {
+                file.delete()
+                throw SecurityException("The download isn't a genuine Photos update")
+            }
             file
         }
 
-    /** Opens Android's installer. The first time, Android asks you to allow installs from Photos. */
-    fun install(ctx: Context, file: File) {
+    /**
+     * Checks the downloaded file before it's offered for install: it must be this same app
+     * (same package name), signed with the same key as the copy already installed, and the
+     * version the update server announced.
+     */
+    private fun isGenuine(ctx: Context, file: File, expectedVersion: Int): Boolean {
+        val pm = ctx.packageManager
+        return try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                val flags = PackageManager.GET_SIGNING_CERTIFICATES
+                val apk = pm.getPackageArchiveInfo(file.path, flags) ?: return false
+                val mine = pm.getPackageInfo(ctx.packageName, flags)
+                apk.packageName == ctx.packageName &&
+                    apk.longVersionCode == expectedVersion.toLong() &&
+                    certs(apk.signingInfo) == certs(mine.signingInfo) &&
+                    certs(mine.signingInfo).isNotEmpty()
+            } else {
+                @Suppress("DEPRECATION")
+                val flags = PackageManager.GET_SIGNATURES
+                @Suppress("DEPRECATION")
+                val apk = pm.getPackageArchiveInfo(file.path, flags) ?: return false
+                @Suppress("DEPRECATION")
+                val mine = pm.getPackageInfo(ctx.packageName, flags)
+                @Suppress("DEPRECATION")
+                val a = apk.signatures?.map { digest(it.toByteArray()) }?.toSet().orEmpty()
+                @Suppress("DEPRECATION")
+                val b = mine.signatures?.map { digest(it.toByteArray()) }?.toSet().orEmpty()
+                @Suppress("DEPRECATION")
+                val code = apk.versionCode
+                apk.packageName == ctx.packageName && code == expectedVersion && a == b && b.isNotEmpty()
+            }
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    private fun certs(info: SigningInfo?): Set<String> {
+        if (info == null) return emptySet()
+        val list = if (info.hasMultipleSigners()) info.apkContentsSigners else info.signingCertificateHistory
+        return list?.map { digest(it.toByteArray()) }?.toSet().orEmpty()
+    }
+
+    private fun digest(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    /**
+     * Opens Android's installer. The first time, Android asks you to allow installs from Photos.
+     * Returns false if the phone has no installer screen to open.
+     */
+    fun install(ctx: Context, file: File): Boolean = try {
         if (!ctx.packageManager.canRequestPackageInstalls()) {
             ctx.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
-            return
+        } else {
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+            ctx.startActivity(
+                Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
         }
-        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-        ctx.startActivity(
-            Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        true
+    } catch (e: Exception) {
+        false
     }
+
+    private const val RELEASES_PREFIX = "https://github.com/eddybaker016-del/claudeapps/releases/download/"
 }

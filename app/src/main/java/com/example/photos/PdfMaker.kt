@@ -171,11 +171,14 @@ object PdfMaker {
         false
     }
 
-    fun share(ctx: Context, uri: Uri) {
+    fun share(ctx: Context, uri: Uri): Boolean = try {
         val send = Intent(Intent.ACTION_SEND)
             .setType("application/pdf")
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         ctx.startActivity(Intent.createChooser(send, "Share PDF").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        true
+    } catch (e: Exception) {
+        false
     }
 }

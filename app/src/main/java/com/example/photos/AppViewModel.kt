@@ -162,6 +162,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // while another backup is still running. Only touched on the main thread.
     private val backupQueue = LinkedHashMap<String, Photo>()
     private var backupJob: Job? = null
+    private var backingUpKey: String? = null
+
+    /** True while any of these is waiting for, or in the middle of, its backup copy. */
+    fun isBackupPending(keys: Collection<String>): Boolean =
+        keys.any { it in backupQueue || it == backingUpKey }
 
     fun backup(photos: List<Photo>) {
         photos.filter { !it.backedUp && it.uri.scheme == "content" }
@@ -174,9 +179,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val p = backupQueue.remove(key) ?: continue
                 done++
                 backupProgress.value = done to (done + backupQueue.size)
+                backingUpKey = p.key
                 if (dao.backupFor(p.key) == null) {
                     Vault.copy(getApplication(), p)?.let { dao.addBackup(it) }
                 }
+                backingUpKey = null
             }
             backupProgress.value = null
         }
@@ -224,6 +231,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             update.value = UpdateState.Downloading(0)
             update.value = try {
                 UpdateState.Ready(Updater.download(getApplication(), info) { update.value = UpdateState.Downloading(it) })
+            } catch (e: SecurityException) {
+                UpdateState.Error("The downloaded file didn't pass the safety check, so it wasn't installed.")
             } catch (e: Exception) {
                 UpdateState.Error("The download didn't finish. Try again.")
             }

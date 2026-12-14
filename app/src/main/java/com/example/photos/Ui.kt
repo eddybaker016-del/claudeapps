@@ -177,6 +177,11 @@ fun PhotosApp(vm: AppViewModel) {
     fun deleteFromPhone(items: List<Photo>) {
         val uris = PhoneDelete.phoneUris(items)
         if (uris.isEmpty()) return
+        // Never delete an original while its backup copy is still being made.
+        if (vm.isBackupPending(items.map { it.key })) {
+            Toast.makeText(ctx, "Wait for the backup to finish before deleting these.", Toast.LENGTH_LONG).show()
+            return
+        }
         selected = emptySet()
         val request = PhoneDelete.systemRequest(ctx, uris)
         if (request != null) {
@@ -513,7 +518,11 @@ fun PhotosApp(vm: AppViewModel) {
                     Toast.makeText(ctx, "No app to open PDFs. Try Share instead.", Toast.LENGTH_LONG).show()
                 }
             },
-            onShare = { PdfMaker.share(ctx, it) },
+            onShare = {
+                if (!PdfMaker.share(ctx, it)) {
+                    Toast.makeText(ctx, "No app to share with.", Toast.LENGTH_LONG).show()
+                }
+            },
             onDismiss = { vm.closePdf() },
         )
     }
@@ -523,7 +532,11 @@ fun PhotosApp(vm: AppViewModel) {
             update = update,
             onCheck = { vm.checkUpdate() },
             onDownload = vm::downloadUpdate,
-            onInstall = { Updater.install(ctx, it) },
+            onInstall = {
+                if (!Updater.install(ctx, it)) {
+                    Toast.makeText(ctx, "Couldn't open the installer.", Toast.LENGTH_LONG).show()
+                }
+            },
             onDismiss = { showSettings = false },
         )
     }

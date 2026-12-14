@@ -229,7 +229,9 @@ object Vault {
     private fun dir(ctx: Context) = File(ctx.filesDir, "vault").apply { mkdirs() }
 
     suspend fun copy(ctx: Context, p: Photo): BackupEntity? = withContext(Dispatchers.IO) {
-        val ext = p.name.substringAfterLast('.', "jpg").lowercase()
+        // Only a short, plain extension from the file name; anything odd falls back to a safe default.
+        val raw = p.name.substringAfterLast('.', "").lowercase()
+        val ext = if (Regex("[a-z0-9]{1,5}").matches(raw)) raw else if (p.video) "mp4" else "jpg"
         val out = File(dir(ctx), "${UUID.randomUUID()}.$ext")
         try {
             val input = ctx.contentResolver.openInputStream(p.uri) ?: return@withContext null
