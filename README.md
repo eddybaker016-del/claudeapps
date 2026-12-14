@@ -1,6 +1,6 @@
 # Photos
 
-A Google Photos style gallery for Android that works fully offline. The app has no internet permission at all.
+A Google Photos style gallery for Android that works fully offline. Your photos and videos never leave the phone. The only internet use is checking for and downloading app updates (see **Updates** below).
 
 - **Photos**: your whole phone library, pictures and videos, grouped by month. Tap to open and swipe. Videos play in the viewer. Press and hold to select several.
 - **Albums**: custom albums you create, rename and delete. Add photos and videos from the library or from any selection. Deleting an album never deletes anything else.

@@ -1,9 +1,13 @@
 package com.example.photos
 
+import android.Manifest
 import android.content.ContentUris
 import android.content.Context
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
+import androidx.core.content.ContextCompat
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -218,7 +222,29 @@ object MediaRepo {
                 )
             }
         }
-        return out.sortedByDescending { it.date }
+        return out
+    }
+
+    /**
+     * A cheap fingerprint of the phone's media library (Android 11+). It changes whenever a
+     * photo or video is added, edited or deleted, so the app can skip re-reading everything
+     * when nothing changed. Returns null when it can't tell, which means "reload".
+     */
+    fun stamp(ctx: Context): String? {
+        if (Build.VERSION.SDK_INT < 30) return null
+        // With "Allow limited access" (Android 14+), the shared set can change without the
+        // library changing, so always reload. Those sets are small anyway.
+        if (Build.VERSION.SDK_INT >= 34 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return null
+        }
+        return try {
+            val volume = MediaStore.VOLUME_EXTERNAL
+            "${MediaStore.getVersion(ctx, volume)}:${MediaStore.getGeneration(ctx, volume)}"
+        } catch (e: Exception) {
+            null
+        }
     }
 }
 

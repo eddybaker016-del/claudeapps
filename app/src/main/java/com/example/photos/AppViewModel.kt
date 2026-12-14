@@ -106,9 +106,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    fun refresh() {
-        viewModelScope.launch {
-            device.value = withContext(Dispatchers.IO) { MediaRepo.load(getApplication()) }
+    private var loadJob: Job? = null
+    private var lastStamp: String? = null
+
+    /**
+     * Reads the phone's library again, but only if it changed since the last read.
+     * [force] always reloads (after a permission change or a delete).
+     */
+    fun refresh(force: Boolean = false) {
+        if (!force && loadJob?.isActive == true) return
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
+            val app = getApplication<Application>()
+            val stamp = withContext(Dispatchers.IO) { MediaRepo.stamp(app) }
+            if (!force && stamp != null && stamp == lastStamp) return@launch
+            device.value = withContext(Dispatchers.IO) { MediaRepo.load(app) }
+            lastStamp = stamp
         }
     }
 
