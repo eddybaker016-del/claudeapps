@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         granted = hasAccess()
         if (granted) vm.refresh()
+        vm.autoCheck()
     }
 }
 

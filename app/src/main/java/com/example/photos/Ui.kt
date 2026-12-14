@@ -52,7 +52,10 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -90,6 +93,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -118,6 +122,8 @@ fun PhotosApp(vm: AppViewModel) {
     val vault by vm.vault.collectAsState()
     val albums by vm.albums.collectAsState()
     val progress by vm.backupProgress.collectAsState()
+    val update by vm.update.collectAsState()
+    var showSettings by remember { mutableStateOf(false) }
 
     var tab by remember { mutableStateOf(Tab.Photos) }
     var openAlbumId by remember { mutableStateOf<Long?>(null) }
@@ -228,7 +234,16 @@ fun PhotosApp(vm: AppViewModel) {
                                 }
                             },
                         )
-                        else -> TopAppBar(title = { Text(tab.label) })
+                        else -> TopAppBar(
+                            title = { Text(tab.label) },
+                            actions = {
+                                IconButton({ showSettings = true }) {
+                                    BadgedBox(badge = {
+                                        if (update is UpdateState.Available || update is UpdateState.Ready) Badge()
+                                    }) { Icon(Icons.Outlined.SystemUpdate, "App updates") }
+                                }
+                            },
+                        )
                     }
                 },
                 bottomBar = {
@@ -391,6 +406,16 @@ fun PhotosApp(vm: AppViewModel) {
                 }) { Text("Delete") }
             },
             dismissButton = { TextButton({ confirmDelete = null }) { Text("Cancel") } },
+        )
+    }
+
+    if (showSettings) {
+        SettingsDialog(
+            update = update,
+            onCheck = { vm.checkUpdate() },
+            onDownload = vm::downloadUpdate,
+            onInstall = { Updater.install(ctx, it) },
+            onDismiss = { showSettings = false },
         )
     }
 }
@@ -773,5 +798,58 @@ fun NameDialog(
         },
         confirmButton = { TextButton({ onConfirm(name.trim()) }, enabled = name.isNotBlank()) { Text(confirm) } },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun SettingsDialog(
+    update: UpdateState,
+    onCheck: () -> Unit,
+    onDownload: (UpdateInfo) -> Unit,
+    onInstall: (File) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Photos ${BuildConfig.VERSION_NAME}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Your photos never leave this phone. The internet is only used to check for and download app updates.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                when (update) {
+                    UpdateState.Idle -> {}
+                    UpdateState.Checking -> {
+                        Text("Checking for updates")
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    UpdateState.UpToDate -> Text("You have the latest version.")
+                    is UpdateState.Available -> {
+                        Text("Version ${update.info.versionName} is available.")
+                        if (update.info.notes.isNotBlank()) {
+                            Text(update.info.notes, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    is UpdateState.Downloading -> {
+                        Text("Downloading ${update.percent}%")
+                        LinearProgressIndicator(progress = { update.percent / 100f }, modifier = Modifier.fillMaxWidth())
+                    }
+                    is UpdateState.Ready -> Text(
+                        "Downloaded. Tap Install, then confirm. If Android asks first, allow installs from Photos, come back, and tap Install again.",
+                    )
+                    is UpdateState.Error -> Text(update.message, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            when (update) {
+                is UpdateState.Available -> TextButton({ onDownload(update.info) }) { Text("Download ${update.info.versionName}") }
+                is UpdateState.Ready -> TextButton({ onInstall(update.file) }) { Text("Install") }
+                UpdateState.Checking, is UpdateState.Downloading -> {}
+                else -> TextButton(onCheck) { Text("Check for updates") }
+            }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("Close") } },
     )
 }

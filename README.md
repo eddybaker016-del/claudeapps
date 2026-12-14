@@ -7,38 +7,21 @@ A Google Photos style gallery for Android that works fully offline. The app has 
 - **Backed up**: the app's own gallery. Backing up copies pictures and videos into the app's private storage on the phone, so they stay even if you delete the originals from the camera roll.
 - **Favorites**: tap the heart in the viewer.
 
-## Get the APK (no Android Studio needed)
+## Get the APK
 
-1. Create a free GitHub account and a new repository (private is fine).
-2. Upload everything in this folder to it, including the hidden `.github` folder.
-3. Open the repository's **Actions** tab. The **Build APK** workflow runs on its own (or press Run workflow).
-4. When it finishes (a few minutes), open the run and download **Photos-apk** at the bottom. Unzip it to get `app-debug.apk`.
-5. Copy the APK to your phone and open it. Android will ask you to allow installing from that app (Files, Chrome, etc.). Allow it once.
+Every push to `main` builds a signed APK on GitHub and publishes it on the repo's **Releases** page. Download `Photos.apk` from the newest release and open it on your phone.
 
-## Or build it in Android Studio
+## Updates
 
-Open this folder in Android Studio, let Gradle sync, then Build > Build APK(s). The file ends up in `app/build/outputs/apk/debug/`.
+The app checks the newest release when you open it (at most every 6 hours), or tap the update icon in the top bar. When a newer version exists, the icon gets a dot: tap it, then **Download** and **Install**. Android always asks you to confirm the install, and the first time it asks you to allow installs from Photos.
 
-## Installing a newer version later
-
-Build a new APK and install it over the old one. Your albums and backups are kept, as long as the new APK is signed with the same key as the old one. A debug APK built on a different computer uses a different key, so Android will refuse to install it over the old one and you'd have to uninstall first, which deletes your backups. To avoid that, either always build on the same machine, or make one signing key and use it every time:
-
-1. `keytool -genkey -v -keystore photos.jks -alias photos -keyalg RSA -keysize 2048 -validity 10000`
-2. Create `keystore.properties` next to `settings.gradle.kts`:
-   ```
-   storeFile=/full/path/to/photos.jks
-   storePassword=...
-   keyAlias=photos
-   keyPassword=...
-   ```
-3. Build with Build > Generate Signed App Bundle / APK > APK (release).
-
-Keep the key file safe. If you lose it you can never update the app in place.
-Raise `versionCode` in `app/build.gradle.kts` for each new build.
+This needs:
+- the repo to be **public**, so the phone can download releases without a password
+- two repo secrets (**Settings > Secrets and variables > Actions**): `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD`. That key signs every build. Keep a copy somewhere safe: without it, future versions can't install over the old one.
 
 ## Good to know
 
-- Backed up files live in the app's private storage. **Uninstalling the app deletes them**, and so does clearing the app's data. Copy anything you can't lose somewhere else first.
+- Backed up files live in the app's private storage. **Uninstalling the app deletes them**, and so does clearing the app's data.
 - Android 14+ lets you share only some photos. The app shows whatever you allowed.
-- If you ran an earlier version of this project, uninstall it first. The database layout changed.
 - Backing up a long video copies the whole file, so it takes space and time.
+- The internet is used only for update checks and downloads. Photos never leave the phone.

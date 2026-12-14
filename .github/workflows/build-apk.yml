@@ -23,15 +23,45 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Build debug APK
+      - name: Load the signing key from the repo's secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Add the KEYSTORE_BASE64 and KEYSTORE_PASSWORD secrets (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/photos.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/photos.jks" >> "$GITHUB_ENV"
+
+      - name: Build signed APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          gradle assembleDebug --no-daemon --stacktrace
+          CODE=$((100 + GITHUB_RUN_NUMBER))
+          NAME="1.0.$GITHUB_RUN_NUMBER"
+          echo "APP_CODE=$CODE" >> "$GITHUB_ENV"
+          echo "APP_NAME=$NAME" >> "$GITHUB_ENV"
+          gradle assembleRelease --no-daemon --stacktrace -PappVersionCode=$CODE -PappVersionName=$NAME
 
-      - name: Publish APK as a release
+      - name: Publish the release the app updates from
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NOTES: ${{ github.event.head_commit.message }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk Photos.apk
+          cp app/build/outputs/apk/release/app-release.apk Photos.apk
+          TAG="v$APP_NAME"
+          python3 - <<'PY'
+          import json, os
+          json.dump({
+              "versionCode": int(os.environ["APP_CODE"]),
+              "versionName": os.environ["APP_NAME"],
+              "apkUrl": f"https://github.com/{os.environ['REPO']}/releases/download/v{os.environ['APP_NAME']}/Photos.apk",
+              "notes": (os.environ.get("NOTES") or "").splitlines()[0] if os.environ.get("NOTES") else "",
+          }, open("version.json", "w"))
+          PY
+          cat version.json
           gh release delete latest --yes --cleanup-tag || true
-          gh release create latest Photos.apk --title "Photos APK" --notes "Latest build of the Photos app." --target "$GITHUB_SHA"
+          gh release create "$TAG" Photos.apk version.json --title "Photos $APP_NAME" --notes "${NOTES:-New build}" --target "$GITHUB_SHA" --latest

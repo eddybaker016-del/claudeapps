@@ -15,19 +15,35 @@ android {
         applicationId = "com.example.photos"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        // The cloud build passes these in, so every release counts up automatically.
+        versionCode = (project.findProperty("appVersionCode") as String?)?.toInt() ?: 1
+        versionName = (project.findProperty("appVersionName") as String?) ?: "1.0.0"
+
+        // Where the app looks for new versions: the newest GitHub release.
+        buildConfigField(
+            "String",
+            "UPDATE_URL",
+            "\"https://github.com/eddybaker016-del/claudeapps/releases/latest/download/version.json\"",
+        )
     }
 
-    // Optional: create keystore.properties next to settings.gradle.kts (see README.md)
-    // so every release is signed with the SAME key. Android only installs a newer
-    // version over an old one if both are signed with the same key.
+    // Every release must be signed with the SAME key, or Android refuses the update.
+    // The cloud build reads the key from the repo's secrets (never stored in the code).
+    // On your own computer you can use keystore.properties instead (see README.md).
+    val envStore = System.getenv("KEYSTORE_FILE")
     val keystoreFile = rootProject.file("keystore.properties")
     signingConfigs {
-        if (keystoreFile.exists()) {
+        if (envStore != null) {
+            create("release") {
+                storeFile = file(envStore)
+                storePassword = System.getenv("KEYSTORE_PASSWORD")
+                keyAlias = "photos"
+                keyPassword = System.getenv("KEYSTORE_PASSWORD")
+            }
+        } else if (keystoreFile.exists()) {
             create("release") {
                 val p = Properties().apply { keystoreFile.inputStream().use { load(it) } }
-                storeFile = file(p["storeFile"] as String)
+                storeFile = rootProject.file(p["storeFile"] as String)
                 storePassword = p["storePassword"] as String
                 keyAlias = p["keyAlias"] as String
                 keyPassword = p["keyPassword"] as String
@@ -44,6 +60,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {

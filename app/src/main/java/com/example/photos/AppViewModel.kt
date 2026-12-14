@@ -1,6 +1,7 @@
 package com.example.photos
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -17,8 +18,20 @@ import java.io.File
 
 data class AlbumUi(val id: Long, val name: String, val photos: List<Photo>)
 
+sealed interface UpdateState {
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+    data object UpToDate : UpdateState
+    data class Available(val info: UpdateInfo) : UpdateState
+    data class Downloading(val percent: Int) : UpdateState
+    data class Ready(val file: File) : UpdateState
+    data class Error(val message: String) : UpdateState
+}
+
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val dao = AppDb.get(app).dao()
+    private val prefs = app.getSharedPreferences("photos", Context.MODE_PRIVATE)
+    val update = MutableStateFlow<UpdateState>(UpdateState.Idle)
 
     private val device = MutableStateFlow<List<Photo>>(emptyList())
     private val favorites = dao.favorites().map { it.toSet() }
@@ -127,6 +140,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     Vault.delete(it.vaultPath)
                     dao.removeBackup(it.sourceUri)
                 }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ updates (the only network use)
+
+    /** Checks quietly when the app opens, at most every 6 hours. */
+    fun autoCheck() {
+        val sixHours = 6L * 60 * 60 * 1000
+        if (System.currentTimeMillis() - prefs.getLong("lastCheck", 0) > sixHours) checkUpdate(silent = true)
+    }
+
+    fun checkUpdate(silent: Boolean = false) {
+        val s = update.value
+        if (s is UpdateState.Checking || s is UpdateState.Downloading || s is UpdateState.Ready) return
+        viewModelScope.launch {
+            update.value = UpdateState.Checking
+            update.value = try {
+                val info = Updater.check()
+                prefs.edit().putLong("lastCheck", System.currentTimeMillis()).apply()
+                if (info.versionCode > BuildConfig.VERSION_CODE) UpdateState.Available(info) else UpdateState.UpToDate
+            } catch (e: Exception) {
+                if (silent) UpdateState.Idle
+                else UpdateState.Error("Couldn't check for updates. Make sure you're online and try again.")
+            }
+        }
+    }
+
+    fun downloadUpdate(info: UpdateInfo) {
+        if (update.value is UpdateState.Downloading) return
+        viewModelScope.launch {
+            update.value = UpdateState.Downloading(0)
+            update.value = try {
+                UpdateState.Ready(Updater.download(getApplication(), info) { update.value = UpdateState.Downloading(it) })
+            } catch (e: Exception) {
+                UpdateState.Error("The download didn't finish. Try again.")
             }
         }
     }
