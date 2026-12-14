@@ -6,7 +6,13 @@ import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.MediaController
 import android.widget.VideoView
+import android.app.Activity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -138,6 +144,43 @@ fun PhotosApp(vm: AppViewModel) {
     var confirmAlbumDelete by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
 
+    // ---- deleting from the phone (camera roll). Backed up copies are not touched.
+    val scope = rememberCoroutineScope()
+    var confirmPhoneDelete by remember { mutableStateOf<List<Photo>?>(null) }
+    var legacyLeft by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    lateinit var runLegacy: (List<Uri>) -> Unit
+    val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK && legacyLeft.isNotEmpty()) {
+            runLegacy(legacyLeft) // Android 10: permission given for one file, carry on.
+        } else {
+            legacyLeft = emptyList()
+            vm.refresh()
+        }
+    }
+    runLegacy = { uris ->
+        scope.launch {
+            val (ask, left) = PhoneDelete.deleteDirect(ctx, uris)
+            legacyLeft = left
+            if (ask != null) {
+                deleteLauncher.launch(IntentSenderRequest.Builder(ask).build())
+            } else {
+                vm.refresh()
+            }
+        }
+    }
+    fun deleteFromPhone(items: List<Photo>) {
+        val uris = PhoneDelete.phoneUris(items)
+        if (uris.isEmpty()) return
+        selected = emptySet()
+        val request = PhoneDelete.systemRequest(ctx, uris)
+        if (request != null) {
+            legacyLeft = emptyList()
+            deleteLauncher.launch(IntentSenderRequest.Builder(request).build()) // Android asks to confirm.
+        } else {
+            confirmPhoneDelete = items // Older Android: ask in the app first.
+        }
+    }
+
     val album = albums.firstOrNull { it.id == openAlbumId }
     val context: List<Photo> = when {
         album != null -> album.photos
@@ -206,6 +249,9 @@ fun PhotosApp(vm: AppViewModel) {
                                         vm.removeFromAlbum(album.id, chosen.map { it.key })
                                         selected = emptySet()
                                     }) { Icon(Icons.Outlined.RemoveCircleOutline, "Remove from album") }
+                                }
+                                if (album == null && tab == Tab.Photos) {
+                                    IconButton({ deleteFromPhone(chosen) }) { Icon(Icons.Outlined.Delete, "Delete from phone") }
                                 }
                                 if (album == null && tab == Tab.Backup) {
                                     IconButton({ confirmDelete = chosen }) { Icon(Icons.Outlined.Delete, "Delete backup") }
@@ -341,6 +387,7 @@ fun PhotosApp(vm: AppViewModel) {
                 onAlbum = { albumTarget = listOf(it) },
                 onBackup = { vm.backup(listOf(it)) },
                 onDelete = { confirmDelete = listOf(it) },
+                onDeleteFromPhone = { deleteFromPhone(listOf(it)) },
             )
         }
     }
@@ -406,6 +453,22 @@ fun PhotosApp(vm: AppViewModel) {
                 }) { Text("Delete") }
             },
             dismissButton = { TextButton({ confirmDelete = null }) { Text("Cancel") } },
+        )
+    }
+
+    confirmPhoneDelete?.let { victims ->
+        val n = victims.size
+        AlertDialog(
+            onDismissRequest = { confirmPhoneDelete = null },
+            title = { Text(if (n == 1) "Delete from your phone?" else "Delete $n items from your phone?") },
+            text = { Text("They'll be removed from your phone's gallery for good. Anything you backed up stays in the app.") },
+            confirmButton = {
+                TextButton({
+                    confirmPhoneDelete = null
+                    runLegacy(PhoneDelete.phoneUris(victims))
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton({ confirmPhoneDelete = null }) { Text("Cancel") } },
         )
     }
 
@@ -678,31 +741,36 @@ fun Viewer(
     onAlbum: (Photo) -> Unit,
     onBackup: (Photo) -> Unit,
     onDelete: (Photo) -> Unit,
+    onDeleteFromPhone: (Photo) -> Unit,
 ) {
     if (photos.isEmpty()) {
         LaunchedEffect(Unit) { onClose() }
         return
     }
     val pager = rememberPagerState(initialPage = start.coerceIn(0, photos.lastIndex)) { photos.size }
+    var zoomed by remember { mutableStateOf(false) }
     BackHandler(onBack = onClose)
     val current = photos.getOrNull(pager.currentPage) ?: return
+    LaunchedEffect(pager.currentPage) { zoomed = false }
 
     // The empty tap handler stops taps from reaching the grid underneath.
     Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) { detectTapGestures { } }) {
         HorizontalPager(
             state = pager,
             modifier = Modifier.fillMaxSize(),
+            userScrollEnabled = !zoomed,
             key = { photos.getOrNull(it)?.key ?: it },
         ) { i ->
             val item = photos[i]
+            val active = pager.currentPage == i
             if (item.video) {
-                VideoPage(item.uri, active = pager.currentPage == i)
+                VideoPage(item.uri, active = active)
             } else {
-                AsyncImage(
-                    model = item.uri,
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
+                ZoomableImage(
+                    uri = item.uri,
+                    description = item.name,
+                    active = active,
+                    onZoomed = { if (active) zoomed = it },
                 )
             }
         }
@@ -731,6 +799,11 @@ fun Viewer(
                     tint = Color.White, modifier = Modifier.padding(12.dp),
                 )
                 else -> IconButton({ onBackup(current) }) { Icon(Icons.Outlined.CloudUpload, "Back up", tint = Color.White) }
+            }
+            if (!inVault && current.uri.scheme == "content") {
+                IconButton({ onDeleteFromPhone(current) }) {
+                    Icon(Icons.Outlined.Delete, "Delete from phone", tint = Color.White)
+                }
             }
         }
     }

@@ -7,6 +7,10 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <!-- Android 9 and older need this to delete photos from the phone. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
 
     <!-- The ONLY use of the internet: checking for and downloading app updates. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -15,7 +19,8 @@
     <application
         android:name=".GalleryApp"
         android:allowBackup="false"
-        android:icon="@android:drawable/ic_menu_gallery"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:label="Photos"
         android:theme="@style/Theme.Photos">
 
