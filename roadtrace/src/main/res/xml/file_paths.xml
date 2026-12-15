@@ -2,4 +2,7 @@
 <paths>
     <cache-path name="updates" path="updates/" />
     <cache-path name="share" path="share/" />
+    <!-- Where the camera saves photos taken for a pin (the app keeps them in either place). -->
+    <external-files-path name="pin_photos" path="pins/photos/" />
+    <files-path name="pin_photos_internal" path="pins/photos/" />
 </paths>

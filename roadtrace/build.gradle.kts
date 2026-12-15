@@ -83,6 +83,9 @@ dependencies {
     implementation("org.osmdroid:osmdroid-android:6.1.20")
     // Background uploads that wait for internet and retry by themselves.
     implementation("androidx.work:work-runtime-ktx:2.10.0")
+    // Photos on pins: showing them, and reading where/when a picture was taken.
+    implementation("io.coil-kt:coil-compose:2.7.0")
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     testImplementation("junit:junit:4.13.2")
 

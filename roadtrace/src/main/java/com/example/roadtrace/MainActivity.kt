@@ -11,6 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -36,7 +37,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.AddLocationAlt
+import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Settings
@@ -46,6 +51,9 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -125,13 +133,18 @@ private fun Screen(holder: MapHolder) {
     var data by remember { mutableStateOf<MapData?>(null) }
     var syncing by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf<String?>(null) }
+    var menu by remember { mutableStateOf(false) }
     var showDrives by remember { mutableStateOf(false) }
+    var showPlaces by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showUpdates by remember { mutableStateOf(false) }
     var gap by remember { mutableStateOf<UnsureGap?>(null) }
+    var openPin by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
 
     holder.onGapTapped = { gap = it }
+    holder.onPinTapped = { openPin = it }
+    holder.onLongPress = { p -> openPin = Pins.add(ctx, p.latitude, p.longitude).id }
 
     LaunchedEffect(revision, reload) {
         val d = withContext(Dispatchers.IO) { loadMapData(ctx) }
@@ -143,6 +156,13 @@ private fun Screen(holder: MapHolder) {
         holder.showLive(copy)
     }
     LaunchedEffect(live != null) { holder.follow(live != null) }
+    // Messages fade away by themselves so the map stays clean.
+    LaunchedEffect(status, syncing) {
+        if (status != null && !syncing) {
+            kotlinx.coroutines.delay(6000)
+            status = null
+        }
+    }
 
     val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res[Manifest.permission.ACCESS_FINE_LOCATION] == true) {
@@ -175,82 +195,146 @@ private fun Screen(holder: MapHolder) {
             reload++
         }
     }
+    // Photos picked from the gallery each become a pin where (and when) they were taken.
+    val pickPhotoPins = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(50)) { uris ->
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        scope.launch {
+            val here = holder.here()
+            val made = withContext(Dispatchers.IO) {
+                val noPlace = ArrayList<android.net.Uri>()
+                var count = 0
+                var last: Pin? = null
+                for (u in uris) {
+                    val place = Pins.photoPlace(ctx, u)
+                    if (place == null) {
+                        noPlace.add(u)
+                        continue
+                    }
+                    val pin = Pins.add(ctx, place.first, place.second, place.third ?: System.currentTimeMillis())
+                    last = Pins.import(ctx, pin.id, listOf(u))
+                    count++
+                }
+                if (noPlace.isNotEmpty()) {
+                    // No location saved in these photos: put them together on one pin where you are.
+                    val pin = Pins.add(ctx, here.latitude, here.longitude)
+                    last = Pins.import(ctx, pin.id, noPlace)
+                    count++
+                }
+                count to last
+            }
+            made.second?.let { holder.flyTo(it.lat, it.lon) }
+            status = if (made.first == 1) "Photo pin added." else "${made.first} photo pins added."
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { holder.map }, modifier = Modifier.fillMaxSize())
 
-        // Top: name and the small buttons.
+        // Top: unlocked distance on the left, one menu button on the right.
         Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Surface(shape = RoundedCornerShape(20.dp), color = Color(0xE6202428)) {
-                Text(
-                    "RoadTrace",
-                    Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
-                )
+            val km = data?.unlockedKm ?: 0.0
+            if (km > 0) {
+                Surface(shape = RoundedCornerShape(16.dp), color = Glass) {
+                    Text(
+                        "${"%.1f".format(km)} km",
+                        Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
             Spacer(Modifier.weight(1f))
-            RoundButton(Icons.Outlined.SystemUpdate, "Check for updates") { showUpdates = true }
-            Spacer(Modifier.width(6.dp))
-            RoundButton(Icons.AutoMirrored.Outlined.List, "Drives") { showDrives = true }
-            Spacer(Modifier.width(6.dp))
-            RoundButton(Icons.Outlined.Settings, "Settings") { showSettings = true }
+            Box {
+                RoundButton(Icons.Outlined.MoreVert, "Menu") { menu = true }
+                DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text("Drives") }, { menu = false; showDrives = true },
+                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.List, null) })
+                    DropdownMenuItem({ Text("Places and photos") }, { menu = false; showPlaces = true },
+                        leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, null) })
+                    DropdownMenuItem({ Text("Add pins from photos") }, {
+                        menu = false
+                        pickPhotoPins.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }, leadingIcon = { Icon(Icons.Outlined.AddPhotoAlternate, null) })
+                    DropdownMenuItem({ Text("Settings") }, { menu = false; showSettings = true },
+                        leadingIcon = { Icon(Icons.Outlined.Settings, null) })
+                    DropdownMenuItem({ Text("Check for updates") }, { menu = false; showUpdates = true },
+                        leadingIcon = { Icon(Icons.Outlined.SystemUpdate, null) })
+                }
+            }
         }
 
-        // Bottom: status and the two big buttons, kept above the navigation bar.
+        // Bottom: a few small floating buttons, kept above the navigation bar.
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(Modifier.fillMaxWidth()) {
-                Spacer(Modifier.weight(1f))
-                RoundButton(Icons.Outlined.MyLocation, "Center on me") { holder.centerOnMe() }
-            }
             val unsure = data?.unsure?.size ?: 0
             val text = when {
                 live != null -> liveText(live!!)
                 status != null -> status!!
-                unsure > 0 -> "$unsure spot(s) where GPS was lost and more than one route fits. Tap a dashed line to pick the way you went."
+                unsure > 0 -> "Tap a dashed line: GPS was lost there, pick the way you went."
                 else -> null
             }
-            if (text != null || syncing) {
-                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xE6202428), modifier = Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(12.dp)) {
-                        if (text != null) Text(text, color = Color.White, style = MaterialTheme.typography.bodyMedium)
-                        if (syncing) {
-                            Spacer(Modifier.height(6.dp))
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                        }
-                    }
+            if (text != null) {
+                Surface(shape = RoundedCornerShape(16.dp), color = Glass, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Text(
+                        text,
+                        Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        if (syncing) {
+                            CircularProgressIndicator(Modifier.size(48.dp), color = Color.White, strokeWidth = 2.dp)
+                        }
+                        RoundButton(Icons.Outlined.CloudSync, "Sync", size = 44) { sync() }
+                    }
+                }
+                Spacer(Modifier.weight(1f))
                 if (live == null) {
                     Button(
                         { startDrive() },
-                        Modifier.weight(1f).heightIn(min = 56.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD50000), contentColor = Color.White),
-                    ) { Text("Start drive", fontWeight = FontWeight.Bold) }
+                        Modifier.height(52.dp),
+                        shape = RoundedCornerShape(26.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935), contentColor = Color.White),
+                    ) { Text("Start", fontWeight = FontWeight.Bold) }
                 } else {
                     Button(
                         { Recorder.stop(ctx) },
-                        Modifier.weight(1f).heightIn(min = 56.dp),
+                        Modifier.height(52.dp),
+                        shape = RoundedCornerShape(26.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                    ) { Text("Stop drive", fontWeight = FontWeight.Bold) }
+                    ) {
+                        Box(Modifier.size(10.dp).background(Color(0xFFE53935), RoundedCornerShape(2.dp)))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Stop", fontWeight = FontWeight.Bold)
+                    }
                 }
-                FilledTonalButton({ sync() }, Modifier.weight(1f).heightIn(min = 56.dp), enabled = !syncing) {
-                    Icon(Icons.Outlined.CloudSync, null)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Sync")
+                Spacer(Modifier.weight(1f))
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.End) {
+                    RoundButton(Icons.Outlined.AddLocationAlt, "Drop a pin here") {
+                        val p = holder.here()
+                        openPin = Pins.add(ctx, p.latitude, p.longitude).id
+                    }
+                    RoundButton(Icons.Outlined.MyLocation, "Center on me") { holder.centerOnMe() }
                 }
             }
         }
     }
 
     if (showDrives) DrivesDialog({ showDrives = false }, { reload++ })
+    if (showPlaces) PlacesDialog({ showPlaces = false }) { pin ->
+        showPlaces = false
+        holder.flyTo(pin.lat, pin.lon)
+        openPin = pin.id
+    }
     if (showSettings) SettingsDialog { showSettings = false }
     if (showUpdates) UpdateDialog { showUpdates = false }
     gap?.let { g ->
@@ -260,19 +344,27 @@ private fun Screen(holder: MapHolder) {
             reload++
         }, onClose = { gap = null })
     }
+    openPin?.let { id -> PinDialog(id) { openPin = null } }
 }
 
+private val Glass = Color(0xCC1E2226)
+
 @Composable
-private fun RoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    Box(Modifier.size(44.dp).background(Color(0xE6202428), CircleShape), contentAlignment = Alignment.Center) {
-        IconButton(onClick) { Icon(icon, label, tint = Color.White) }
+private fun RoundButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    size: Int = 44,
+    onClick: () -> Unit,
+) {
+    Box(Modifier.size(size.dp).background(Glass, CircleShape), contentAlignment = Alignment.Center) {
+        IconButton(onClick) { Icon(icon, label, tint = Color.White, modifier = Modifier.size(22.dp)) }
     }
 }
 
 private fun liveText(l: LiveDrive): String {
     val mins = (System.currentTimeMillis() - l.startedAt) / 60000
     val gps = if (l.points == 0) "Waiting for GPS…" else "GPS ±${l.accuracy.toInt()} m"
-    return "Recording: ${"%.1f".format(l.km)} km, ${mins / 60}h ${mins % 60}m, ${l.points} points. $gps"
+    return "● ${"%.1f".format(l.km)} km · ${mins / 60}h ${"%02d".format(mins % 60)} · $gps"
 }
 
 private fun whenText(ctx: Context, ms: Long): String =
