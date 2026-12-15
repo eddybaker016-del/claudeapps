@@ -65,8 +65,11 @@ class GitHub(private val token: String, private val repo: String) {
         val msg = try { JSONObject(String(body)).optString("message") } catch (e: Exception) { "" }
         throw SyncError(
             when (code) {
-                401 -> "GitHub refused the token (expired or mistyped). Check Settings."
-                403, 404 -> "The token can't reach $repo. It needs Contents: Read and write on that repo."
+                401 -> "GitHub refused the token (expired or mistyped). Check Settings. (401 $msg)"
+                404 -> "The token can't see $repo. Edit the token on GitHub: Repository access must include " +
+                    "Claude-apps. (404 $msg)"
+                403 -> "The token can see $repo but isn't allowed to do this. Edit the token on GitHub: " +
+                    "Contents must be Read and write. (403 $msg)"
                 else -> "$what failed ($code) $msg"
             },
         )
