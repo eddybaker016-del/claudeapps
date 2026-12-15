@@ -18,9 +18,6 @@ class PinMark(val pin: Pin, val thumb: android.graphics.Bitmap?)
 
 class UnsureGap(val key: String, val seconds: Int, val options: List<List<GeoPoint>>)
 
-val OPTION_COLORS = intArrayOf(0xFFFF9800.toInt(), 0xFFB388FF.toInt(), 0xFF00E5FF.toInt())
-val OPTION_NAMES = listOf("Orange", "Purple", "Blue")
-private const val RED = 0xFFFF1744.toInt()
 
 fun loadMapData(ctx: Context): MapData {
     val thumbPx = (46 * ctx.resources.displayMetrics.density).toInt()
