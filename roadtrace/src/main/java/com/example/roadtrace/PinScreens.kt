@@ -450,7 +450,9 @@ fun PinPopup(pin: Pin, x: Float, y: Float, onPhoto: (Int) -> Unit, onEdit: () ->
     val margin = with(density) { 8.dp.toPx() }
     val above = with(density) { 26.dp.toPx() } // clears the pin itself
     val left = (x - size.width / 2f).coerceIn(margin, maxOf(margin, screenW - size.width - margin))
-    val arrowX = (x - left).coerceIn(with(density) { 24.dp.toPx() }, maxOf(1f, size.width - with(density) { 24.dp.toPx() }))
+    // Before the card is measured its width is 0; keep the range valid (min <= max) or coerceIn crashes.
+    val edge = with(density) { 24.dp.toPx() }
+    val arrowX = if (size.width > 2 * edge) (x - left).coerceIn(edge, size.width - edge) else size.width / 2f
     val card = Color(0xFF2B2B30)
     Column(
         Modifier
