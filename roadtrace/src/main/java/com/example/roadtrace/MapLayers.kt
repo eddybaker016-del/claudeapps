@@ -2,13 +2,12 @@ package com.example.roadtrace
 
 import android.content.Context
 import android.graphics.Canvas
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
 import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
+import org.osmdroid.util.MapTileIndex
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.CustomZoomButtonsController
 import org.osmdroid.views.MapView
@@ -126,6 +125,26 @@ private fun arrowsFor(lines: List<List<GeoPoint>>): List<Arrow> {
     return out
 }
 
+/**
+ * A light, quiet street map (CARTO "Positron", free, no key) so the red streets
+ * stand out. OpenStreetMap's own tile servers don't allow apps like this one.
+ * Uses the sharp double-resolution tiles.
+ */
+private object QuietMap : OnlineTileSourceBase(
+    "CartoPositron", 0, 20, 512, ".png",
+    arrayOf(
+        "https://a.basemaps.cartocdn.com/light_all/",
+        "https://b.basemaps.cartocdn.com/light_all/",
+        "https://c.basemaps.cartocdn.com/light_all/",
+        "https://d.basemaps.cartocdn.com/light_all/",
+    ),
+    "© OpenStreetMap contributors © CARTO",
+) {
+    override fun getTileURLString(pMapTileIndex: Long): String =
+        baseUrl + MapTileIndex.getZoom(pMapTileIndex) + "/" + MapTileIndex.getX(pMapTileIndex) + "/" +
+            MapTileIndex.getY(pMapTileIndex) + "@2x.png"
+}
+
 /** The map view and the layers on it. */
 class MapHolder(ctx: Context) {
     val map: MapView
@@ -163,27 +182,13 @@ class MapHolder(ctx: Context) {
         conf.tileFileSystemCacheTrimBytes = 600L * 1024 * 1024
         conf.expirationOverrideDuration = 30L * 24 * 60 * 60 * 1000
         map = MapView(ctx).apply {
-            setTileSource(TileSourceFactory.MAPNIK)
+            setTileSource(QuietMap)
             setMultiTouchControls(true)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
             controller.setZoom(15.0)
             controller.setCenter(GeoPoint(45.5017, -73.5673))
-            isTilesScaledToDpi = true
             setHorizontalMapRepetitionEnabled(false)
         }
-        // A quiet, grey map so the red streets stand out.
-        val muted = ColorMatrix().apply { setSaturation(0f) }
-        muted.postConcat(
-            ColorMatrix(
-                floatArrayOf(
-                    0.82f, 0f, 0f, 0f, 38f,
-                    0f, 0.82f, 0f, 0f, 38f,
-                    0f, 0f, 0.82f, 0f, 38f,
-                    0f, 0f, 0f, 1f, 0f,
-                ),
-            ),
-        )
-        map.overlayManager.tilesOverlay.setColorFilter(ColorMatrixColorFilter(muted))
         // The map data's required credit, small and out of the way.
         map.overlays.add(CopyrightOverlay(ctx).apply {
             setTextSize(9)
