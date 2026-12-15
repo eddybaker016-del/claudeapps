@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -118,6 +119,7 @@ private fun ConfigScreen(id: Int, onDone: () -> Unit) {
     var cfg by remember { mutableStateOf(Store.load(ctx, id)) }
     var pickerRow by remember { mutableStateOf<Int?>(null) }
     var selected by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var showUpdates by remember { mutableStateOf(false) }
     val size = remember(cfg.rows.size) { Sizing.widgetSize(ctx, id, cfg.rows.size) }
 
     fun change(new: WidgetCfg) {
@@ -140,7 +142,10 @@ private fun ConfigScreen(id: Int, onDone: () -> Unit) {
         topBar = {
             TopAppBar(
                 title = { Text("Edit widget") },
-                actions = { TextButton(onDone) { Text("Done") } },
+                actions = {
+                    IconButton({ showUpdates = true }) { Icon(Icons.Outlined.SystemUpdate, "App updates") }
+                    TextButton(onDone) { Text("Done") }
+                },
             )
         },
     ) { pad ->
@@ -218,6 +223,7 @@ private fun ConfigScreen(id: Int, onDone: () -> Unit) {
             onClose = { pickerRow = null },
         )
     }
+    if (showUpdates) UpdateDialog { showUpdates = false }
     }
 }
 

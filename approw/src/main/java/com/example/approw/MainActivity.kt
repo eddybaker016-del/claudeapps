@@ -11,6 +11,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -26,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -144,6 +147,12 @@ private fun HomeScreen(refresh: Int) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+
+            OutlinedButton({ showUpdates = true }, Modifier.fillMaxWidth()) {
+                Icon(Icons.Outlined.SystemUpdate, null)
+                Spacer(Modifier.size(8.dp))
+                Text("Check for updates (version ${BuildConfig.VERSION_NAME})")
+            }
         }
     }
     if (showUpdates) UpdateDialog { showUpdates = false }
@@ -161,7 +170,7 @@ private sealed interface UpdateState {
 }
 
 @Composable
-private fun UpdateDialog(onClose: () -> Unit) {
+fun UpdateDialog(onClose: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<UpdateState>(UpdateState.Checking) }
