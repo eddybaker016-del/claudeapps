@@ -203,8 +203,8 @@ class RecordService : Service(), LocationListener {
             this, 1, Intent(this, RecordService::class.java).setAction(ACTION_PAUSE), PendingIntent.FLAG_IMMUTABLE,
         )
         return Notification.Builder(this, CHANNEL)
-            .setContentTitle(if (driving) "RoadTrace: recording your drive" else "RoadTrace: parked")
-            .setContentText(if (driving) "Saved every second." else "Starts recording by itself when you drive.")
+            .setContentTitle(if (driving) "RoadTrace: recording" else "RoadTrace: standing still")
+            .setContentText(if (driving) "Saved every second." else "Starts recording by itself when you move.")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentIntent(open)
             .setOngoing(true)
@@ -301,7 +301,7 @@ class RecordService : Service(), LocationListener {
         // Where the car stopped: the last fix within a minute and a half of last moving at driving speed.
         val lf = lastFast
         if (lf != null && loc.time <= lf.time + TAIL_MS) parkAt = loc
-        if (maxSpeed >= DRIVING_SPEED && !shownDriving) {
+        if (maxAway >= MIN_TRIP_M && !shownDriving) {
             shownDriving = true
             showState(true)
         }
@@ -331,7 +331,7 @@ class RecordService : Service(), LocationListener {
         if (id == null) return
         val now = System.currentTimeMillis()
         val stillFor = now - anchorAt
-        val falseStart = maxSpeed < DRIVING_SPEED && now - wokeAt >= FALSE_START_MS && maxAway < 150f
+        val falseStart = now - wokeAt >= FALSE_START_MS && maxAway < MIN_TRIP_M
         if (stillFor >= PARK_MS || falseStart) endDrive()
     }
 
@@ -351,12 +351,12 @@ class RecordService : Service(), LocationListener {
         wake = null
         id = null
         Recorder.set(null)
-        val wasDrive = maxSpeed >= DRIVING_SPEED
+        // Eddy wants everything, walks too: any trip that went somewhere counts.
+        val wasDrive = maxAway >= MIN_TRIP_M
         // Walking around with the phone keeps waking the motion sensor: wait longer each time it was a false start.
         falseStarts = if (wasDrive) 0 else falseStarts + 1
-        // Cut the walk away from the car off the end of the drive.
-        val until = lastFast?.let { it.time + TAIL_MS } ?: Long.MAX_VALUE
-        (if (wasDrive) parkAt ?: last else last)?.let {
+        val until = Long.MAX_VALUE
+        last?.let {
             Recorder.prefs(this).edit()
                 .putFloat("park_lat", it.latitude.toFloat()).putFloat("park_lon", it.longitude.toFloat()).apply()
         }
@@ -367,7 +367,7 @@ class RecordService : Service(), LocationListener {
                 Events.changed()
                 SyncWorker.soon(app) // uploads now, or whenever the phone is back online
             } else {
-                Storage.liveFile(app, finished).delete() // never went faster than walking: not a drive
+                Storage.liveFile(app, finished).delete() // never left the spot (moving around the house): not a trip
             }
         }.start()
         if (started) {
@@ -393,7 +393,7 @@ class RecordService : Service(), LocationListener {
             motion = l
             // Give the car a moment: ignore the motion of walking away from it (longer after false starts;
             // the network check below still notices a real drive within a minute or two).
-            val waitMin = when (falseStarts) { 0 -> 3L; 1 -> 10L; 2 -> 20L; else -> 30L }
+            val waitMin = when (falseStarts) { 0 -> 0L; 1 -> 3L; 2 -> 10L; 3 -> 20L; else -> 30L }
             handler.postDelayed({ if (id == null && motion === l) sm.requestTriggerSensor(l, sensor) }, waitMin * 60_000L)
         }
         try {
@@ -450,6 +450,7 @@ class RecordService : Service(), LocationListener {
         private const val ANCHOR_M = 100f
         private const val FALSE_START_MS = 4 * 60_000L
         private const val TAIL_MS = 90_000L
+        private const val MIN_TRIP_M = 150f
         private const val DRIVING_SPEED = 4.5f // m/s, about 16 km/h: faster than walking or running
     }
 }

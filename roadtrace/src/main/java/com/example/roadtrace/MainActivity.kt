@@ -756,8 +756,8 @@ private fun SetupDialog(tick: Int, onClose: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "RoadTrace now records by itself: it starts when you drive and stops about 10 minutes after you park. " +
-                        "There's no Start button anymore. It needs three things from Android:",
+                    "RoadTrace now records by itself, drives and walks: it starts when you move and stops about 10 minutes " +
+                        "after you stay in one place. There's no Start button anymore. It needs three things from Android:",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 SetupRow("1. Location: precise", fine) {
