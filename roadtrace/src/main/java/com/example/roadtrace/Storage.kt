@@ -27,10 +27,19 @@ data class DriveInfo(
 class MatchedDrive(
     val id: String,
     val lines: List<List<DoubleArray>>,
+    val paths: List<List<Piece>>, // the same lines, one piece per road segment
     val gaps: List<Gap>,
 )
 
-class Gap(val t: Long, val seconds: Int, val options: List<List<DoubleArray>>)
+/** One road segment of a drive: which segment ("osmNodeA-osmNodeB"), how much of it was driven, its shape. */
+class Piece(val key: String, val cover: Double, val geo: List<DoubleArray>)
+
+class Gap(
+    val t: Long,
+    val seconds: Int,
+    val options: List<List<DoubleArray>>,
+    val optionPaths: List<List<Piece>>,
+)
 
 fun distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
     val r = 6371000.0
@@ -152,6 +161,14 @@ object Storage {
     private fun parseLine(arr: JSONArray): List<DoubleArray> =
         List(arr.length()) { i -> arr.getJSONArray(i).let { doubleArrayOf(it.getDouble(0), it.getDouble(1)) } }
 
+    private fun parsePath(arr: JSONArray): List<Piece> = List(arr.length()) { i ->
+        val o = arr.getJSONObject(i)
+        Piece(o.getString("s"), o.optDouble("c", 1.0), parseLine(o.getJSONArray("g")))
+    }
+
+    private fun parsePaths(arr: JSONArray?): List<List<Piece>> =
+        if (arr == null) emptyList() else List(arr.length()) { parsePath(arr.getJSONArray(it)) }
+
     fun matched(ctx: Context, id: String): MatchedDrive? {
         val f = matchedFile(ctx, id)
         if (!f.exists()) return null
@@ -162,14 +179,29 @@ object Storage {
             MatchedDrive(
                 id,
                 List(lines.length()) { parseLine(lines.getJSONArray(it)) },
+                parsePaths(o.optJSONArray("paths")),
                 List(gaps.length()) { i ->
                     val g = gaps.getJSONObject(i)
                     val opts = g.getJSONArray("options")
-                    Gap(g.optLong("t"), g.optInt("seconds"), List(opts.length()) { parseLine(opts.getJSONArray(it)) })
+                    Gap(
+                        g.optLong("t"), g.optInt("seconds"),
+                        List(opts.length()) { parseLine(opts.getJSONArray(it)) },
+                        parsePaths(g.optJSONArray("optionPaths")),
+                    )
                 },
             )
         } catch (e: Exception) {
             null
+        }
+    }
+
+    /** Every unlocked road segment and when it was first driven (kept for reference). */
+    fun saveUnlocked(ctx: Context, unlocked: Map<String, Long>) {
+        try {
+            val o = JSONObject()
+            unlocked.forEach { (k, v) -> o.put(k, v) }
+            File(root(ctx), "unlocked.json").writeText(o.toString())
+        } catch (e: Exception) {
         }
     }
 

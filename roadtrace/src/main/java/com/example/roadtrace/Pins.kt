@@ -1,0 +1,180 @@
+package com.example.roadtrace
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
+import android.graphics.RectF
+import android.net.Uri
+import androidx.exifinterface.media.ExifInterface
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+
+/** A remembered place: a spot on the map with a date, a name, a note and photos. */
+data class Pin(
+    val id: String,
+    val lat: Double,
+    val lon: Double,
+    val time: Long,
+    val title: String,
+    val note: String,
+    val photos: List<String>, // file names in pins/photos
+)
+
+/**
+ * Pins and their photos stay on this phone only, in
+ * Android/data/com.example.roadtrace/files/pins (pins.json + photos/).
+ */
+object Pins {
+    private fun dir(ctx: Context) = File(Storage.root(ctx), "pins").apply { mkdirs() }
+    fun photosDir(ctx: Context) = File(dir(ctx), "photos").apply { mkdirs() }
+    private fun file(ctx: Context) = File(dir(ctx), "pins.json")
+    fun photo(ctx: Context, name: String) = File(photosDir(ctx), name)
+
+    @Synchronized
+    fun all(ctx: Context): List<Pin> = try {
+        val arr = JSONArray(file(ctx).readText())
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            val ph = o.optJSONArray("photos") ?: JSONArray()
+            Pin(
+                o.getString("id"), o.getDouble("lat"), o.getDouble("lon"), o.getLong("time"),
+                o.optString("title"), o.optString("note"), List(ph.length()) { ph.getString(it) },
+            )
+        }.sortedByDescending { it.time }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    @Synchronized
+    private fun write(ctx: Context, pins: List<Pin>) {
+        val arr = JSONArray()
+        pins.forEach { p ->
+            arr.put(
+                JSONObject().put("id", p.id).put("lat", p.lat).put("lon", p.lon).put("time", p.time)
+                    .put("title", p.title).put("note", p.note).put("photos", JSONArray(p.photos)),
+            )
+        }
+        val tmp = File(dir(ctx), "pins.json.tmp")
+        tmp.writeText(arr.toString())
+        tmp.renameTo(file(ctx))
+    }
+
+    fun get(ctx: Context, id: String) = all(ctx).firstOrNull { it.id == id }
+
+    fun add(ctx: Context, lat: Double, lon: Double, time: Long = System.currentTimeMillis()): Pin {
+        val p = Pin(UUID.randomUUID().toString().take(8), lat, lon, time, "", "", emptyList())
+        write(ctx, all(ctx) + p)
+        Events.changed()
+        return p
+    }
+
+    fun save(ctx: Context, pin: Pin) {
+        write(ctx, all(ctx).map { if (it.id == pin.id) pin else it })
+        Events.changed()
+    }
+
+    fun delete(ctx: Context, pin: Pin) {
+        pin.photos.forEach { photo(ctx, it).delete() }
+        write(ctx, all(ctx).filter { it.id != pin.id })
+        Events.changed()
+    }
+
+    fun removePhoto(ctx: Context, pin: Pin, name: String): Pin {
+        photo(ctx, name).delete()
+        val p = pin.copy(photos = pin.photos - name)
+        save(ctx, p)
+        return p
+    }
+
+    /** A new empty file for the camera to write into. */
+    fun newPhotoFile(ctx: Context, pin: Pin) = photo(ctx, "${pin.id}_${System.currentTimeMillis()}.jpg")
+
+    /** Adds a photo already written to pins/photos (from the camera). */
+    fun attach(ctx: Context, pinId: String, file: File): Pin? {
+        val pin = get(ctx, pinId) ?: return null
+        if (!file.exists() || file.length() == 0L) {
+            file.delete()
+            return pin
+        }
+        val p = pin.copy(photos = pin.photos + file.name)
+        save(ctx, p)
+        return p
+    }
+
+    /** Copies photos picked from the phone's gallery into the pin (the originals are left alone). */
+    fun import(ctx: Context, pinId: String, uris: List<Uri>): Pin? {
+        var pin = get(ctx, pinId) ?: return null
+        uris.forEachIndexed { i, uri ->
+            try {
+                val type = ctx.contentResolver.getType(uri) ?: ""
+                val ext = when {
+                    "png" in type -> "png"
+                    "heic" in type || "heif" in type -> "heic"
+                    "webp" in type -> "webp"
+                    else -> "jpg"
+                }
+                val f = photo(ctx, "${pin.id}_${System.currentTimeMillis()}_$i.$ext")
+                ctx.contentResolver.openInputStream(uri)?.use { input -> f.outputStream().use { input.copyTo(it) } }
+                if (f.length() > 0) pin = pin.copy(photos = pin.photos + f.name) else f.delete()
+            } catch (e: Exception) {
+            }
+        }
+        save(ctx, pin)
+        return pin
+    }
+
+    /** Where and when a gallery photo was taken, if the photo says (to place a new pin from it). */
+    fun photoPlace(ctx: Context, uri: Uri): Triple<Double, Double, Long?>? = try {
+        ctx.contentResolver.openInputStream(uri)?.use { input ->
+            val exif = ExifInterface(input)
+            val ll = exif.latLong ?: return@use null
+            val raw = exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) ?: exif.getAttribute(ExifInterface.TAG_DATETIME)
+            val t = try {
+                raw?.let { java.text.SimpleDateFormat("yyyy:MM:dd HH:mm:ss", java.util.Locale.US).parse(it)?.time }
+            } catch (e: Exception) {
+                null
+            }
+            Triple(ll[0], ll[1], t)
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** A small round photo for the map marker. */
+    fun thumbnail(ctx: Context, pin: Pin, sizePx: Int): Bitmap? {
+        val name = pin.photos.firstOrNull() ?: return null
+        val f = photo(ctx, name)
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(f.path, bounds)
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= sizePx && bounds.outHeight / (sample * 2) >= sizePx) sample *= 2
+            val src = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+            val out = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+            val c = Canvas(out)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+            val border = sizePx * 0.08f
+            paint.color = 0xFFFFFFFF.toInt()
+            c.drawOval(RectF(0f, 0f, sizePx.toFloat(), sizePx.toFloat()), paint)
+            val inner = RectF(border, border, sizePx - border, sizePx - border)
+            val layer = c.saveLayer(inner, null)
+            c.drawOval(inner, paint)
+            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+            val side = minOf(src.width, src.height)
+            val crop = Rect((src.width - side) / 2, (src.height - side) / 2, (src.width + side) / 2, (src.height + side) / 2)
+            c.drawBitmap(src, crop, inner, paint)
+            c.restoreToCount(layer)
+            src.recycle()
+            out
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
