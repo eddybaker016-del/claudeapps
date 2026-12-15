@@ -200,6 +200,19 @@ fun PinDialog(pinId: String, here: () -> GeoPoint, onClose: () -> Unit) {
                         }
                     }
                 }
+                // Any emoji from the keyboard.
+                var custom by remember { mutableStateOf("") }
+                OutlinedTextField(
+                    custom,
+                    { typed ->
+                        val first = firstEmoji(typed)
+                        custom = ""
+                        if (first.isNotEmpty()) update { it.copy(icon = first) }
+                    },
+                    label = { Text("Or type any emoji") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 if (p.photos.isNotEmpty()) {
                     Text(
                         "Pins with photos show the first photo on the map.",
@@ -263,6 +276,16 @@ fun PinDialog(pinId: String, here: () -> GeoPoint, onClose: () -> Unit) {
             },
             onClose = { viewer = null })
     }
+}
+
+/** The first character the person typed, keeping multi-part emoji (flags, skin tones) whole. */
+private fun firstEmoji(text: String): String {
+    val t = text.trim()
+    if (t.isEmpty()) return ""
+    val it = java.text.BreakIterator.getCharacterInstance()
+    it.setText(t)
+    val end = it.next()
+    return if (end > 0) t.substring(0, end) else t
 }
 
 private fun copyText(ctx: Context, text: String) {
