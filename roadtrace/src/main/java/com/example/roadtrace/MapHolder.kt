@@ -136,7 +136,14 @@ class MapHolder(ctx: Context) {
             iconImage(Expression.get("icon")),
             iconAllowOverlap(true),
             iconIgnorePlacement(true),
-            iconSize(1f),
+            // Small when zoomed out, full size up close.
+            iconSize(
+                Expression.interpolate(
+                    Expression.linear(), Expression.zoom(),
+                    Expression.stop(4, 0.5f), Expression.stop(10, 0.6f),
+                    Expression.stop(14, 0.8f), Expression.stop(17, 1f),
+                ),
+            ),
         ))
         pending?.let { show(it) }
         pendingLive?.let { showLive(it) }
