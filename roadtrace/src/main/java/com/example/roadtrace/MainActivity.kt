@@ -174,8 +174,14 @@ private fun Screen(holder: MapHolder) {
     var reload by remember { mutableStateOf(0) }
 
     holder.onGapTapped = { gap = it }
-    holder.onPinTapped = { openPin = it }
-    holder.onLongPress = { p -> openPin = Pins.add(ctx, p.latitude, p.longitude).id }
+    var viewPin by remember { mutableStateOf<String?>(null) }
+    var cameraTick by remember { mutableStateOf(0) }
+    var viewPhotos by remember { mutableStateOf<Pair<List<java.io.File>, Int>?>(null) }
+    holder.onPinTapped = { viewPin = it }
+    holder.onPinLongPressed = { viewPin = null; openPin = it }
+    holder.onEmptyTap = { viewPin = null }
+    holder.onCameraMove = { cameraTick++ }
+    holder.onLongPress = { p -> viewPin = null; openPin = Pins.add(ctx, p.latitude, p.longitude).id }
 
     LaunchedEffect(revision, reload) {
         val d = withContext(Dispatchers.IO) { loadMapData(ctx) }
@@ -261,6 +267,19 @@ private fun Screen(holder: MapHolder) {
 
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { holder.map }, modifier = Modifier.fillMaxSize())
+
+        // Tap a pin: a small card pops up above it, and the map stays where it is.
+        viewPin?.let { id ->
+            val pin = remember(id, revision, reload, openPin) { Pins.get(ctx, id) }
+            // Re-placed whenever the map moves, so the card stays on its pin.
+            val at = remember(pin, cameraTick) { pin?.let { holder.screenOf(it.lat, it.lon) } }
+            if (pin == null) LaunchedEffect(id) { viewPin = null }
+            else if (at != null) PinPopup(
+                pin, at.x, at.y,
+                onPhoto = { i -> viewPhotos = pin.photos.map { Pins.photo(ctx, it) } to i },
+                onEdit = { viewPin = null; openPin = id },
+            )
+        }
 
         // Top: unlocked distance on the left, one menu button on the right.
         Row(
@@ -362,11 +381,12 @@ private fun Screen(holder: MapHolder) {
     }
 
     if (showDrives) DrivesDialog({ showDrives = false }, { reload++ })
-    if (showPlaces) PlacesDialog({ showPlaces = false }) { pin ->
+    if (showPlaces) PlacesDialog({ showPlaces = false }, onEdit = { pin -> showPlaces = false; openPin = pin.id }) { pin ->
         showPlaces = false
         holder.flyTo(pin.lat, pin.lon)
-        openPin = pin.id
+        viewPin = pin.id
     }
+    viewPhotos?.let { (files, start) -> PhotoViewer(files, start, onDelete = null) { viewPhotos = null } }
     if (showSettings) SettingsDialog { showSettings = false }
     if (showUpdates) UpdateDialog { showUpdates = false }
     if (showSync) SyncDialog(syncing || bgStep != null, status ?: bgStep, { sync() }) { showSync = false }

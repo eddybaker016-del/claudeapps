@@ -1,6 +1,21 @@
 package com.example.roadtrace
 
 import android.content.Context
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import kotlin.math.roundToInt
 import android.text.format.DateFormat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -36,6 +51,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material3.AlertDialog
@@ -321,7 +337,7 @@ private fun pickDateTime(ctx: Context, current: Long, onPicked: (Long) -> Unit) 
 
 /** Full-screen photos; swipe between them. */
 @Composable
-private fun PhotoViewer(files: List<File>, start: Int, onDelete: (File) -> Unit, onClose: () -> Unit) {
+fun PhotoViewer(files: List<File>, start: Int, onDelete: ((File) -> Unit)?, onClose: () -> Unit) {
     if (files.isEmpty()) {
         onClose()
         return
@@ -346,8 +362,12 @@ private fun PhotoViewer(files: List<File>, start: Int, onDelete: (File) -> Unit,
                     modifier = Modifier.align(Alignment.CenterVertically),
                 )
                 Spacer(Modifier.weight(1f))
-                IconButton({ onDelete(files[pager.currentPage]) }) {
-                    Icon(Icons.Outlined.Delete, "Remove this photo from the pin", tint = Color.White)
+                if (onDelete != null) {
+                    IconButton({ onDelete(files[pager.currentPage]) }) {
+                        Icon(Icons.Outlined.Delete, "Remove this photo from the pin", tint = Color.White)
+                    }
+                } else {
+                    Spacer(Modifier.size(48.dp))
                 }
             }
             Spacer(Modifier.navigationBarsPadding())
@@ -357,7 +377,7 @@ private fun PhotoViewer(files: List<File>, start: Int, onDelete: (File) -> Unit,
 
 /** Every pin, newest first, like a gallery of places. */
 @Composable
-fun PlacesDialog(onClose: () -> Unit, onOpen: (Pin) -> Unit) {
+fun PlacesDialog(onClose: () -> Unit, onEdit: (Pin) -> Unit, onOpen: (Pin) -> Unit) {
     val ctx = LocalContext.current
     val pins = remember { Pins.all(ctx) }
     AlertDialog(
@@ -404,6 +424,7 @@ fun PlacesDialog(onClose: () -> Unit, onOpen: (Pin) -> Unit) {
                                     Text("${pin.photos.size} photos", style = MaterialTheme.typography.bodySmall)
                                 }
                             }
+                            IconButton({ onEdit(pin) }) { Icon(Icons.Outlined.Edit, "Edit this pin") }
                         }
                     }
                 }
@@ -411,4 +432,104 @@ fun PlacesDialog(onClose: () -> Unit, onOpen: (Pin) -> Unit) {
         },
         confirmButton = { TextButton(onClose) { Text("Close") } },
     )
+}
+
+
+/**
+ * The small card that pops up above a pin when you tap it: photos (swipe),
+ * name and date, view only. The map stays visible around it. Tap a photo for
+ * full screen; hold the pin (or this card) to edit.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun PinPopup(pin: Pin, x: Float, y: Float, onPhoto: (Int) -> Unit, onEdit: () -> Unit) {
+    val ctx = LocalContext.current
+    val density = LocalDensity.current
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val screenW = with(density) { LocalConfiguration.current.screenWidthDp.dp.toPx() }
+    val margin = with(density) { 8.dp.toPx() }
+    val above = with(density) { 26.dp.toPx() } // clears the pin itself
+    val left = (x - size.width / 2f).coerceIn(margin, maxOf(margin, screenW - size.width - margin))
+    val arrowX = (x - left).coerceIn(with(density) { 24.dp.toPx() }, maxOf(1f, size.width - with(density) { 24.dp.toPx() }))
+    val card = Color(0xFF2B2B30)
+    Column(
+        Modifier
+            .offset { IntOffset(left.roundToInt(), (y - size.height - above).roundToInt()) }
+            .onSizeChanged { size = it }
+            .width(240.dp)
+            .alpha(if (size == IntSize.Zero) 0f else 1f),
+    ) {
+        Column(
+            Modifier
+                .shadow(10.dp, RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(18.dp))
+                .background(card)
+                .combinedClickable(onClick = {}, onLongClick = onEdit),
+        ) {
+            if (pin.photos.isNotEmpty()) {
+                val pager = rememberPagerState { pin.photos.size }
+                Box(Modifier.fillMaxWidth().height(160.dp)) {
+                    HorizontalPager(pager, Modifier.fillMaxSize()) { i ->
+                        AsyncImage(
+                            model = Pins.photo(ctx, pin.photos[i]),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize().combinedClickable(onClick = { onPhoto(i) }, onLongClick = onEdit),
+                        )
+                    }
+                    if (pin.photos.size > 1) {
+                        Row(
+                            Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            repeat(pin.photos.size.coerceAtMost(8)) { i ->
+                                Box(
+                                    Modifier.size(6.dp).background(
+                                        if (i == pager.currentPage) Color.White else Color.White.copy(alpha = 0.45f),
+                                        CircleShape,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                Text(
+                    (if (pin.icon.isNotBlank()) pin.icon + " " else "") + pin.title.ifBlank { "Pin" },
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(dateTime(ctx, pin.time), color = Color(0xFFBBBBBB), style = MaterialTheme.typography.bodySmall)
+                if (pin.note.isNotBlank()) {
+                    Text(
+                        pin.note,
+                        color = Color(0xFFDDDDDD),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                Text(
+                    "Hold the pin to edit",
+                    color = Color(0xFF8A8A8A),
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        }
+        // Little arrow pointing down at the pin.
+        Canvas(Modifier.fillMaxWidth().height(10.dp)) {
+            val path = Path().apply {
+                moveTo(arrowX - 10.dp.toPx(), 0f)
+                lineTo(arrowX + 10.dp.toPx(), 0f)
+                lineTo(arrowX, 10.dp.toPx())
+                close()
+            }
+            drawPath(path, card)
+        }
+    }
 }

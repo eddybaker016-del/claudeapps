@@ -66,6 +66,11 @@ class MapHolder(ctx: Context) {
     var onGapTapped: (UnsureGap) -> Unit = {}
     var onPinTapped: (String) -> Unit = {}
     var onLongPress: (GeoPoint) -> Unit = {}
+    var onPinLongPressed: (String) -> Unit = {}
+    /** A tap on the map that hit nothing (closes the pin card). */
+    var onEmptyTap: () -> Unit = {}
+    /** The camera moved, so anything pinned to a map spot must move too. */
+    var onCameraMove: () -> Unit = {}
     private var gapsByKey: Map<String, UnsureGap> = emptyMap()
 
     init {
@@ -82,9 +87,12 @@ class MapHolder(ctx: Context) {
             m.setStyle(Style.Builder().fromUri(STYLE_URL)) { s -> onStyle(m, s) }
             m.addOnMapClickListener { ll -> tap(m, ll) }
             m.addOnMapLongClickListener { ll ->
-                onLongPress(GeoPoint(ll.latitude, ll.longitude))
+                val pin = pinAt(m, ll)
+                if (pin != null) onPinLongPressed(pin) else onLongPress(GeoPoint(ll.latitude, ll.longitude))
                 true
             }
+            m.addOnCameraMoveListener { onCameraMove() }
+            m.addOnCameraIdleListener { onCameraMove() }
         }
         try {
             // Keep plenty of the map on the phone, so places already seen show with no signal.
@@ -150,10 +158,20 @@ class MapHolder(ctx: Context) {
         if (wantLocation) startLocation()
     }
 
+    private fun pinAt(m: MapLibreMap, ll: LatLng): String? {
+        val pt = m.projection.toScreenLocation(ll)
+        val box = android.graphics.RectF(pt.x - 14 * dp, pt.y - 14 * dp, pt.x + 14 * dp, pt.y + 14 * dp)
+        return m.queryRenderedFeatures(box, "pins").firstOrNull()?.getStringProperty("id")
+    }
+
+    /** Where a map spot is on the screen right now, in pixels; null before the map is ready. */
+    fun screenOf(lat: Double, lon: Double): android.graphics.PointF? =
+        mapLibre?.projection?.toScreenLocation(LatLng(lat, lon))
+
     private fun tap(m: MapLibreMap, ll: LatLng): Boolean {
         val pt = m.projection.toScreenLocation(ll)
         val box = android.graphics.RectF(pt.x - 14 * dp, pt.y - 14 * dp, pt.x + 14 * dp, pt.y + 14 * dp)
-        m.queryRenderedFeatures(box, "pins").firstOrNull()?.getStringProperty("id")?.let {
+        pinAt(m, ll)?.let {
             onPinTapped(it)
             return true
         }
@@ -163,6 +181,7 @@ class MapHolder(ctx: Context) {
                 return true
             }
         }
+        onEmptyTap()
         return false
     }
 
