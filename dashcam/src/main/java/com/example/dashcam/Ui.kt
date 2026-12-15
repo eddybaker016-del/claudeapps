@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
@@ -16,10 +18,10 @@ import android.provider.Settings
 import android.util.LruCache
 import android.util.Size
 import android.view.SurfaceHolder
+import android.view.Surface
 import android.view.SurfaceView
-import android.widget.MediaController
+import android.view.TextureView
 import android.widget.Toast
-import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +29,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,8 +45,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -55,6 +60,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
@@ -83,15 +91,18 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -100,12 +111,15 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -694,16 +708,113 @@ private fun Thumb(file: File, inProgress: Boolean, label: String?) {
     }
 }
 
-/** Plays one video, or the back and front videos of a Both recording side by side, in step. */
+/**
+ * One video playing into a TextureView (so it can be cropped and stacked like any other view).
+ * [fill] crops the video to cover the whole box; otherwise it fits inside it.
+ */
+@Composable
+private fun VideoSurface(file: File, fill: Boolean, players: SnapshotStateList<MediaPlayer>, onEnded: () -> Unit, modifier: Modifier) {
+    var aspect by remember(file.path) { mutableFloatStateOf(0f) }
+    val player = remember(file.path) { MediaPlayer() }
+    var loaded by remember(file.path) { mutableStateOf(false) }
+    DisposableEffect(file.path) {
+        onDispose {
+            players.remove(player)
+            runCatching { player.release() }
+        }
+    }
+    BoxWithConstraints(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
+        val boxAspect = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 1f
+        val size = when {
+            aspect <= 0f -> Modifier.fillMaxSize()
+            fill == (aspect > boxAspect) -> Modifier.requiredSize(maxHeight * aspect, maxHeight)
+            else -> Modifier.requiredSize(maxWidth, maxWidth / aspect)
+        }
+        AndroidView(
+            modifier = size,
+            factory = { c ->
+                TextureView(c).apply {
+                    surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                        override fun onSurfaceTextureAvailable(st: SurfaceTexture, w: Int, h: Int) {
+                            try {
+                                player.setSurface(Surface(st))
+                                if (!loaded) {
+                                    loaded = true
+                                    player.setDataSource(file.path)
+                                    player.setOnPreparedListener { mp ->
+                                        if (mp.videoWidth > 0 && mp.videoHeight > 0) aspect = mp.videoWidth.toFloat() / mp.videoHeight
+                                        players += mp
+                                        mp.start()
+                                    }
+                                    player.setOnCompletionListener { onEnded() }
+                                    player.prepareAsync()
+                                }
+                            } catch (e: Exception) {
+                                // Unreadable file: the box stays black.
+                            }
+                        }
+
+                        override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
+                        override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+                            runCatching { player.setSurface(null) }
+                            return true
+                        }
+                        override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
+                    }
+                }
+            },
+        )
+    }
+}
+
+private fun clock(ms: Int): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    return String.format(Locale.US, "%d:%02d", s / 60, s % 60)
+}
+
+/**
+ * Full-screen player. The video fills the screen and every button floats on top of it;
+ * tap the video to show or hide them. A Both recording plays as your face in the corner of
+ * the road video, or side by side, with one set of controls for both.
+ */
 @Composable
 private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var confirmDelete by remember { mutableStateOf(false) }
     val dual = rec.clips.size > 1
-    val views = remember { mutableStateListOf<VideoView>() }
-    var paused by remember { mutableStateOf(false) }
+    val players = remember { mutableStateListOf<MediaPlayer>() }
+    var playing by remember { mutableStateOf(true) }
     var faceInCorner by remember { mutableStateOf(true) }
+    var crop by remember { mutableStateOf(false) }
+    var showControls by remember { mutableStateOf(true) }
+    var position by remember { mutableIntStateOf(0) }
+    var duration by remember { mutableIntStateOf(0) }
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    var touched by remember { mutableIntStateOf(0) }
+
+    // Keep the time bar moving.
+    LaunchedEffect(Unit) {
+        while (true) {
+            val p = players.firstOrNull()
+            if (p != null) runCatching {
+                position = p.currentPosition
+                duration = players.maxOf { it.duration }
+            }
+            delay(250)
+        }
+    }
+    // Hide the buttons a few seconds after the last touch while the video plays.
+    LaunchedEffect(showControls, playing, touched) {
+        if (showControls && playing) {
+            delay(3500)
+            showControls = false
+        }
+    }
+
+    fun playAll() = players.forEach { runCatching { it.start() } }.also { playing = true }
+    fun pauseAll() = players.forEach { runCatching { it.pause() } }.also { playing = false }
+    fun seekAll(ms: Int) = players.forEach { runCatching { it.seekTo(ms) } }
 
     fun save() {
         scope.launch {
@@ -714,123 +825,156 @@ private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> U
     val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) save() else Toast.makeText(ctx, "Storage access is needed to save to the phone", Toast.LENGTH_SHORT).show()
     }
+    val shade = Color.Black.copy(alpha = 0.55f)
 
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        // Keep the buttons clear of the status bar and the phone's navigation bar.
-        Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClose) { Text("Close") }
-                Spacer(Modifier.weight(1f))
-                IconButton({
-                    val lock = !rec.allLocked
-                    if (rec.clips.filter { it.locked != lock }.all { Clips.setLocked(ctx, it, lock) }) {
-                        Toast.makeText(
-                            ctx,
-                            if (lock) "Locked: loop recording won't replace it" else "Unlocked: loop recording may replace it",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                    onChanged()
-                }) {
-                    Icon(if (rec.allLocked) Icons.Outlined.LockOpen else Icons.Outlined.Lock, if (rec.allLocked) "Unlock" else "Lock", tint = Color.White)
-                }
-                IconButton({
-                    val uris = ArrayList(rec.clips.map { FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", it.file) })
-                    val send = (
-                        if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.first())
-                        else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                        ).setType("video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    ctx.startActivity(Intent.createChooser(send, "Share video"))
-                }) { Icon(Icons.Outlined.Share, "Share", tint = Color.White) }
-                IconButton({
-                    if (Build.VERSION.SDK_INT < 29 && !granted(ctx, Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
-                        storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                    } else {
-                        save()
-                    }
-                }) { Icon(Icons.Outlined.Download, "Save to phone gallery", tint = Color.White) }
-                IconButton({ confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete", tint = Color.White) }
-            }
-            Text(title(rec), color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
-            // Both recordings: "corner" shows your face small over the big road video; otherwise
-            // the two videos sit side by side. The same players are only moved, so playback continues.
-            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            // ---- The video(s), edge to edge. The same players are only moved between layouts.
+            BoxWithConstraints(
+                Modifier.fillMaxSize().pointerInput(Unit) {
+                    detectTapGestures(
+                        onTap = {
+                            showControls = !showControls
+                            touched++
+                        },
+                        // Double-tap: fill the screen by cropping the edges, or back to the whole picture.
+                        onDoubleTap = { crop = !crop },
+                    )
+                },
+            ) {
                 val boxW = maxWidth
                 val boxH = maxHeight
                 rec.clips.forEachIndexed { i, clip ->
                     val front = camLabel(clip) == "Front"
+                    val small = dual && faceInCorner && front
                     val place = when {
                         !dual -> Modifier.fillMaxSize()
-                        faceInCorner && front -> Modifier.align(Alignment.BottomEnd).padding(12.dp)
-                            .width(boxW * 0.34f).height(boxH * 0.34f).zIndex(1f)
+                        small -> Modifier.align(Alignment.BottomEnd)
+                            .padding(end = 12.dp, bottom = if (showControls) 150.dp else 48.dp)
+                            .width(boxW * 0.32f).height(boxH * 0.26f)
+                            .zIndex(1f)
+                            .clip(RoundedCornerShape(12.dp))
                         faceInCorner -> Modifier.fillMaxSize()
                         else -> Modifier.align(if (i == 0) Alignment.CenterStart else Alignment.CenterEnd)
                             .width(boxW / 2).fillMaxHeight()
                     }
-                    Box(place, contentAlignment = Alignment.Center) {
-                        // Width / height of the video as it plays, known once it has loaded. The player is
-                        // sized to that shape, as large as fits, so small (Eco) videos fill the screen too.
-                        var aspect by remember(clip.file.path) { mutableStateOf(0f) }
-                        Box(if (aspect > 0f) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize()) {
-                        AndroidView(
+                    Box(place) {
+                        VideoSurface(
+                            clip.file,
+                            // Never stretched. Normally the whole picture shows (a small gap where the shapes
+                            // differ); double-tap crops it to fill. The small corner picture is always filled.
+                            fill = small || crop,
+                            players = players,
+                            onEnded = { playing = false; showControls = true },
                             modifier = Modifier.fillMaxSize(),
-                            factory = { c ->
-                                VideoView(c).apply {
-                                    // The small face video must draw on top of the big one.
-                                    if (dual && front) setZOrderMediaOverlay(true)
-                                    if (!dual) {
-                                        val controls = MediaController(c)
-                                        controls.setAnchorView(this)
-                                        setMediaController(controls)
-                                    }
-                                    setVideoPath(clip.file.path)
-                                    setOnPreparedListener { mp ->
-                                        if (mp.videoWidth > 0 && mp.videoHeight > 0) {
-                                            aspect = mp.videoWidth.toFloat() / mp.videoHeight
-                                        }
-                                        start()
-                                    }
-                                    views += this
-                                }
-                            },
-                            onRelease = {
-                                it.stopPlayback()
-                                views.remove(it)
-                            },
                         )
-                        if (dual) {
+                        if (dual && showControls) {
                             Text(
                                 camLabel(clip),
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelMedium,
-                                modifier = Modifier.align(Alignment.TopStart).padding(8.dp)
-                                    .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                                modifier = Modifier.align(Alignment.TopStart).padding(top = if (small) 6.dp else 110.dp, start = 8.dp)
+                                    .background(shade, RoundedCornerShape(4.dp))
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             )
-                        }
                         }
                     }
                 }
             }
-            if (dual) {
-                // One set of controls drives both videos so they stay in step.
-                Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.Center) {
-                    TextButton({
-                        views.forEach { it.seekTo(0) }
-                        views.forEach { it.start() }
-                        paused = false
-                    }) { Text("Restart") }
-                    Spacer(Modifier.width(16.dp))
-                    TextButton({
-                        if (paused) views.forEach { it.start() } else views.forEach { it.pause() }
-                        paused = !paused
-                    }) { Text(if (paused) "Play" else "Pause") }
-                    Spacer(Modifier.width(16.dp))
-                    TextButton({ faceInCorner = !faceInCorner }) {
-                        Text(if (faceInCorner) "Side by side" else "Face in corner")
+
+            // ---- Buttons floating over the video.
+            if (showControls) {
+                Column(Modifier.align(Alignment.TopCenter).fillMaxWidth().background(shade).statusBarsPadding()) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClose) { Icon(Icons.Outlined.Close, "Close", tint = Color.White) }
+                        Spacer(Modifier.weight(1f))
+                        IconButton({
+                            val lock = !rec.allLocked
+                            if (rec.clips.filter { it.locked != lock }.all { Clips.setLocked(ctx, it, lock) }) {
+                                Toast.makeText(
+                                    ctx,
+                                    if (lock) "Locked: loop recording won't replace it" else "Unlocked: loop recording may replace it",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                            onChanged()
+                        }) {
+                            Icon(if (rec.allLocked) Icons.Outlined.LockOpen else Icons.Outlined.Lock, if (rec.allLocked) "Unlock" else "Lock", tint = Color.White)
+                        }
+                        IconButton({
+                            val uris = ArrayList(rec.clips.map { FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", it.file) })
+                            val send = (
+                                if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.first())
+                                else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                                ).setType("video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            ctx.startActivity(Intent.createChooser(send, "Share video"))
+                        }) { Icon(Icons.Outlined.Share, "Share", tint = Color.White) }
+                        IconButton({
+                            if (Build.VERSION.SDK_INT < 29 && !granted(ctx, Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+                                storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                            } else {
+                                save()
+                            }
+                        }) { Icon(Icons.Outlined.Download, "Save to phone gallery", tint = Color.White) }
+                        IconButton({ confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete", tint = Color.White) }
+                    }
+                    Text(
+                        title(rec) + if (crop) " · double-tap to see the whole picture" else " · double-tap to fill the screen",
+                        color = Color.White,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+                    )
+                }
+
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(shade).navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(clock(dragging?.toInt() ?: position), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                        Slider(
+                            value = (dragging ?: position.toFloat()).coerceIn(0f, duration.coerceAtLeast(1).toFloat()),
+                            onValueChange = {
+                                dragging = it
+                                touched++
+                            },
+                            onValueChangeFinished = {
+                                dragging?.let { seekAll(it.toInt()) }
+                                dragging = null
+                            },
+                            valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
+                            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                        )
+                        Text(clock(duration), color = Color.White, style = MaterialTheme.typography.labelMedium)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        IconButton({
+                            seekAll(0)
+                            playAll()
+                            touched++
+                        }) { Icon(Icons.Filled.Replay, "Restart", tint = Color.White) }
+                        Spacer(Modifier.width(16.dp))
+                        IconButton({
+                            if (playing) pauseAll() else playAll()
+                            touched++
+                        }, Modifier.size(56.dp)) {
+                            Icon(
+                                if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                if (playing) "Pause" else "Play",
+                                tint = Color.White,
+                                modifier = Modifier.size(40.dp),
+                            )
+                        }
+                        if (dual) {
+                            Spacer(Modifier.width(16.dp))
+                            TextButton({
+                                faceInCorner = !faceInCorner
+                                touched++
+                            }) { Text(if (faceInCorner) "Side by side" else "Face in corner", color = Color.White) }
+                        }
                     }
                 }
             }
