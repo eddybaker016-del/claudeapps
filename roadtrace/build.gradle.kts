@@ -79,8 +79,9 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.core:core-ktx:1.15.0")
-    // The street map (OpenStreetMap, no account or key needed).
-    implementation("org.osmdroid:osmdroid-android:6.1.20")
+    // The map (MapLibre with OpenFreeMap's free style, no account or key needed).
+    // 13.0.0 is the newest release built with a Kotlin version this project's compiler can read.
+    implementation("org.maplibre.gl:android-sdk:13.0.0")
     // Background uploads that wait for internet and retry by themselves.
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     // Photos on pins: showing them, and reading where/when a picture was taken.

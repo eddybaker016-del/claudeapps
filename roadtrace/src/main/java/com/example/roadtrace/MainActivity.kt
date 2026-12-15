@@ -96,6 +96,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         holder = MapHolder(this)
+        holder.onCreate(savedInstanceState)
         val app = applicationContext
         Thread {
             Storage.recoverUnfinished(app, Recorder.live.value?.id)
@@ -109,15 +110,40 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        holder.onStart()
+    }
+
     override fun onResume() {
         super.onResume()
-        holder.map.onResume()
+        holder.onResume()
         if (hasLocation(this)) holder.startLocation()
     }
 
     override fun onPause() {
-        holder.map.onPause()
+        holder.onPause()
         super.onPause()
+    }
+
+    override fun onStop() {
+        holder.onStop()
+        super.onStop()
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        holder.onLowMemory()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        holder.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroy() {
+        holder.onDestroy()
+        super.onDestroy()
     }
 }
 
