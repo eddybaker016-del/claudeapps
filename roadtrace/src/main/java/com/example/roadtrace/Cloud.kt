@@ -340,7 +340,12 @@ object Sync {
             gh.put("drives/${d.id}.json.gz", Storage.driveFile(ctx, d.id).readBytes(), "Drive ${d.id}")
             Settings.markUploaded(ctx, d.id)
             partsDir.deleteRecursively()
-            SyncLog.add(ctx, "Uploaded the drive of ${d.id.replace('_', ' ').replace('-', ':').replaceFirst(':', "-").replaceFirst(':', "-")} with its streets")
+            SyncLog.add(
+                ctx,
+                "Uploaded the drive of " +
+                    java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+                        .format(java.util.Date(d.start)) + " with its streets",
+            )
         }
 
         if (todo.isNotEmpty()) SyncWorker.later(ctx) // fetch the red lines once GitHub has matched them
