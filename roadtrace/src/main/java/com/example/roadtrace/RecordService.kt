@@ -49,8 +49,38 @@ object Recorder {
     /** Recording runs all the time unless Eddy pauses it from the menu. */
     fun enabled(ctx: Context) = prefs(ctx).getBoolean("always_on", true)
     fun setEnabled(ctx: Context, on: Boolean) {
-        prefs(ctx).edit().putBoolean("always_on", on).apply()
-        if (on) start(ctx) else stop(ctx)
+        prefs(ctx).edit().putBoolean("always_on", on).putLong("resume_at", 0L).apply()
+        if (on) {
+            androidx.work.WorkManager.getInstance(ctx).cancelUniqueWork("resume")
+            start(ctx)
+        } else {
+            stop(ctx)
+        }
+    }
+
+    /** When a timed pause ends (ms), or 0 for none. */
+    fun resumeAt(ctx: Context) = prefs(ctx).getLong("resume_at", 0L)
+
+    /** Pause for some hours, then recording starts again by itself. */
+    fun pauseFor(ctx: Context, hours: Int) {
+        markPaused(ctx, hours)
+        stop(ctx)
+    }
+
+    internal fun markPaused(ctx: Context, hours: Int) {
+        prefs(ctx).edit().putBoolean("always_on", false)
+            .putLong("resume_at", System.currentTimeMillis() + hours * 3_600_000L).apply()
+        val req = androidx.work.OneTimeWorkRequestBuilder<ResumeWorker>()
+            .setInitialDelay(hours.toLong(), java.util.concurrent.TimeUnit.HOURS)
+            .build()
+        androidx.work.WorkManager.getInstance(ctx)
+            .enqueueUniqueWork("resume", androidx.work.ExistingWorkPolicy.REPLACE, req)
+    }
+
+    /** Catches a timed pause that ended while the phone was asleep or off. */
+    fun resumeIfDue(ctx: Context) {
+        val at = resumeAt(ctx)
+        if (!enabled(ctx) && at > 0 && System.currentTimeMillis() >= at) setEnabled(ctx, true)
     }
 
     /** Fine location granted, and on Android 10+ also "Allow all the time". */
@@ -89,7 +119,16 @@ object Recorder {
 /** Starts recording again after the phone restarts or the app updates. */
 class BootReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
+        Recorder.resumeIfDue(ctx)
         if (Recorder.enabled(ctx) && Recorder.canRunAlways(ctx)) Recorder.start(ctx)
+    }
+}
+
+/** Ends a timed pause (1, 3, 5 or 8 hours). */
+class ResumeWorker(ctx: Context, params: androidx.work.WorkerParameters) : androidx.work.Worker(ctx, params) {
+    override fun doWork(): Result {
+        Recorder.resumeIfDue(applicationContext)
+        return Result.success()
     }
 }
 
@@ -154,7 +193,7 @@ class RecordService : Service(), LocationListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP || intent?.action == ACTION_PAUSE) {
-            if (intent.action == ACTION_PAUSE) Recorder.prefs(this).edit().putBoolean("always_on", false).apply()
+            if (intent.action == ACTION_PAUSE) Recorder.markPaused(this, 1)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -210,7 +249,7 @@ class RecordService : Service(), LocationListener {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .addAction(Notification.Action.Builder(null, "Pause", pause).build())
+            .addAction(Notification.Action.Builder(null, "Pause 1 hour", pause).build())
             .build()
     }
 

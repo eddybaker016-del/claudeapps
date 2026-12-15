@@ -132,6 +132,7 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         holder.onResume()
         if (hasLocation(this)) holder.startLocation()
+        Recorder.resumeIfDue(this)
         Recorder.start(this) // always on: (re)start it whenever the app is opened
         setupTick.value++
     }
@@ -217,6 +218,8 @@ private fun Screen(holder: MapHolder) {
     val enabled = remember(tick, reload) { Recorder.enabled(ctx) }
     val needsSetup = remember(tick) { !hasLocation(ctx) || !hasBackground(ctx) || !ignoresBattery(ctx) }
     var showSetup by remember { mutableStateOf(false) }
+    var showPause by remember { mutableStateOf(false) }
+    val resumeAt = remember(tick, reload, enabled) { Recorder.resumeAt(ctx) }
     // First open after this update: show what always-on needs.
     LaunchedEffect(Unit) { if (needsSetup && Recorder.enabled(ctx)) showSetup = true }
     fun sync() {
@@ -309,9 +312,9 @@ private fun Screen(holder: MapHolder) {
                         menu = false
                         pickPhotoPins.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     }, leadingIcon = { Icon(Icons.Outlined.AddPhotoAlternate, null) })
-                    DropdownMenuItem({ Text(if (enabled) "Pause recording" else "Resume recording") }, {
+                    DropdownMenuItem({ Text(if (enabled) "Pause recording…" else "Resume recording") }, {
                         menu = false
-                        Recorder.setEnabled(ctx, !enabled)
+                        if (enabled) showPause = true else Recorder.setEnabled(ctx, true)
                         setupTick.value++
                     })
                     DropdownMenuItem({ Text("Always-on setup") }, { menu = false; showSetup = true })
@@ -371,7 +374,10 @@ private fun Screen(holder: MapHolder) {
                         },
                     ) {
                         Text(
-                            if (!enabled) "Paused · tap to resume" else chip,
+                            if (!enabled) {
+                                if (resumeAt > 0) "Paused until ${DateFormat.getTimeFormat(ctx).format(Date(resumeAt))} · tap to resume"
+                                else "Paused · tap to resume"
+                            } else chip,
                             Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             color = if (chip == "● Recording") Color(0xFFFF8A80) else Color.White,
                             style = MaterialTheme.typography.labelLarge,
@@ -400,6 +406,26 @@ private fun Screen(holder: MapHolder) {
     if (showSettings) SettingsDialog { showSettings = false }
     if (showUpdates) UpdateDialog { showUpdates = false }
     if (showSetup) SetupDialog(tick) { showSetup = false }
+    if (showPause) {
+        AlertDialog(
+            onDismissRequest = { showPause = false },
+            title = { Text("Pause recording") },
+            text = {
+                Column {
+                    Text("It starts again by itself after:", style = MaterialTheme.typography.bodyMedium)
+                    for (h in listOf(1, 3, 5, 8)) {
+                        TextButton({
+                            Recorder.pauseFor(ctx, h)
+                            showPause = false
+                            setupTick.value++
+                        }) { Text(if (h == 1) "1 hour" else "$h hours") }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton({ showPause = false }) { Text("Cancel") } },
+        )
+    }
     if (showSync) SyncDialog(syncing || bgStep != null, status ?: bgStep, { sync() }) { showSync = false }
     gap?.let { g ->
         GapDialog(g, onPick = { option ->
