@@ -80,12 +80,23 @@ private fun arrowsFor(lines: List<List<GeoPoint>>): List<Arrow> {
 /** The map view and the layers on it. */
 class MapHolder(ctx: Context) {
     val map: MapView
+    private val dp = ctx.resources.displayMetrics.density
+
+    /** Every red line is drawn exactly the same: one width, one colour, rounded joins. */
+    private fun redPaint(p: Paint) {
+        p.color = RED
+        p.strokeWidth = 5f * dp
+        p.strokeCap = Paint.Cap.ROUND
+        p.strokeJoin = Paint.Join.ROUND
+        p.isAntiAlias = true
+    }
     private val me: MyLocationNewOverlay
     private val ours = ArrayList<Overlay>()
     private val liveLine = Polyline().apply {
         outlinePaint.color = 0xFF2979FF.toInt()
-        outlinePaint.strokeWidth = 10f
+        outlinePaint.strokeWidth = 4f * ctx.resources.displayMetrics.density
         outlinePaint.strokeCap = Paint.Cap.ROUND
+        outlinePaint.strokeJoin = Paint.Join.ROUND
     }
     var onGapTapped: (UnsureGap) -> Unit = {}
 
@@ -138,28 +149,25 @@ class MapHolder(ctx: Context) {
             ours.add(Polyline().apply {
                 setPoints(line)
                 outlinePaint.color = 0x996E8BA8.toInt()
-                outlinePaint.strokeWidth = 5f
+                outlinePaint.strokeWidth = 2f * dp
             })
         }
         for (line in data.red) {
             if (line.size < 2) continue
             ours.add(Polyline().apply {
                 setPoints(line)
-                outlinePaint.color = RED
-                outlinePaint.strokeWidth = 9f
-                outlinePaint.strokeCap = Paint.Cap.ROUND
-                outlinePaint.strokeJoin = Paint.Join.ROUND
+                redPaint(outlinePaint)
             })
         }
-        ours.add(ArrowOverlay(data.arrows))
+        ours.add(ArrowOverlay(data.arrows, dp))
         for (gap in data.unsure) {
             gap.options.forEachIndexed { i, opt ->
                 if (opt.size < 2) return@forEachIndexed
                 ours.add(Polyline().apply {
                     setPoints(opt)
                     outlinePaint.color = OPTION_COLORS[i % OPTION_COLORS.size]
-                    outlinePaint.strokeWidth = 9f
-                    outlinePaint.pathEffect = DashPathEffect(floatArrayOf(24f, 18f), 0f)
+                    outlinePaint.strokeWidth = 5f * dp
+                    outlinePaint.pathEffect = DashPathEffect(floatArrayOf(8f * dp, 6f * dp), 0f)
                     setOnClickListener { _, _, _ ->
                         onGapTapped(gap)
                         true
@@ -180,11 +188,11 @@ class MapHolder(ctx: Context) {
 }
 
 /** Draws small white-edged chevrons on the red lines showing which way you drove. */
-private class ArrowOverlay(private val arrows: List<Arrow>) : Overlay() {
+private class ArrowOverlay(private val arrows: List<Arrow>, private val dp: Float) : Overlay() {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = 0xFFFFFFFF.toInt()
         style = Paint.Style.STROKE
-        strokeWidth = 5f
+        strokeWidth = 1.8f * dp
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
     }
@@ -205,9 +213,9 @@ private class ArrowOverlay(private val arrows: List<Arrow>) : Overlay() {
             c.translate(p1.x.toFloat(), p1.y.toFloat())
             c.rotate(Math.toDegrees(angle).toFloat())
             path.reset()
-            path.moveTo(-7f, -9f)
-            path.lineTo(5f, 0f)
-            path.lineTo(-7f, 9f)
+            path.moveTo(-2.5f * dp, -3.2f * dp)
+            path.lineTo(1.8f * dp, 0f)
+            path.lineTo(-2.5f * dp, 3.2f * dp)
             c.drawPath(path, fill)
             c.restore()
         }
