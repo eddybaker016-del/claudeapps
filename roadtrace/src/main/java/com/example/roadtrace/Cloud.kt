@@ -1,0 +1,278 @@
+package com.example.roadtrace
+
+import android.content.Context
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.zip.GZIPOutputStream
+
+/** Where drives go: Eddy's private GitHub repo, reached with a token entered in Settings. */
+object Settings {
+    private const val PREFS = "settings"
+    const val DEFAULT_REPO = "eddybaker016-del/Claude-apps"
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    fun token(ctx: Context): String = prefs(ctx).getString("token", "") ?: ""
+    fun repo(ctx: Context): String = prefs(ctx).getString("repo", DEFAULT_REPO) ?: DEFAULT_REPO
+    fun save(ctx: Context, token: String, repo: String) {
+        prefs(ctx).edit().putString("token", token.trim()).putString("repo", repo.trim().ifBlank { DEFAULT_REPO }).apply()
+    }
+
+    fun uploaded(ctx: Context): Set<String> = prefs(ctx).getStringSet("uploaded", emptySet()) ?: emptySet()
+    fun markUploaded(ctx: Context, id: String) {
+        prefs(ctx).edit().putStringSet("uploaded", uploaded(ctx) + id).apply()
+    }
+
+    fun matchedSha(ctx: Context, name: String): String? = prefs(ctx).getString("sha_$name", null)
+    fun setMatchedSha(ctx: Context, name: String, sha: String) {
+        prefs(ctx).edit().putString("sha_$name", sha).apply()
+    }
+}
+
+class SyncError(message: String) : Exception(message)
+
+/** The few GitHub calls the app needs: put a file, list a folder, read a file. */
+class GitHub(private val token: String, private val repo: String) {
+    private fun call(method: String, path: String, body: String? = null, raw: Boolean = false): Pair<Int, ByteArray> {
+        val conn = URL("https://api.github.com/repos/$repo/$path").openConnection() as HttpURLConnection
+        conn.requestMethod = method
+        conn.connectTimeout = 20000
+        conn.readTimeout = 120000
+        conn.setRequestProperty("Authorization", "Bearer $token")
+        conn.setRequestProperty("Accept", if (raw) "application/vnd.github.raw" else "application/vnd.github+json")
+        conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
+        conn.setRequestProperty("User-Agent", "RoadTrace-Android")
+        try {
+            if (body != null) {
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json")
+                conn.outputStream.use { it.write(body.toByteArray()) }
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            return code to (stream?.use { it.readBytes() } ?: ByteArray(0))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun fail(what: String, code: Int, body: ByteArray): Nothing {
+        val msg = try { JSONObject(String(body)).optString("message") } catch (e: Exception) { "" }
+        throw SyncError(
+            when (code) {
+                401 -> "GitHub refused the token (expired or mistyped). Check Settings."
+                403, 404 -> "The token can't reach $repo. It needs Contents: Read and write on that repo."
+                else -> "$what failed ($code) $msg"
+            },
+        )
+    }
+
+    /** Checks the token works and can write to the repo. */
+    fun check() {
+        val (code, body) = call("GET", "")
+        if (code != 200) fail("Checking the repo", code, body)
+        val perms = JSONObject(String(body)).optJSONObject("permissions")
+        if (perms != null && !perms.optBoolean("push")) {
+            throw SyncError("The token can read $repo but not write to it. Give it Contents: Read and write.")
+        }
+    }
+
+    fun put(path: String, bytes: ByteArray, message: String) {
+        val content = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        fun body(sha: String?) = JSONObject().put("message", message).put("content", content)
+            .apply { if (sha != null) put("sha", sha) }.toString()
+        var (code, resp) = call("PUT", "contents/$path", body(null))
+        if (code == 422 || code == 409) {
+            // Already there (e.g. an earlier upload was cut off): replace it.
+            val (c2, existing) = call("GET", "contents/$path")
+            if (c2 == 200) {
+                val sha = JSONObject(String(existing)).optString("sha")
+                val r = call("PUT", "contents/$path", body(sha))
+                code = r.first
+                resp = r.second
+            }
+        }
+        if (code !in 200..299) fail("Uploading $path", code, resp)
+    }
+
+    /** Files in a folder: name to sha. Empty when the folder doesn't exist yet. */
+    fun list(folder: String): Map<String, String> {
+        val (code, body) = call("GET", "contents/$folder")
+        if (code == 404) return emptyMap()
+        if (code != 200) fail("Reading $folder", code, body)
+        val arr = JSONArray(String(body))
+        return (0 until arr.length()).associate { i ->
+            val o = arr.getJSONObject(i)
+            o.getString("name") to o.getString("sha")
+        }
+    }
+
+    fun read(path: String): ByteArray {
+        val (code, body) = call("GET", "contents/$path", raw = true)
+        if (code != 200) fail("Downloading $path", code, body)
+        return body
+    }
+}
+
+/**
+ * Fetches the OpenStreetMap roads along a drive from the free Overpass service
+ * (no account or key), so Claude has the street network to match against.
+ */
+object Roads {
+    private val servers = listOf(
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    )
+    private const val HIGHWAYS = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|" +
+        "service|road|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link"
+
+    /** Keeps a point every ~120 m; that's plenty to outline a 400 m wide corridor. */
+    fun outline(points: List<DoubleArray>, step: Double = 120.0): List<DoubleArray> {
+        if (points.isEmpty()) return points
+        val out = arrayListOf(points.first())
+        for (p in points) {
+            val l = out.last()
+            if (distanceMeters(l[0], l[1], p[0], p[1]) >= step) out.add(p)
+        }
+        if (out.last() !== points.last()) out.add(points.last())
+        return out
+    }
+
+    /** Splits the outline into overlapping pieces so each request stays small. */
+    fun pieces(outline: List<DoubleArray>, size: Int = 150): List<List<DoubleArray>> {
+        if (outline.size <= size) return listOf(outline)
+        val out = ArrayList<List<DoubleArray>>()
+        var i = 0
+        while (i < outline.size - 1) {
+            out.add(outline.subList(i, minOf(outline.size, i + size)))
+            i += size - 1
+        }
+        return out
+    }
+
+    private fun query(piece: List<DoubleArray>): String {
+        val coords = piece.joinToString(",") { "%.5f,%.5f".format(java.util.Locale.US, it[0], it[1]) }
+        return "[out:json][timeout:180];" +
+            "way[\"highway\"~\"^($HIGHWAYS)$\"][\"area\"!=\"yes\"][\"service\"!~\"^(parking_aisle|drive-through)$\"]" +
+            "(around:400,$coords)->.w;.w out body qt;node(w.w);out skel qt;"
+    }
+
+    private fun post(q: String): String {
+        var lastError = "no answer"
+        for (attempt in 0 until 6) {
+            val server = servers[attempt % servers.size]
+            try {
+                val conn = URL(server).openConnection() as HttpURLConnection
+                conn.requestMethod = "POST"
+                conn.connectTimeout = 20000
+                conn.readTimeout = 200000
+                conn.doOutput = true
+                conn.setRequestProperty("User-Agent", "RoadTrace-Android")
+                conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                conn.outputStream.use { it.write(("data=" + URLEncoder.encode(q, "UTF-8")).toByteArray()) }
+                val code = conn.responseCode
+                if (code == 200) {
+                    val text = conn.inputStream.bufferedReader().use { it.readText() }
+                    conn.disconnect()
+                    if (text.trimStart().startsWith("{")) return text
+                    lastError = "unexpected answer"
+                } else {
+                    lastError = "server answered $code"
+                    conn.disconnect()
+                }
+            } catch (e: Exception) {
+                lastError = e.message ?: e.javaClass.simpleName
+            }
+            Thread.sleep(5000L * (attempt + 1)) // the free servers ask callers to back off when busy
+        }
+        throw SyncError("Couldn't download the roads from OpenStreetMap: $lastError")
+    }
+
+    /** Downloads the roads (with their one-way tags) along the drive and writes them as one gzipped Overpass JSON file. */
+    fun fetch(points: List<DoubleArray>, out: File, progress: (Int, Int) -> Unit) {
+        val parts = pieces(outline(points))
+        val seenNodes = HashSet<Long>()
+        val seenWays = HashSet<Long>()
+        var first = true
+        GZIPOutputStream(out.outputStream().buffered()).bufferedWriter().use { w ->
+            w.write("{\"elements\":[")
+            parts.forEachIndexed { i, piece ->
+                progress(i + 1, parts.size)
+                val els = JSONObject(post(query(piece))).optJSONArray("elements") ?: JSONArray()
+                for (k in 0 until els.length()) {
+                    val el = els.getJSONObject(k)
+                    val idNum = el.optLong("id")
+                    val fresh = when (el.optString("type")) {
+                        "node" -> seenNodes.add(idNum)
+                        "way" -> seenWays.add(idNum)
+                        else -> false
+                    }
+                    if (!fresh) continue
+                    if (!first) w.write(",")
+                    w.write(el.toString())
+                    first = false
+                }
+            }
+            w.write("]}")
+        }
+    }
+}
+
+/** Upload new drives (with their roads), then download whatever Claude has matched. */
+object Sync {
+    @Synchronized // the Sync button and the background sync never run at the same time
+    fun run(ctx: Context, status: (String) -> Unit): String {
+        val token = Settings.token(ctx)
+        if (token.isBlank()) throw SyncError("Add your GitHub token in Settings first.")
+        val gh = GitHub(token, Settings.repo(ctx))
+        gh.check()
+
+        val uploaded = Settings.uploaded(ctx)
+        val todo = Storage.drives(ctx).filter { it.id !in uploaded }.sortedBy { it.id }
+        todo.forEachIndexed { n, d ->
+            val label = "drive ${n + 1} of ${todo.size}"
+            val points = Storage.rawPoints(ctx, d.id)
+            if (points.size < 2) return@forEachIndexed
+            val roads = File(ctx.cacheDir, "roads-${d.id}.json.gz")
+            Roads.fetch(points, roads) { i, total -> status("Getting the roads for $label ($i of $total)") }
+            status("Uploading $label")
+            gh.put("roads/${d.id}.json.gz", roads.readBytes(), "Roads for drive ${d.id}")
+            roads.delete()
+            // The drive goes up last, so Claude never sees a drive without its roads.
+            gh.put("drives/${d.id}.json.gz", Storage.driveFile(ctx, d.id).readBytes(), "Drive ${d.id}")
+            Settings.markUploaded(ctx, d.id)
+        }
+
+        status("Checking for new red lines")
+        var fresh = 0
+        for ((name, sha) in gh.list("matched")) {
+            if (!name.endsWith(".json")) continue
+            val id = name.removeSuffix(".json")
+            val local = Storage.matchedFile(ctx, id)
+            if (local.exists() && Settings.matchedSha(ctx, name) == sha) continue
+            status("Downloading red lines for $id")
+            local.writeBytes(gh.read("matched/$name"))
+            Settings.setMatchedSha(ctx, name, sha)
+            fresh++
+        }
+        val waiting = Settings.uploaded(ctx).count { !Storage.matchedFile(ctx, it).exists() }
+        return buildString {
+            append(if (todo.isEmpty()) "Nothing new to upload." else "Uploaded ${todo.size} drive(s).")
+            if (fresh > 0) append(" $fresh drive(s) now on the map.")
+            if (waiting > 0) append(" $waiting waiting for Claude (checks every hour).")
+        }
+    }
+}
+
+/** Gzips bytes, used for sharing a drive. */
+fun gzip(bytes: ByteArray): ByteArray {
+    val bos = ByteArrayOutputStream()
+    GZIPOutputStream(bos).use { it.write(bytes) }
+    return bos.toByteArray()
+}

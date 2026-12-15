@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Grey streets with one red driven route. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:strokeColor="#55FFFFFF"
+        android:strokeWidth="3"
+        android:pathData="M30,40H78M30,58H78M30,76H78M42,30V82M66,30V82" />
+    <path
+        android:strokeColor="#FF3B30"
+        android:strokeWidth="6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M32,76H42V58H66V40H76" />
+</vector>

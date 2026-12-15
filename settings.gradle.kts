@@ -16,3 +16,4 @@ rootProject.name = "Photos"
 include(":app")
 include(":dashcam")
 include(":approw")
+include(":roadtrace")

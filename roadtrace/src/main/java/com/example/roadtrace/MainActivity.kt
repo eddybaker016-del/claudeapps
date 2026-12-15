@@ -1,0 +1,510 @@
+package com.example.roadtrace
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.text.format.DateFormat
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.Date
+
+class MainActivity : ComponentActivity() {
+    private lateinit var holder: MapHolder
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        holder = MapHolder(this)
+        val app = applicationContext
+        Thread {
+            Storage.recoverUnfinished(app, Recorder.live.value?.id)
+            Events.changed()
+        }.start()
+        SyncWorker.hourly(app)
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFFF5252))) {
+                Screen(holder)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        holder.map.onResume()
+        if (hasLocation(this)) holder.startLocation()
+    }
+
+    override fun onPause() {
+        holder.map.onPause()
+        super.onPause()
+    }
+}
+
+private fun hasLocation(ctx: Context) =
+    ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+@Composable
+private fun Screen(holder: MapHolder) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val live by Recorder.live.collectAsState()
+    val revision by Events.revision.collectAsState()
+    var data by remember { mutableStateOf<MapData?>(null) }
+    var syncing by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var showDrives by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showUpdates by remember { mutableStateOf(false) }
+    var gap by remember { mutableStateOf<UnsureGap?>(null) }
+    var reload by remember { mutableStateOf(0) }
+
+    holder.onGapTapped = { gap = it }
+
+    LaunchedEffect(revision, reload) {
+        val d = withContext(Dispatchers.IO) { loadMapData(ctx) }
+        data = d
+        holder.show(d)
+    }
+    LaunchedEffect(live?.revision) {
+        val copy = synchronized(Recorder.line) { ArrayList(Recorder.line) }
+        holder.showLive(copy)
+    }
+    LaunchedEffect(live != null) { holder.follow(live != null) }
+
+    val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        if (res[Manifest.permission.ACCESS_FINE_LOCATION] == true) {
+            holder.startLocation()
+            Recorder.start(ctx)
+        } else {
+            status = "RoadTrace needs precise location to record drives."
+        }
+    }
+    fun startDrive() {
+        val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+        if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
+        if (hasLocation(ctx)) {
+            Recorder.start(ctx)
+            if (Build.VERSION.SDK_INT >= 33) askPermission.launch(perms.toTypedArray())
+        } else {
+            askPermission.launch(perms.toTypedArray())
+        }
+    }
+    fun sync() {
+        if (syncing) return
+        syncing = true
+        scope.launch {
+            status = try {
+                withContext(Dispatchers.IO) { Sync.run(ctx) { s -> scope.launch { status = s } } }
+            } catch (e: Exception) {
+                e.message ?: "Sync failed"
+            }
+            syncing = false
+            reload++
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        AndroidView(factory = { holder.map }, modifier = Modifier.fillMaxSize())
+
+        // Top: name and the small buttons.
+        Row(
+            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(shape = RoundedCornerShape(20.dp), color = Color(0xE6202428)) {
+                Text(
+                    "RoadTrace",
+                    Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            RoundButton(Icons.Outlined.SystemUpdate, "Check for updates") { showUpdates = true }
+            Spacer(Modifier.width(6.dp))
+            RoundButton(Icons.AutoMirrored.Outlined.List, "Drives") { showDrives = true }
+            Spacer(Modifier.width(6.dp))
+            RoundButton(Icons.Outlined.Settings, "Settings") { showSettings = true }
+        }
+
+        // Bottom: status and the two big buttons, kept above the navigation bar.
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(Modifier.fillMaxWidth()) {
+                Spacer(Modifier.weight(1f))
+                RoundButton(Icons.Outlined.MyLocation, "Center on me") { holder.centerOnMe() }
+            }
+            val unsure = data?.unsure?.size ?: 0
+            val text = when {
+                live != null -> liveText(live!!)
+                status != null -> status!!
+                unsure > 0 -> "$unsure spot(s) where GPS was lost and more than one route fits. Tap a dashed line to pick the way you went."
+                else -> null
+            }
+            if (text != null || syncing) {
+                Surface(shape = RoundedCornerShape(14.dp), color = Color(0xE6202428), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        if (text != null) Text(text, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                        if (syncing) {
+                            Spacer(Modifier.height(6.dp))
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (live == null) {
+                    Button(
+                        { startDrive() },
+                        Modifier.weight(1f).heightIn(min = 56.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD50000), contentColor = Color.White),
+                    ) { Text("Start drive", fontWeight = FontWeight.Bold) }
+                } else {
+                    Button(
+                        { Recorder.stop(ctx) },
+                        Modifier.weight(1f).heightIn(min = 56.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                    ) { Text("Stop drive", fontWeight = FontWeight.Bold) }
+                }
+                FilledTonalButton({ sync() }, Modifier.weight(1f).heightIn(min = 56.dp), enabled = !syncing) {
+                    Icon(Icons.Outlined.CloudSync, null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sync")
+                }
+            }
+        }
+    }
+
+    if (showDrives) DrivesDialog({ showDrives = false }, { reload++ })
+    if (showSettings) SettingsDialog { showSettings = false }
+    if (showUpdates) UpdateDialog { showUpdates = false }
+    gap?.let { g ->
+        GapDialog(g, onPick = { option ->
+            Storage.setChoice(ctx, g.key, option)
+            gap = null
+            reload++
+        }, onClose = { gap = null })
+    }
+}
+
+@Composable
+private fun RoundButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Box(Modifier.size(44.dp).background(Color(0xE6202428), CircleShape), contentAlignment = Alignment.Center) {
+        IconButton(onClick) { Icon(icon, label, tint = Color.White) }
+    }
+}
+
+private fun liveText(l: LiveDrive): String {
+    val mins = (System.currentTimeMillis() - l.startedAt) / 60000
+    val gps = if (l.points == 0) "Waiting for GPS…" else "GPS ±${l.accuracy.toInt()} m"
+    return "Recording: ${"%.1f".format(l.km)} km, ${mins / 60}h ${mins % 60}m, ${l.points} points. $gps"
+}
+
+private fun whenText(ctx: Context, ms: Long): String =
+    DateFormat.getMediumDateFormat(ctx).format(Date(ms)) + " " + DateFormat.getTimeFormat(ctx).format(Date(ms))
+
+@Composable
+private fun DrivesDialog(onClose: () -> Unit, onChanged: () -> Unit) {
+    val ctx = LocalContext.current
+    var drives by remember { mutableStateOf(Storage.drives(ctx)) }
+    var confirm by remember { mutableStateOf<DriveInfo?>(null) }
+    val uploaded = remember(drives) { Settings.uploaded(ctx) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Drives") },
+        text = {
+            if (drives.isEmpty()) {
+                Text("No drives yet. Tap Start drive, then Stop drive when you arrive.")
+            } else {
+                LazyColumn(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(drives, key = { it.id }) { d ->
+                        val state = when {
+                            Storage.matchedFile(ctx, d.id).exists() -> "On the map"
+                            d.id in uploaded -> "Uploaded, waiting for Claude"
+                            else -> "On the phone, tap Sync to upload"
+                        }
+                        Card(Modifier.fillMaxWidth()) {
+                            Row(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(whenText(ctx, d.start), fontWeight = FontWeight.Bold)
+                                    val mins = (d.end - d.start) / 60000
+                                    Text("${"%.1f".format(d.km)} km, ${mins / 60}h ${mins % 60}m", style = MaterialTheme.typography.bodySmall)
+                                    Text(state, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                                IconButton({ shareDrive(ctx, d.id) }) { Icon(Icons.Outlined.Share, "Share the JSON file") }
+                                IconButton({ confirm = d }) { Icon(Icons.Outlined.Delete, "Delete") }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClose) { Text("Close") } },
+    )
+    confirm?.let { d ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("Delete this drive?") },
+            text = { Text("Removes it and its red lines from this phone. A copy already uploaded stays in your GitHub repo.") },
+            confirmButton = {
+                TextButton({
+                    Storage.delete(ctx, d.id)
+                    drives = Storage.drives(ctx)
+                    confirm = null
+                    onChanged()
+                }) { Text("Delete") }
+            },
+            dismissButton = { TextButton({ confirm = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+private fun shareDrive(ctx: Context, id: String) {
+    try {
+        val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
+        val out = File(dir, "RoadTrace_$id.json.gz")
+        Storage.driveFile(ctx, id).copyTo(out, overwrite = true)
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", out)
+        ctx.startActivity(
+            Intent.createChooser(
+                Intent(Intent.ACTION_SEND).setType("application/gzip").putExtra(Intent.EXTRA_STREAM, uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                "Share drive",
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    } catch (e: Exception) {
+    }
+}
+
+@Composable
+private fun GapDialog(gap: UnsureGap, onPick: (Int) -> Unit, onClose: () -> Unit) {
+    val mins = gap.seconds / 60
+    val lost = if (mins >= 1) "$mins min" else "${gap.seconds} s"
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Which way did you go?") },
+        text = {
+            Text(
+                "GPS was lost for $lost here and more than one route fits, so nothing was drawn. " +
+                    "Pick the dashed route you took, or leave it blank.",
+            )
+        },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                gap.options.indices.forEach { i ->
+                    TextButton({ onPick(i) }) {
+                        Box(Modifier.size(14.dp).background(Color(OPTION_COLORS[i % OPTION_COLORS.size]), CircleShape))
+                        Spacer(Modifier.width(8.dp))
+                        Text("${OPTION_NAMES[i % OPTION_NAMES.size]} route")
+                    }
+                }
+                TextButton({ onPick(-1) }) { Text("Leave it blank") }
+                TextButton(onClose) { Text("Decide later") }
+            }
+        },
+    )
+}
+
+@Composable
+private fun SettingsDialog(onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var token by remember { mutableStateOf(Settings.token(ctx)) }
+    var repo by remember { mutableStateOf(Settings.repo(ctx)) }
+    var result by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Settings") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Sync puts your drives in your private GitHub repo. Claude checks it every hour, " +
+                        "works out the streets you drove, and Sync brings the red lines back.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    token, { token = it }, label = { Text("GitHub token") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(repo, { repo = it }, label = { Text("Repo") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text(
+                    "Token: github.com > Settings > Developer settings > Fine-grained tokens > Generate. " +
+                        "Repository access: only $repo. Permissions: Contents, Read and write.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                result?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+                Text(
+                    "Drives are also kept on the phone as JSON files in Android/data/com.example.roadtrace/files/drives.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton({
+                Settings.save(ctx, token, repo)
+                SyncWorker.soon(ctx)
+                busy = true
+                scope.launch {
+                    result = try {
+                        withContext(Dispatchers.IO) { GitHub(Settings.token(ctx), Settings.repo(ctx)).check() }
+                        "Saved. The token works."
+                    } catch (e: Exception) {
+                        e.message ?: "That didn't work"
+                    }
+                    busy = false
+                }
+            }) { Text("Save and test") }
+        },
+        dismissButton = { TextButton(onClose) { Text("Close") } },
+    )
+}
+
+// ---------------------------------------------------------------- Updates
+
+private sealed interface UpdateState {
+    data object Checking : UpdateState
+    data object UpToDate : UpdateState
+    data class Available(val info: UpdateInfo) : UpdateState
+    data class Downloading(val percent: Int) : UpdateState
+    data class Ready(val file: File) : UpdateState
+    data class Error(val message: String) : UpdateState
+}
+
+@Composable
+private fun UpdateDialog(onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var state by remember { mutableStateOf<UpdateState>(UpdateState.Checking) }
+    LaunchedEffect(Unit) {
+        state = try {
+            val info = Updater.check()
+            if (info.versionCode > BuildConfig.VERSION_CODE) UpdateState.Available(info) else UpdateState.UpToDate
+        } catch (e: Exception) {
+            UpdateState.Error("Couldn't check for updates: ${e.message}")
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("App updates") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Version ${BuildConfig.VERSION_NAME}", style = MaterialTheme.typography.bodySmall)
+                when (val s = state) {
+                    UpdateState.Checking -> {
+                        Text("Checking for updates")
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    UpdateState.UpToDate -> Text("You have the latest version.")
+                    is UpdateState.Available -> {
+                        Text("Version ${s.info.versionName} is available.")
+                        if (s.info.notes.isNotBlank()) Text(s.info.notes, style = MaterialTheme.typography.bodySmall)
+                    }
+                    is UpdateState.Downloading -> {
+                        Text("Downloading ${s.percent}%")
+                        LinearProgressIndicator(progress = { s.percent / 100f }, modifier = Modifier.fillMaxWidth())
+                    }
+                    is UpdateState.Ready -> Text("Downloaded. Tap Install; Android asks you to confirm.")
+                    is UpdateState.Error -> Text(s.message, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            when (val s = state) {
+                is UpdateState.Available -> TextButton({
+                    scope.launch {
+                        state = UpdateState.Downloading(0)
+                        state = try {
+                            UpdateState.Ready(Updater.download(ctx, s.info) { p -> state = UpdateState.Downloading(p) })
+                        } catch (e: Exception) {
+                            UpdateState.Error("Download failed: ${e.message}")
+                        }
+                    }
+                }) { Text("Download ${s.info.versionName}") }
+                is UpdateState.Ready -> TextButton({
+                    if (!Updater.install(ctx, s.file)) state = UpdateState.Error("This phone has no installer to open")
+                }) { Text("Install") }
+                else -> {}
+            }
+        },
+        dismissButton = { TextButton(onClose) { Text("Close") } },
+    )
+}
