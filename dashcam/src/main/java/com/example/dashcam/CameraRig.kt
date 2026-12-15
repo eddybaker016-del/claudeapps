@@ -79,6 +79,11 @@ class CameraRig(
     private val stabilize: Boolean,
     private val handler: Handler,
     private val onError: (CameraRig, String) -> Unit,
+    /**
+     * With Both recorded as one video, the camera sends its picture to this surface (the
+     * combiner) instead of to its own recorder.
+     */
+    private val feed: android.view.Surface? = null,
 ) {
     private var useHevc = hevc
     private var device: CameraDevice? = null
@@ -99,7 +104,7 @@ class CameraRig(
     private var pendingFile: File? = null
 
     @SuppressLint("MissingPermission")
-    fun open(firstFile: File, deviceDegrees: Int) {
+    fun open(firstFile: File?, deviceDegrees: Int) {
         pendingFile = firstFile
         lastDegrees = deviceDegrees
         try {
@@ -111,6 +116,10 @@ class CameraRig(
                         return
                     }
                     device = camera
+                    if (feed != null) {
+                        configureFeed()
+                        return
+                    }
                     val first = pendingFile ?: return
                     pendingFile = null
                     startClip(first, lastDegrees)
@@ -141,6 +150,10 @@ class CameraRig(
 
     /** Shows the live picture on [surface], or stops showing it when null. [done] runs once the camera has switched. */
     fun setPreview(surface: android.view.Surface?, done: () -> Unit) {
+        if (feed != null) {
+            done()
+            return
+        }
         if (preview == surface) {
             done()
             return
@@ -155,6 +168,7 @@ class CameraRig(
 
     /** Ends the current clip and starts the next one. */
     fun roll(next: File, deviceDegrees: Int) {
+        if (feed != null) return
         if (closed || device == null) return
         stopCapture()
         stopRecorder()
@@ -184,6 +198,35 @@ class CameraRig(
         } catch (e: Exception) {
             stopRecorder()
             if (!retrySafer(file)) fail("Couldn't start filming with the ${facing.tag} camera: ${e.message}")
+        }
+    }
+
+    /** Feed mode: the camera runs into the combiner's surface until closed. */
+    private fun configureFeed() {
+        val camera = device ?: return
+        val target = feed ?: return
+        try {
+            @Suppress("DEPRECATION")
+            camera.createCaptureSession(listOf(target), object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(s: CameraCaptureSession) {
+                    if (closed) {
+                        s.close()
+                        return
+                    }
+                    session = s
+                    try {
+                        s.setRepeatingRequest(request(listOf(target)), null, handler)
+                    } catch (e: Exception) {
+                        fail("Couldn't start the ${facing.tag} camera: ${e.message}")
+                    }
+                }
+
+                override fun onConfigureFailed(s: CameraCaptureSession) {
+                    fail("The ${facing.tag} camera can't film at ${videoSize.width}x${videoSize.height} on this phone")
+                }
+            }, handler)
+        } catch (e: Exception) {
+            fail("Couldn't set up the ${facing.tag} camera: ${e.message}")
         }
     }
 

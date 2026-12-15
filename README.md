@@ -32,7 +32,7 @@ This needs:
 
 A dashcam and bodycam app for Android (the `dashcam` folder). It installs next to Photos as a separate app.
 
-- **Cameras**: Back (the road), Front (your face), or Both at once. Both makes two separate videos, up to 720p each, on phones that can run two cameras together; other phones fall back to the back camera.
+- **Cameras**: Back (the road), Front (your face), or Both at once. Both records one video, the road big with your face small in the corner (up to 720p), on phones that can run two cameras together; other phones fall back to the back camera.
 - **Keeps filming in the background**: once you press record it keeps going with the screen off, the app closed or swiped away, until you press Stop in the app or in the "Recording" notification.
 - **Quality**:
   - Eco: 720p, 24 fps, H.265. Least battery and heat, about 12 MB per minute.
