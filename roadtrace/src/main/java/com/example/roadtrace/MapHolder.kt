@@ -140,8 +140,8 @@ class MapHolder(ctx: Context) {
             iconSize(
                 Expression.interpolate(
                     Expression.linear(), Expression.zoom(),
-                    Expression.stop(4, 0.3f), Expression.stop(10, 0.45f),
-                    Expression.stop(14, 0.75f), Expression.stop(17, 1f),
+                    Expression.stop(4, 0.5f), Expression.stop(10, 0.6f),
+                    Expression.stop(14, 0.8f), Expression.stop(17, 1f),
                 ),
             ),
         ))
