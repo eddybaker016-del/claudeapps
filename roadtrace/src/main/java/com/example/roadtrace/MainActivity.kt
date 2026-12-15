@@ -13,7 +13,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -74,6 +76,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -164,6 +167,8 @@ private fun Screen(holder: MapHolder) {
     var showPlaces by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showUpdates by remember { mutableStateOf(false) }
+    var showSync by remember { mutableStateOf(false) }
+    val bgStep by SyncLog.now.collectAsState()
     var gap by remember { mutableStateOf<UnsureGap?>(null) }
     var openPin by remember { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
@@ -215,6 +220,7 @@ private fun Screen(holder: MapHolder) {
             status = try {
                 withContext(Dispatchers.IO) { Sync.run(ctx) { s -> scope.launch { status = s } } }
             } catch (e: Exception) {
+                SyncWorker.soon(ctx) // keep trying in the background
                 e.message ?: "Sync failed"
             }
             syncing = false
@@ -300,6 +306,7 @@ private fun Screen(holder: MapHolder) {
             val unsure = data?.unsure?.size ?: 0
             val text = when {
                 status != null -> status!!
+                bgStep != null -> bgStep!!
                 unsure > 0 -> "Tap a dashed line: GPS was lost there, pick the way you went."
                 else -> null
             }
@@ -316,10 +323,10 @@ private fun Screen(holder: MapHolder) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                        if (syncing) {
+                        if (syncing || bgStep != null) {
                             CircularProgressIndicator(Modifier.size(48.dp), color = Color.White, strokeWidth = 2.dp)
                         }
-                        RoundButton(Icons.Outlined.CloudSync, "Sync", size = 44) { sync() }
+                        RoundButton(Icons.Outlined.CloudSync, "Sync", size = 44, onLongClick = { showSync = true }) { sync() }
                     }
                 }
                 Spacer(Modifier.weight(1f))
@@ -362,6 +369,7 @@ private fun Screen(holder: MapHolder) {
     }
     if (showSettings) SettingsDialog { showSettings = false }
     if (showUpdates) UpdateDialog { showUpdates = false }
+    if (showSync) SyncDialog(syncing || bgStep != null, status ?: bgStep, { sync() }) { showSync = false }
     gap?.let { g ->
         GapDialog(g, onPick = { option ->
             Storage.setChoice(ctx, g.key, option)
@@ -375,15 +383,79 @@ private fun Screen(holder: MapHolder) {
 private val Glass = Color(0xCC1E2226)
 
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun RoundButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     size: Int = 44,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Box(Modifier.size(size.dp).background(Glass, CircleShape), contentAlignment = Alignment.Center) {
-        IconButton(onClick) { Icon(icon, label, tint = Color.White, modifier = Modifier.size(22.dp)) }
+        if (onLongClick == null) {
+            IconButton(onClick) { Icon(icon, label, tint = Color.White, modifier = Modifier.size(22.dp)) }
+        } else {
+            Box(
+                Modifier.size(size.dp).clip(CircleShape).combinedClickable(onClick = onClick, onLongClick = onLongClick),
+                contentAlignment = Alignment.Center,
+            ) { Icon(icon, label, tint = Color.White, modifier = Modifier.size(22.dp)) }
+        }
     }
+}
+
+/** Long-press on Sync: what Sync does, where each drive is, and the recent history with any errors. */
+@Composable
+private fun SyncDialog(running: Boolean, step: String?, onSync: () -> Unit, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val drives = remember { Storage.drives(ctx).sortedByDescending { it.id } }
+    val uploaded = remember { Settings.uploaded(ctx) }
+    val log = remember(running) { SyncLog.entries(ctx) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Sync") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 520.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                    if (running) {
+                        Text("Working now", fontWeight = FontWeight.Bold)
+                        Text(step ?: "Starting", style = MaterialTheme.typography.bodySmall)
+                        LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                    }
+                    Text("What Sync does", fontWeight = FontWeight.Bold)
+                    Text(
+                        "1. Gets the streets around each new drive from OpenStreetMap.\n" +
+                            "2. Uploads the drive and its streets to your private GitHub.\n" +
+                            "3. GitHub matches the drive to the streets in 1 to 2 minutes.\n" +
+                            "4. Downloads the red lines and draws them.\n" +
+                            "It runs by itself after each drive and every hour, and tries again by itself after an error.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (drives.isNotEmpty()) {
+                    item { Text("Drives", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
+                    items(drives.take(15), key = { "d" + it.id }) { d ->
+                        val state = when {
+                            Storage.matchedFile(ctx, d.id).exists() -> "on the map"
+                            d.id in uploaded -> "uploaded, being matched"
+                            else -> "on the phone, not uploaded yet"
+                        }
+                        Text("${whenText(ctx, d.start)}: $state", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                item { Text("Recent syncs", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
+                if (log.isEmpty()) item { Text("Nothing yet.", style = MaterialTheme.typography.bodySmall) }
+                items(log.take(30)) { e ->
+                    Text(
+                        "${whenText(ctx, e.time)}  ${e.text}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (e.error) Color(0xFFE53935) else Color.Unspecified,
+                    )
+                }
+            }
+        },
+        confirmButton = { TextButton({ if (!running) onSync() }, enabled = !running) { Text(if (running) "Syncing…" else "Sync now") } },
+        dismissButton = { TextButton(onClose) { Text("Close") } },
+    )
 }
 
 private fun liveText(l: LiveDrive): String {
@@ -412,7 +484,7 @@ private fun DrivesDialog(onClose: () -> Unit, onChanged: () -> Unit) {
                     items(drives, key = { it.id }) { d ->
                         val state = when {
                             Storage.matchedFile(ctx, d.id).exists() -> "On the map"
-                            d.id in uploaded -> "Uploaded, waiting for Claude"
+                            d.id in uploaded -> "Uploaded, being matched"
                             else -> "On the phone, tap Sync to upload"
                         }
                         Card(Modifier.fillMaxWidth()) {

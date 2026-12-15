@@ -39,6 +39,8 @@ class Gap(
     val seconds: Int,
     val options: List<List<DoubleArray>>,
     val optionPaths: List<List<Piece>>,
+    /** Route Claude's daily check filled in (only when one route clearly fits); null if none. Eddy's own pick wins. */
+    val fill: Int? = null,
 )
 
 fun distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
@@ -187,6 +189,7 @@ object Storage {
                         g.optLong("t"), g.optInt("seconds"),
                         List(opts.length()) { parseLine(opts.getJSONArray(it)) },
                         parsePaths(g.optJSONArray("optionPaths")),
+                        if (g.has("fill")) g.optInt("fill") else null,
                     )
                 },
             )

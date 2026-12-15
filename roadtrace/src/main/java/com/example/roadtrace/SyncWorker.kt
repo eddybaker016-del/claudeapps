@@ -24,7 +24,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         if (Settings.token(applicationContext).isBlank()) return@withContext Result.success()
         try {
-            Sync.run(applicationContext) {}
+            Sync.run(applicationContext, background = true) {}
             Events.changed()
             Result.success()
         } catch (e: Exception) {
@@ -42,6 +42,15 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 2, TimeUnit.MINUTES)
                 .build()
             WorkManager.getInstance(ctx).enqueueUniqueWork("sync-now", ExistingWorkPolicy.REPLACE, req)
+        }
+
+        /** Look again in a few minutes, when GitHub has matched what was just uploaded. */
+        fun later(ctx: Context) {
+            val req = OneTimeWorkRequestBuilder<SyncWorker>()
+                .setConstraints(online)
+                .setInitialDelay(3, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(ctx).enqueueUniqueWork("sync-later", ExistingWorkPolicy.REPLACE, req)
         }
 
         /** Also check every hour, so new red lines show up without tapping Sync. */
