@@ -21,7 +21,7 @@ class UnsureGap(val key: String, val seconds: Int, val options: List<List<GeoPoi
 
 fun loadMapData(ctx: Context): MapData {
     val thumbPx = (46 * ctx.resources.displayMetrics.density).toInt()
-    val pins = Pins.all(ctx).map { PinMark(it, Pins.thumbnail(ctx, it, thumbPx)) }
+    val pins = Pins.all(ctx).map { PinMark(it, Pins.thumbnail(ctx, it, thumbPx) ?: Pins.badge(ctx, it, thumbPx)) }
     val red = ArrayList<List<GeoPoint>>()
     val waiting = ArrayList<List<GeoPoint>>()
     val unsure = ArrayList<UnsureGap>()

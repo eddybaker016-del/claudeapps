@@ -26,11 +26,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material.icons.outlined.MyLocation
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Place
@@ -70,7 +74,7 @@ private fun dateTime(ctx: Context, ms: Long): String =
 
 /** One pin: its date and time, a name, a note, and its photos. */
 @Composable
-fun PinDialog(pinId: String, onClose: () -> Unit) {
+fun PinDialog(pinId: String, here: () -> GeoPoint, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var pin by remember { mutableStateOf(Pins.get(ctx, pinId)) }
@@ -83,6 +87,14 @@ fun PinDialog(pinId: String, onClose: () -> Unit) {
     var viewer by remember { mutableStateOf<Int?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var pendingPhoto by remember { mutableStateOf<File?>(null) }
+
+    /** Changes that apply straight away (colour, icon, place, time). */
+    fun update(change: (Pin) -> Pin) {
+        val cur = Pins.get(ctx, pinId) ?: return
+        val next = change(cur.copy(title = title.trim(), note = note.trim()))
+        Pins.save(ctx, next)
+        pin = next
+    }
 
     fun saveText() {
         val cur = Pins.get(ctx, pinId) ?: return
@@ -112,7 +124,12 @@ fun PinDialog(pinId: String, onClose: () -> Unit) {
         title = {
             Column {
                 Text(title.ifBlank { "Pin" }, fontWeight = FontWeight.Bold)
-                Text(dateTime(ctx, p.time), style = MaterialTheme.typography.bodySmall)
+                Text(
+                    dateTime(ctx, p.time) + "  ✎",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.clickable { pickDateTime(ctx, p.time) { t -> update { it.copy(time = t) } } },
+                )
             }
         },
         text = {
@@ -153,11 +170,62 @@ fun PinDialog(pinId: String, onClose: () -> Unit) {
                 }
                 OutlinedTextField(title, { title = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(note, { note = it }, label = { Text("Note") }, modifier = Modifier.fillMaxWidth())
-                Text(
-                    "%.5f, %.5f".format(java.util.Locale.US, p.lat, p.lon),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                // Colour
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PIN_COLORS.forEachIndexed { i, c ->
+                        Box(
+                            Modifier.size(28.dp).clip(CircleShape).background(Color(c))
+                                .clickable { update { it.copy(color = i) } },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (p.color == i) Box(Modifier.size(10.dp).clip(CircleShape).background(Color.White))
+                        }
+                    }
+                }
+                // Icon
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    items(PIN_ICONS.size) { i ->
+                        val icon = PIN_ICONS[i]
+                        Box(
+                            Modifier.size(40.dp).clip(RoundedCornerShape(10.dp))
+                                .background(if (p.icon == icon) MaterialTheme.colorScheme.primary.copy(alpha = 0.3f) else Color.Transparent)
+                                .clickable { update { it.copy(icon = icon) } },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (icon.isEmpty()) {
+                                Box(Modifier.size(14.dp).clip(CircleShape).background(Color(PIN_COLORS[p.color.coerceIn(0, PIN_COLORS.size - 1)])))
+                            } else {
+                                Text(icon, style = MaterialTheme.typography.titleMedium)
+                            }
+                        }
+                    }
+                }
+                if (p.photos.isNotEmpty()) {
+                    Text(
+                        "Pins with photos show the first photo on the map.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                // Place: copy the coordinates, open them elsewhere, or move the pin.
+                val coords = "%.6f, %.6f".format(java.util.Locale.US, p.lat, p.lon)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        coords,
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f).clickable { copyText(ctx, coords) },
+                    )
+                    IconButton({ copyText(ctx, coords) }) { Icon(Icons.Outlined.ContentCopy, "Copy coordinates") }
+                    IconButton({ openInMaps(ctx, p) }) { Icon(Icons.Outlined.Map, "Open in another map app") }
+                }
+                TextButton({
+                    val h = here()
+                    update { it.copy(lat = h.latitude, lon = h.longitude) }
+                }) {
+                    Icon(Icons.Outlined.MyLocation, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Move pin to where I am")
+                }
             }
         },
         confirmButton = {
@@ -195,6 +263,37 @@ fun PinDialog(pinId: String, onClose: () -> Unit) {
             },
             onClose = { viewer = null })
     }
+}
+
+private fun copyText(ctx: Context, text: String) {
+    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+    cm.setPrimaryClip(android.content.ClipData.newPlainText("Coordinates", text))
+    android.widget.Toast.makeText(ctx, "Copied $text", android.widget.Toast.LENGTH_SHORT).show()
+}
+
+private fun openInMaps(ctx: Context, p: Pin) {
+    val label = android.net.Uri.encode(p.title.ifBlank { "Pin" })
+    val uri = android.net.Uri.parse("geo:${p.lat},${p.lon}?q=${p.lat},${p.lon}($label)")
+    try {
+        ctx.startActivity(
+            android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_VIEW, uri), "Open in")
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    } catch (e: Exception) {
+    }
+}
+
+/** Lets you change a pin's date, then its time. */
+private fun pickDateTime(ctx: Context, current: Long, onPicked: (Long) -> Unit) {
+    val cal = java.util.Calendar.getInstance().apply { timeInMillis = current }
+    android.app.DatePickerDialog(ctx, { _, y, m, d ->
+        cal.set(y, m, d)
+        android.app.TimePickerDialog(ctx, { _, h, min ->
+            cal.set(java.util.Calendar.HOUR_OF_DAY, h)
+            cal.set(java.util.Calendar.MINUTE, min)
+            onPicked(cal.timeInMillis)
+        }, cal.get(java.util.Calendar.HOUR_OF_DAY), cal.get(java.util.Calendar.MINUTE), DateFormat.is24HourFormat(ctx)).show()
+    }, cal.get(java.util.Calendar.YEAR), cal.get(java.util.Calendar.MONTH), cal.get(java.util.Calendar.DAY_OF_MONTH)).show()
 }
 
 /** Full-screen photos; swipe between them. */
@@ -264,9 +363,15 @@ fun PlacesDialog(onClose: () -> Unit, onOpen: (Pin) -> Unit) {
                                 )
                             } else {
                                 Box(
-                                    Modifier.size(64.dp).background(Color(0xFF2A2F35), RoundedCornerShape(10.dp)),
+                                    Modifier.size(64.dp).background(
+                                        Color(PIN_COLORS[pin.color.coerceIn(0, PIN_COLORS.size - 1)]),
+                                        RoundedCornerShape(10.dp),
+                                    ),
                                     contentAlignment = Alignment.Center,
-                                ) { Icon(Icons.Outlined.Place, null, tint = Color(0xFF82B1FF)) }
+                                ) {
+                                    if (pin.icon.isBlank()) Icon(Icons.Outlined.Place, null, tint = Color.White)
+                                    else Text(pin.icon, style = MaterialTheme.typography.headlineSmall)
+                                }
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {

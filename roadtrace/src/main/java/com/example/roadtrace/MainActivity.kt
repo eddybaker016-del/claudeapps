@@ -299,7 +299,6 @@ private fun Screen(holder: MapHolder) {
         ) {
             val unsure = data?.unsure?.size ?: 0
             val text = when {
-                live != null -> liveText(live!!)
                 status != null -> status!!
                 unsure > 0 -> "Tap a dashed line: GPS was lost there, pick the way you went."
                 else -> null
@@ -370,7 +369,7 @@ private fun Screen(holder: MapHolder) {
             reload++
         }, onClose = { gap = null })
     }
-    openPin?.let { id -> PinDialog(id) { openPin = null } }
+    openPin?.let { id -> PinDialog(id, here = { holder.here() }) { openPin = null } }
 }
 
 private val Glass = Color(0xCC1E2226)
