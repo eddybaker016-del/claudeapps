@@ -30,6 +30,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -102,6 +103,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -701,6 +703,7 @@ private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> U
     val dual = rec.clips.size > 1
     val views = remember { mutableStateListOf<VideoView>() }
     var paused by remember { mutableStateOf(false) }
+    var faceInCorner by remember { mutableStateOf(true) }
 
     fun save() {
         scope.launch {
@@ -752,9 +755,22 @@ private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> U
                 IconButton({ confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete", tint = Color.White) }
             }
             Text(title(rec), color = Color.White, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp))
-            Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                rec.clips.forEach { clip ->
-                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+            // Both recordings: "corner" shows your face small over the big road video; otherwise
+            // the two videos sit side by side. The same players are only moved, so playback continues.
+            BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                val boxW = maxWidth
+                val boxH = maxHeight
+                rec.clips.forEachIndexed { i, clip ->
+                    val front = camLabel(clip) == "Front"
+                    val place = when {
+                        !dual -> Modifier.fillMaxSize()
+                        faceInCorner && front -> Modifier.align(Alignment.BottomEnd).padding(12.dp)
+                            .width(boxW * 0.34f).height(boxH * 0.34f).zIndex(1f)
+                        faceInCorner -> Modifier.fillMaxSize()
+                        else -> Modifier.align(if (i == 0) Alignment.CenterStart else Alignment.CenterEnd)
+                            .width(boxW / 2).fillMaxHeight()
+                    }
+                    Box(place, contentAlignment = Alignment.Center) {
                         // Width / height of the video as it plays, known once it has loaded. The player is
                         // sized to that shape, as large as fits, so small (Eco) videos fill the screen too.
                         var aspect by remember(clip.file.path) { mutableStateOf(0f) }
@@ -763,6 +779,8 @@ private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> U
                             modifier = Modifier.fillMaxSize(),
                             factory = { c ->
                                 VideoView(c).apply {
+                                    // The small face video must draw on top of the big one.
+                                    if (dual && front) setZOrderMediaOverlay(true)
                                     if (!dual) {
                                         val controls = MediaController(c)
                                         controls.setAnchorView(this)
@@ -805,11 +823,15 @@ private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> U
                         views.forEach { it.start() }
                         paused = false
                     }) { Text("Restart") }
-                    Spacer(Modifier.width(24.dp))
+                    Spacer(Modifier.width(16.dp))
                     TextButton({
                         if (paused) views.forEach { it.start() } else views.forEach { it.pause() }
                         paused = !paused
                     }) { Text(if (paused) "Play" else "Pause") }
+                    Spacer(Modifier.width(16.dp))
+                    TextButton({ faceInCorner = !faceInCorner }) {
+                        Text(if (faceInCorner) "Side by side" else "Face in corner")
+                    }
                 }
             }
         }
