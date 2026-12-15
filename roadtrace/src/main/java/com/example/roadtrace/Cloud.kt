@@ -39,7 +39,7 @@ class SyncError(message: String) : Exception(message)
 /** The few GitHub calls the app needs: put a file, list a folder, read a file. */
 class GitHub(private val token: String, private val repo: String) {
     private fun call(method: String, path: String, body: String? = null, raw: Boolean = false): Pair<Int, ByteArray> {
-        val conn = URL("https://api.github.com/repos/$repo/$path").openConnection() as HttpURLConnection
+        val conn = URL("https://api.github.com/repos/$repo" + if (path.isEmpty()) "" else "/$path").openConnection() as HttpURLConnection
         conn.requestMethod = method
         conn.connectTimeout = 20000
         conn.readTimeout = 120000
