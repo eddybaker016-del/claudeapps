@@ -370,7 +370,7 @@ private fun Screen(holder: MapHolder) {
             reload++
         }, onClose = { gap = null })
     }
-    openPin?.let { id -> PinDialog(id) { openPin = null } }
+    openPin?.let { id -> PinDialog(id, here = { holder.here() }) { openPin = null } }
 }
 
 private val Glass = Color(0xCC1E2226)

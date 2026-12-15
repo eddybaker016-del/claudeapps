@@ -25,7 +25,18 @@ data class Pin(
     val title: String,
     val note: String,
     val photos: List<String>, // file names in pins/photos
+    val color: Int = 0, // index into PIN_COLORS
+    val icon: String = "", // an emoji shown on the pin, or "" for a plain dot
 )
+
+/** The colours a pin can have. */
+val PIN_COLORS = intArrayOf(
+    0xFF2962FF.toInt(), 0xFFE53935.toInt(), 0xFF43A047.toInt(), 0xFFFB8C00.toInt(),
+    0xFF8E24AA.toInt(), 0xFF00ACC1.toInt(), 0xFF212121.toInt(), 0xFFD81B60.toInt(),
+)
+
+/** Icons a pin can show. */
+val PIN_ICONS = listOf("", "⭐", "❤️", "🏠", "🍔", "☕", "⛽", "🅿️", "🏞️", "🏖️", "🏔️", "📷", "🛒", "🏨", "⚠️", "🚩")
 
 /**
  * Pins and their photos stay on this phone only, in
@@ -46,6 +57,7 @@ object Pins {
             Pin(
                 o.getString("id"), o.getDouble("lat"), o.getDouble("lon"), o.getLong("time"),
                 o.optString("title"), o.optString("note"), List(ph.length()) { ph.getString(it) },
+                o.optInt("color", 0), o.optString("icon", ""),
             )
         }.sortedByDescending { it.time }
     } catch (e: Exception) {
@@ -58,7 +70,8 @@ object Pins {
         pins.forEach { p ->
             arr.put(
                 JSONObject().put("id", p.id).put("lat", p.lat).put("lon", p.lon).put("time", p.time)
-                    .put("title", p.title).put("note", p.note).put("photos", JSONArray(p.photos)),
+                    .put("title", p.title).put("note", p.note).put("photos", JSONArray(p.photos))
+                    .put("color", p.color).put("icon", p.icon),
             )
         }
         val tmp = File(dir(ctx), "pins.json.tmp")
@@ -145,6 +158,28 @@ object Pins {
         }
     } catch (e: Exception) {
         null
+    }
+
+    /** A round coloured badge with the pin's icon, for pins without a photo. */
+    fun badge(ctx: Context, pin: Pin, sizePx: Int): Bitmap {
+        val size = (sizePx * 0.72f).toInt().coerceAtLeast(8)
+        val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.color = 0xFFFFFFFF.toInt()
+        c.drawCircle(size / 2f, size / 2f, size / 2f, p)
+        p.color = PIN_COLORS[pin.color.coerceIn(0, PIN_COLORS.size - 1)]
+        c.drawCircle(size / 2f, size / 2f, size / 2f * 0.84f, p)
+        if (pin.icon.isBlank()) {
+            p.color = 0xFFFFFFFF.toInt()
+            c.drawCircle(size / 2f, size / 2f, size / 2f * 0.28f, p)
+        } else {
+            p.textSize = size * 0.5f
+            p.textAlign = Paint.Align.CENTER
+            val fm = p.fontMetrics
+            c.drawText(pin.icon, size / 2f, size / 2f - (fm.ascent + fm.descent) / 2f, p)
+        }
+        return b
     }
 
     /** A small round photo for the map marker. */
