@@ -24,7 +24,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         if (Settings.token(applicationContext).isBlank()) return@withContext Result.success()
         try {
-            Sync.run(applicationContext) {}
+            Sync.run(applicationContext, background = true) {}
             Events.changed()
             Result.success()
         } catch (e: Exception) {

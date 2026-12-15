@@ -36,6 +36,39 @@ object Settings {
 
 class SyncError(message: String) : Exception(message)
 
+/**
+ * What Sync is doing right now (shown on the map, also for background syncs)
+ * and a short history of recent syncs (shown when you long-press Sync).
+ */
+object SyncLog {
+    class Entry(val time: Long, val text: String, val error: Boolean)
+
+    private val _now = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** The current step while a sync runs, null when idle. */
+    val now: kotlinx.coroutines.flow.StateFlow<String?> = _now
+
+    private fun file(ctx: Context) = File(ctx.filesDir, "sync-log.json")
+
+    fun step(text: String?) { _now.value = text }
+
+    @Synchronized
+    fun add(ctx: Context, text: String, error: Boolean = false) {
+        val arr = try { JSONArray(file(ctx).readText()) } catch (e: Exception) { JSONArray() }
+        arr.put(JSONObject().put("t", System.currentTimeMillis()).put("m", text).put("e", error))
+        val keep = JSONArray()
+        for (i in maxOf(0, arr.length() - 60) until arr.length()) keep.put(arr.get(i))
+        file(ctx).writeText(keep.toString())
+    }
+
+    /** Newest first. */
+    fun entries(ctx: Context): List<Entry> = try {
+        val arr = JSONArray(file(ctx).readText())
+        List(arr.length()) { arr.getJSONObject(it) }.map { Entry(it.optLong("t"), it.optString("m"), it.optBoolean("e")) }.reversed()
+    } catch (e: Exception) {
+        emptyList()
+    }
+}
+
 /** The few GitHub calls the app needs: put a file, list a folder, read a file. */
 class GitHub(private val token: String, private val repo: String) {
     private fun call(method: String, path: String, body: String? = null, raw: Boolean = false): Pair<Int, ByteArray> {
@@ -269,7 +302,23 @@ object Roads {
 /** Upload new drives (with their roads), then download whatever Claude has matched. */
 object Sync {
     @Synchronized // the Sync button and the background sync never run at the same time
-    fun run(ctx: Context, status: (String) -> Unit): String {
+    fun run(ctx: Context, background: Boolean = false, status: (String) -> Unit): String {
+        val say = { s: String -> status(s); SyncLog.step(s) }
+        say("Connecting to GitHub")
+        return try {
+            val result = runSteps(ctx, say)
+            SyncLog.add(ctx, (if (background) "Background sync: " else "") + result)
+            result
+        } catch (e: Exception) {
+            val plain = plainError(e)
+            SyncLog.add(ctx, (if (background) "Background sync failed: " else "Sync failed: ") + plain, error = true)
+            throw SyncError(plain)
+        } finally {
+            SyncLog.step(null)
+        }
+    }
+
+    private fun runSteps(ctx: Context, status: (String) -> Unit): String {
         val token = Settings.token(ctx)
         if (token.isBlank()) throw SyncError("Add your GitHub token in Settings first.")
         val gh = GitHub(token, Settings.repo(ctx))
@@ -291,6 +340,7 @@ object Sync {
             gh.put("drives/${d.id}.json.gz", Storage.driveFile(ctx, d.id).readBytes(), "Drive ${d.id}")
             Settings.markUploaded(ctx, d.id)
             partsDir.deleteRecursively()
+            SyncLog.add(ctx, "Uploaded the drive of ${d.id.replace('_', ' ').replace('-', ':').replaceFirst(':', "-").replaceFirst(':', "-")} with its streets")
         }
 
         if (todo.isNotEmpty()) SyncWorker.later(ctx) // fetch the red lines once GitHub has matched them
@@ -312,6 +362,26 @@ object Sync {
             if (fresh > 0) append(" $fresh drive(s) now on the map.")
             if (waiting > 0) append(" $waiting being matched, usually ready in 1 to 2 minutes.")
         }
+    }
+}
+
+/** Turns any sync failure into plain words, plus what happens next. */
+fun plainError(e: Exception): String {
+    val retry = " RoadTrace will try again by itself in a few minutes."
+    return when (e) {
+        is SyncError -> {
+            val m = e.message ?: "Something went wrong."
+            // Token and repo problems need you; everything else retries by itself.
+            if (m.contains("token", ignoreCase = true) || m.contains("Settings")) m
+            else if (m.contains("try again", ignoreCase = true)) m
+            else m + retry
+        }
+        is java.net.UnknownHostException, is java.net.ConnectException ->
+            "No internet connection. Your drives are safe on the phone." + retry
+        is java.net.SocketTimeoutException, is java.io.InterruptedIOException ->
+            "The connection was too slow and timed out." + retry
+        is java.io.IOException -> "The connection dropped (${e.message ?: "network error"})." + retry
+        else -> "Unexpected error: ${e.message ?: e.javaClass.simpleName}." + retry
     }
 }
 
