@@ -70,7 +70,7 @@ fun loadMapData(ctx: Context): MapData {
         else m.lines.forEachIndexed { i, l -> addPath(asPath(l, "${d.id}/$i"), d.start) }
         m.gaps.forEachIndexed { i, gap ->
             val key = "${d.id}#$i"
-            val pick = choices[key]
+            val pick = choices[key] ?: gap.fill
             when {
                 pick == null -> unsure.add(UnsureGap(key, gap.seconds, gap.options.map { o -> o.map { GeoPoint(it[0], it[1]) } }))
                 pick >= 0 && pick < gap.optionPaths.size -> addPath(gap.optionPaths[pick], d.start)
