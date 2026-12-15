@@ -130,6 +130,7 @@ object Roads {
     private val servers = listOf(
         "https://overpass-api.de/api/interpreter",
         "https://overpass.private.coffee/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
         "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     )
     private const val HIGHWAYS = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|" +
@@ -148,7 +149,7 @@ object Roads {
     }
 
     /** Splits the outline into overlapping pieces so each request stays small. */
-    fun pieces(outline: List<DoubleArray>, size: Int = 150): List<List<DoubleArray>> {
+    fun pieces(outline: List<DoubleArray>, size: Int = 80): List<List<DoubleArray>> {
         if (outline.size <= size) return listOf(outline)
         val out = ArrayList<List<DoubleArray>>()
         var i = 0
@@ -166,10 +167,13 @@ object Roads {
             "(around:400,$coords)->.w;.w out body qt;node(w.w);out skel qt;"
     }
 
+    /** The free servers were busy or timed out (504, 429, ...); trying again later usually works. */
+    class Busy(val code: String) : Exception(code)
+
+    /** Asks each server once, with a short pause between, and returns the first good answer. */
     private fun post(q: String): String {
         var lastError = "no answer"
-        for (attempt in 0 until 6) {
-            val server = servers[attempt % servers.size]
+        for ((attempt, server) in servers.withIndex()) {
             try {
                 val conn = URL(server).openConnection() as HttpURLConnection
                 conn.requestMethod = "POST"
@@ -183,31 +187,66 @@ object Roads {
                 if (code == 200) {
                     val text = conn.inputStream.bufferedReader().use { it.readText() }
                     conn.disconnect()
-                    if (text.trimStart().startsWith("{")) return text
-                    lastError = "unexpected answer"
+                    // Overpass sometimes answers 200 with a "runtime error" remark instead of data.
+                    if (text.trimStart().startsWith("{") && !text.contains("\"remark\": \"runtime error")) return text
+                    lastError = "timed out"
                 } else {
-                    lastError = "server answered $code"
+                    lastError = "error $code"
                     conn.disconnect()
                 }
+            } catch (e: java.net.SocketTimeoutException) {
+                lastError = "timed out"
             } catch (e: Exception) {
                 lastError = e.message ?: e.javaClass.simpleName
             }
-            Thread.sleep(5000L * (attempt + 1)) // the free servers ask callers to back off when busy
+            Thread.sleep(3000L * (attempt + 1)) // the free servers ask callers to back off when busy
         }
-        throw SyncError("Couldn't download the roads from OpenStreetMap: $lastError")
+        throw Busy(lastError)
+    }
+
+    /**
+     * Gets one piece of the corridor. When every server is too busy for it
+     * (504 and friends usually mean "this area is too big right now"), it
+     * splits the piece in half and asks for each half, down to small pieces.
+     */
+    private fun fetchPiece(piece: List<DoubleArray>, depth: Int = 0): List<JSONArray> = try {
+        listOf(JSONObject(post(query(piece))).optJSONArray("elements") ?: JSONArray())
+    } catch (e: Busy) {
+        if (piece.size < 8 || depth >= 3) throw e
+        val mid = piece.size / 2
+        fetchPiece(piece.subList(0, mid + 1), depth + 1) + fetchPiece(piece.subList(mid, piece.size), depth + 1)
     }
 
     /** Downloads the roads (with their one-way tags) along the drive and writes them as one gzipped Overpass JSON file. */
-    fun fetch(points: List<DoubleArray>, out: File, progress: (Int, Int) -> Unit) {
+    fun fetch(points: List<DoubleArray>, out: File, partsDir: File, progress: (Int, Int) -> Unit) {
         val parts = pieces(outline(points))
+        // Each finished piece is kept, so a retry after an error picks up where it stopped.
+        partsDir.mkdirs()
+        val answers = parts.mapIndexed { i, piece ->
+            progress(i + 1, parts.size)
+            val f = File(partsDir, "$i.json")
+            if (!f.exists()) {
+                val got = try {
+                    fetchPiece(piece)
+                } catch (e: Busy) {
+                    throw SyncError(
+                        "OpenStreetMap's free road servers are busy right now (${e.code}). " +
+                            "Your drive is safe on the phone; RoadTrace will try again by itself in a few minutes."
+                    )
+                }
+                val merged = JSONArray()
+                got.forEach { a -> for (k in 0 until a.length()) merged.put(a.get(k)) }
+                File(partsDir, "$i.tmp").also { it.writeText(merged.toString()); it.renameTo(f) }
+            }
+            f
+        }
         val seenNodes = HashSet<Long>()
         val seenWays = HashSet<Long>()
         var first = true
         GZIPOutputStream(out.outputStream().buffered()).bufferedWriter().use { w ->
             w.write("{\"elements\":[")
-            parts.forEachIndexed { i, piece ->
-                progress(i + 1, parts.size)
-                val els = JSONObject(post(query(piece))).optJSONArray("elements") ?: JSONArray()
+            for (f in answers) {
+                val els = JSONArray(f.readText())
                 for (k in 0 until els.length()) {
                     val el = els.getJSONObject(k)
                     val idNum = el.optLong("id")
@@ -243,15 +282,18 @@ object Sync {
             val points = Storage.rawPoints(ctx, d.id)
             if (points.size < 2) return@forEachIndexed
             val roads = File(ctx.cacheDir, "roads-${d.id}.json.gz")
-            Roads.fetch(points, roads) { i, total -> status("Getting the roads for $label ($i of $total)") }
+            val partsDir = File(ctx.filesDir, "roads-parts/${d.id}")
+            Roads.fetch(points, roads, partsDir) { i, total -> status("Getting the roads for $label ($i of $total)") }
             status("Uploading $label")
             gh.put("roads/${d.id}.json.gz", roads.readBytes(), "Roads for drive ${d.id}")
             roads.delete()
             // The drive goes up last, so Claude never sees a drive without its roads.
             gh.put("drives/${d.id}.json.gz", Storage.driveFile(ctx, d.id).readBytes(), "Drive ${d.id}")
             Settings.markUploaded(ctx, d.id)
+            partsDir.deleteRecursively()
         }
 
+        if (todo.isNotEmpty()) SyncWorker.later(ctx) // fetch the red lines once GitHub has matched them
         status("Checking for new red lines")
         var fresh = 0
         for ((name, sha) in gh.list("matched")) {
@@ -268,7 +310,7 @@ object Sync {
         return buildString {
             append(if (todo.isEmpty()) "Nothing new to upload." else "Uploaded ${todo.size} drive(s).")
             if (fresh > 0) append(" $fresh drive(s) now on the map.")
-            if (waiting > 0) append(" $waiting waiting for Claude (checks every hour).")
+            if (waiting > 0) append(" $waiting being matched, usually ready in 1 to 2 minutes.")
         }
     }
 }

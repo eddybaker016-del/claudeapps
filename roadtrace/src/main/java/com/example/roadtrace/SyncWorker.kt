@@ -44,6 +44,15 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             WorkManager.getInstance(ctx).enqueueUniqueWork("sync-now", ExistingWorkPolicy.REPLACE, req)
         }
 
+        /** Look again in a few minutes, when GitHub has matched what was just uploaded. */
+        fun later(ctx: Context) {
+            val req = OneTimeWorkRequestBuilder<SyncWorker>()
+                .setConstraints(online)
+                .setInitialDelay(3, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(ctx).enqueueUniqueWork("sync-later", ExistingWorkPolicy.REPLACE, req)
+        }
+
         /** Also check every hour, so new red lines show up without tapping Sync. */
         fun hourly(ctx: Context) {
             val req = PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.HOURS).setConstraints(online).build()

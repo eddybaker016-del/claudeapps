@@ -215,6 +215,7 @@ private fun Screen(holder: MapHolder) {
             status = try {
                 withContext(Dispatchers.IO) { Sync.run(ctx) { s -> scope.launch { status = s } } }
             } catch (e: Exception) {
+                SyncWorker.soon(ctx) // keep trying in the background
                 e.message ?: "Sync failed"
             }
             syncing = false
