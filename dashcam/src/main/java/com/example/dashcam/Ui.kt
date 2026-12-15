@@ -786,7 +786,6 @@ private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> U
     val players = remember { mutableStateListOf<MediaPlayer>() }
     var playing by remember { mutableStateOf(true) }
     var faceInCorner by remember { mutableStateOf(true) }
-    var crop by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
     var position by remember { mutableIntStateOf(0) }
     var duration by remember { mutableIntStateOf(0) }
@@ -840,8 +839,6 @@ private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> U
                             showControls = !showControls
                             touched++
                         },
-                        // Double-tap: fill the screen by cropping the edges, or back to the whole picture.
-                        onDoubleTap = { crop = !crop },
                     )
                 },
             ) {
@@ -864,9 +861,9 @@ private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> U
                     Box(place) {
                         VideoSurface(
                             clip.file,
-                            // Never stretched. Normally the whole picture shows (a small gap where the shapes
-                            // differ); double-tap crops it to fill. The small corner picture is always filled.
-                            fill = small || crop,
+                            // Always the whole picture at its true shape, as large as fits: never stretched
+                            // or cropped (a small gap shows where the shapes differ).
+                            fill = false,
                             players = players,
                             onEnded = { playing = false; showControls = true },
                             modifier = Modifier.fillMaxSize(),
@@ -922,7 +919,7 @@ private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> U
                         IconButton({ confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete", tint = Color.White) }
                     }
                     Text(
-                        title(rec) + if (crop) " · double-tap to see the whole picture" else " · double-tap to fill the screen",
+                        title(rec),
                         color = Color.White,
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
