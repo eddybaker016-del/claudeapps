@@ -23,10 +23,12 @@ import android.widget.VideoView
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -88,7 +90,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -105,13 +106,17 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -750,6 +755,41 @@ private fun VideoSurface(
     }
 }
 
+/** A thin YouTube-style time line: red for what has played, a small dot you can drag or tap. */
+@Composable
+private fun SeekLine(position: Float, duration: Float, onScrub: (Float) -> Unit, onDone: () -> Unit) {
+    val scrub by rememberUpdatedState(onScrub)
+    val done by rememberUpdatedState(onDone)
+    val total by rememberUpdatedState(duration)
+    val red = Color(0xFFFF0033)
+    Canvas(
+        Modifier.fillMaxWidth().height(28.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { o ->
+                    scrub((o.x / size.width).coerceIn(0f, 1f) * total)
+                    done()
+                }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragStart = { o -> scrub((o.x / size.width).coerceIn(0f, 1f) * total) },
+                    onDragEnd = { done() },
+                    onDragCancel = { done() },
+                ) { change, _ ->
+                    change.consume()
+                    scrub((change.position.x / size.width).coerceIn(0f, 1f) * total)
+                }
+            },
+    ) {
+        val y = size.height / 2
+        val x = if (duration > 0f) (position / duration).coerceIn(0f, 1f) * size.width else 0f
+        val line = 3.dp.toPx()
+        drawLine(Color.White.copy(alpha = 0.35f), Offset(0f, y), Offset(size.width, y), line, StrokeCap.Round)
+        drawLine(red, Offset(0f, y), Offset(x, y), line, StrokeCap.Round)
+        drawCircle(red, radius = 6.dp.toPx(), center = Offset(x, y))
+    }
+}
+
 private fun clock(ms: Int): String {
     val s = (ms / 1000).coerceAtLeast(0)
     return String.format(Locale.US, "%d:%02d", s / 60, s % 60)
@@ -892,48 +932,64 @@ private fun PlayerScreen(rec: Recording, onClose: () -> Unit, onChanged: () -> U
                 )
             }
 
-            // Clear of the phone's navigation bar.
-            Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(shade).navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            // YouTube-style: one big play/pause in the middle...
+            val ended = !playing && duration > 0 && position >= duration - 400
+            Box(
+                Modifier.align(Alignment.Center).size(72.dp).clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable {
+                        when {
+                            ended -> {
+                                seekAll(0)
+                                playAll()
+                            }
+                            playing -> pauseAll()
+                            else -> playAll()
+                        }
+                        touched++
+                    },
+                contentAlignment = Alignment.Center,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(clock(dragging?.toInt() ?: position), color = Color.White, style = MaterialTheme.typography.labelMedium)
-                    Slider(
-                        value = (dragging ?: position.toFloat()).coerceIn(0f, duration.coerceAtLeast(1).toFloat()),
-                        onValueChange = {
-                            dragging = it
-                            touched++
-                        },
-                        onValueChangeFinished = {
-                            dragging?.let { seekAll(it.toInt()) }
-                            dragging = null
-                        },
-                        valueRange = 0f..duration.coerceAtLeast(1).toFloat(),
-                        modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                    )
-                    Text(clock(duration), color = Color.White, style = MaterialTheme.typography.labelMedium)
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    IconButton({
-                        seekAll(0)
-                        playAll()
+                Icon(
+                    when {
+                        ended -> Icons.Filled.Replay
+                        playing -> Icons.Filled.Pause
+                        else -> Icons.Filled.PlayArrow
+                    },
+                    when {
+                        ended -> "Play again"
+                        playing -> "Pause"
+                        else -> "Play"
+                    },
+                    tint = Color.White,
+                    modifier = Modifier.size(44.dp),
+                )
+            }
+
+            // ...and a thin time line along the bottom, clear of the phone's navigation bar.
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
+                    .navigationBarsPadding()
+                    .padding(start = 14.dp, end = 14.dp, top = 24.dp, bottom = 6.dp),
+            ) {
+                Text(
+                    "${clock(dragging?.toInt() ?: position)} / ${clock(duration)}",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelMedium,
+                )
+                SeekLine(
+                    position = dragging ?: position.toFloat(),
+                    duration = duration.toFloat(),
+                    onScrub = {
+                        dragging = it
                         touched++
-                    }) { Icon(Icons.Filled.Replay, "Restart", tint = Color.White) }
-                    Spacer(Modifier.width(24.dp))
-                    IconButton({
-                        if (playing) pauseAll() else playAll()
-                        touched++
-                    }, Modifier.size(56.dp)) {
-                        Icon(
-                            if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                            if (playing) "Pause" else "Play",
-                            tint = Color.White,
-                            modifier = Modifier.size(40.dp),
-                        )
-                    }
-                    Spacer(Modifier.width(24.dp + 48.dp))
-                }
+                    },
+                    onDone = {
+                        dragging?.let { seekAll(it.toInt()) }
+                        dragging = null
+                    },
+                )
             }
         }
     }
