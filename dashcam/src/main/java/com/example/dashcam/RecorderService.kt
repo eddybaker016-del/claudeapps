@@ -48,8 +48,10 @@ data class RecState(
  */
 class RecorderService : Service() {
     companion object {
-        private const val ACTION_START = "start"
-        private const val ACTION_STOP = "stop"
+        const val ACTION_START = "start"
+        const val ACTION_STOP = "stop"
+        /** Optional camera mode for this recording only (the widget sends its own choice). */
+        const val EXTRA_MODE = "mode"
         private const val CHANNEL = "recording"
         private const val NOTIFICATION_ID = 1
         private const val HOUSEKEEPING_MS = 20_000L
@@ -113,7 +115,7 @@ class RecorderService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> begin()
+            ACTION_START -> begin(intent.getStringExtra(EXTRA_MODE)?.let { m -> runCatching { CameraMode.valueOf(m) }.getOrNull() })
             ACTION_STOP -> finish(null)
             else -> stopSelf()
         }
@@ -142,9 +144,9 @@ class RecorderService : Service() {
 
     private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
-    private fun begin() {
+    private fun begin(modeOverride: CameraMode? = null) {
         if (_state.value.recording) return
-        val s = Prefs.load(this)
+        val s = Prefs.load(this).let { if (modeOverride != null) it.copy(mode = modeOverride) else it }
         val withSound = s.sound && granted(Manifest.permission.RECORD_AUDIO)
         val startedAt = System.currentTimeMillis()
         try {
@@ -166,6 +168,7 @@ class RecorderService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Dashcam:recording")
             .apply { acquire() }
         _state.update { it.copy(recording = true, startedAt = startedAt, message = null) }
+        DashcamWidget.updateAll(this)
         cam.post { openCameras(s, withSound) }
     }
 
@@ -407,6 +410,7 @@ class RecorderService : Service() {
         _state.update {
             it.copy(recording = false, previews = emptyMap(), recordingTags = emptySet(), message = message, clipsVersion = it.clipsVersion + 1)
         }
+        DashcamWidget.updateAll(this)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
