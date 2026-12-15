@@ -1,6 +1,6 @@
 name: Build check
 
-# Builds both apps (unsigned debug) for every pull request, so broken code is caught before merging.
+# Builds every app (unsigned debug) for every pull request, so broken code is caught before merging.
 on:
   pull_request:
 
@@ -28,7 +28,7 @@ jobs:
       - name: Build debug APKs
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          gradle :app:assembleDebug :dashcam:assembleDebug --no-daemon --stacktrace
+          gradle :app:assembleDebug :dashcam:assembleDebug :approw:assembleDebug --no-daemon --stacktrace
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -36,4 +36,5 @@ jobs:
           path: |
             app/build/outputs/apk/debug/*.apk
             dashcam/build/outputs/apk/debug/*.apk
+            approw/build/outputs/apk/debug/*.apk
           retention-days: 7

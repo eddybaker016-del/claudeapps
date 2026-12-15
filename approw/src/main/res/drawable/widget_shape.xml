@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- White rounded box; the widget tints it to the chosen colour and see-through level. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="#FFFFFFFF" />
+    <corners android:radius="24dp" />
+    <size android:width="96dp" android:height="96dp" />
+</shape>
