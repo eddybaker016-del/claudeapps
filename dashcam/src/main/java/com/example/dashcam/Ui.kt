@@ -750,7 +750,11 @@ private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> U
             Row(Modifier.weight(1f).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 rec.clips.forEach { clip ->
                     Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        // Width / height of the video as it plays, known once it has loaded. The player is
+                        // sized to that shape, as large as fits, so small (Eco) videos fill the screen too.
+                        var aspect by remember(clip.file.path) { mutableStateOf(0f) }
                         AndroidView(
+                            modifier = if (aspect > 0f) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize(),
                             factory = { c ->
                                 VideoView(c).apply {
                                     if (!dual) {
@@ -759,7 +763,12 @@ private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> U
                                         setMediaController(controls)
                                     }
                                     setVideoPath(clip.file.path)
-                                    setOnPreparedListener { start() }
+                                    setOnPreparedListener { mp ->
+                                        if (mp.videoWidth > 0 && mp.videoHeight > 0) {
+                                            aspect = mp.videoWidth.toFloat() / mp.videoHeight
+                                        }
+                                        start()
+                                    }
                                     views += this
                                 }
                             },
