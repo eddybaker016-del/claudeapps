@@ -52,7 +52,7 @@ Tip: on the first run, tap **Allow background recording** so the phone's battery
 
 # App Row
 
-A home screen widget for your apps (the `approw` folder). It installs as a separate app called App Row.
+A home screen widget (one row, 4x1) for your apps (the `approw` folder). It installs as a separate app called App Row.
 
 - **Rows of apps**: each widget holds up to 5 rows of up to 6 apps. Tap an icon to open the app. Place as many widgets as you like; each has its own setup.
 - **Bigger icons when a row has fewer apps**: every row has its own icon size. Auto makes the icons as big as the widget allows, or pick Small, Medium, Large, Huge or any size with the slider (24 to 160 dp). If a size doesn't fit, the icons shrink to fit until you make the widget bigger.

@@ -60,7 +60,6 @@ class DashcamWidget : AppWidgetProvider() {
             val mode = mode(ctx)
             val v = RemoteViews(ctx.packageName, R.layout.widget_dashcam)
 
-            v.setTextViewText(R.id.w_status, if (recording) "● Recording" else "Ready")
             listOf(R.id.w_back to CameraMode.BACK, R.id.w_front to CameraMode.FRONT).forEach { (id, m) ->
                 v.setInt(id, "setBackgroundResource", if (m == mode) R.drawable.widget_chip_on else R.drawable.widget_chip_off)
                 v.setOnClickPendingIntent(
