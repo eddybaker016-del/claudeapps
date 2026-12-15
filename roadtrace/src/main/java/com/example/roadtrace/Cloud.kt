@@ -39,7 +39,7 @@ class SyncError(message: String) : Exception(message)
 /** The few GitHub calls the app needs: put a file, list a folder, read a file. */
 class GitHub(private val token: String, private val repo: String) {
     private fun call(method: String, path: String, body: String? = null, raw: Boolean = false): Pair<Int, ByteArray> {
-        val conn = URL("https://api.github.com/repos/$repo/$path").openConnection() as HttpURLConnection
+        val conn = URL("https://api.github.com/repos/$repo" + if (path.isEmpty()) "" else "/$path").openConnection() as HttpURLConnection
         conn.requestMethod = method
         conn.connectTimeout = 20000
         conn.readTimeout = 120000
@@ -65,8 +65,11 @@ class GitHub(private val token: String, private val repo: String) {
         val msg = try { JSONObject(String(body)).optString("message") } catch (e: Exception) { "" }
         throw SyncError(
             when (code) {
-                401 -> "GitHub refused the token (expired or mistyped). Check Settings."
-                403, 404 -> "The token can't reach $repo. It needs Contents: Read and write on that repo."
+                401 -> "GitHub refused the token (expired or mistyped). Check Settings. (401 $msg)"
+                404 -> "The token can't see $repo. Edit the token on GitHub: Repository access must include " +
+                    "Claude-apps. (404 $msg)"
+                403 -> "The token can see $repo but isn't allowed to do this. Edit the token on GitHub: " +
+                    "Contents must be Read and write. (403 $msg)"
                 else -> "$what failed ($code) $msg"
             },
         )
