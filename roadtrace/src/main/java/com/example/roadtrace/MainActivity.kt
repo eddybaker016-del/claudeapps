@@ -299,7 +299,6 @@ private fun Screen(holder: MapHolder) {
         ) {
             val unsure = data?.unsure?.size ?: 0
             val text = when {
-                live != null -> liveText(live!!)
                 status != null -> status!!
                 unsure > 0 -> "Tap a dashed line: GPS was lost there, pick the way you went."
                 else -> null
