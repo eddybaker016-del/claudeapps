@@ -15,6 +15,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -92,6 +93,15 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Date
 
+/** Bumped when the app comes back, so the setup checklist re-reads permissions. */
+private val setupTick = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+private fun ignoresBattery(ctx: Context): Boolean =
+    (ctx.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isIgnoringBatteryOptimizations(ctx.packageName)
+
+private fun hasBackground(ctx: Context): Boolean = Build.VERSION.SDK_INT < 29 ||
+    ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+
 class MainActivity : ComponentActivity() {
     private lateinit var holder: MapHolder
 
@@ -102,7 +112,7 @@ class MainActivity : ComponentActivity() {
         holder.onCreate(savedInstanceState)
         val app = applicationContext
         Thread {
-            Storage.recoverUnfinished(app, Recorder.live.value?.id)
+            Storage.recoverUnfinished(app, Recorder.live.value?.id, skipRecent = true)
             Events.changed()
         }.start()
         SyncWorker.hourly(app)
@@ -122,6 +132,8 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         holder.onResume()
         if (hasLocation(this)) holder.startLocation()
+        Recorder.start(this) // always on: (re)start it whenever the app is opened
+        setupTick.value++
     }
 
     override fun onPause() {
@@ -201,24 +213,12 @@ private fun Screen(holder: MapHolder) {
         }
     }
 
-    val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
-        if (res[Manifest.permission.ACCESS_FINE_LOCATION] == true) {
-            holder.startLocation()
-            Recorder.start(ctx)
-        } else {
-            status = "RoadTrace needs precise location to record drives."
-        }
-    }
-    fun startDrive() {
-        val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
-        if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
-        if (hasLocation(ctx)) {
-            Recorder.start(ctx)
-            if (Build.VERSION.SDK_INT >= 33) askPermission.launch(perms.toTypedArray())
-        } else {
-            askPermission.launch(perms.toTypedArray())
-        }
-    }
+    val tick by setupTick.collectAsState()
+    val enabled = remember(tick, reload) { Recorder.enabled(ctx) }
+    val needsSetup = remember(tick) { !hasLocation(ctx) || !hasBackground(ctx) || !ignoresBattery(ctx) }
+    var showSetup by remember { mutableStateOf(false) }
+    // First open after this update: show what always-on needs.
+    LaunchedEffect(Unit) { if (needsSetup && Recorder.enabled(ctx)) showSetup = true }
     fun sync() {
         if (syncing) return
         syncing = true
@@ -309,6 +309,12 @@ private fun Screen(holder: MapHolder) {
                         menu = false
                         pickPhotoPins.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     }, leadingIcon = { Icon(Icons.Outlined.AddPhotoAlternate, null) })
+                    DropdownMenuItem({ Text(if (enabled) "Pause recording" else "Resume recording") }, {
+                        menu = false
+                        Recorder.setEnabled(ctx, !enabled)
+                        setupTick.value++
+                    })
+                    DropdownMenuItem({ Text("Always-on setup") }, { menu = false; showSetup = true })
                     DropdownMenuItem({ Text("Settings") }, { menu = false; showSettings = true },
                         leadingIcon = { Icon(Icons.Outlined.Settings, null) })
                     DropdownMenuItem({ Text("Check for updates") }, { menu = false; showUpdates = true },
@@ -349,23 +355,27 @@ private fun Screen(holder: MapHolder) {
                     }
                 }
                 Spacer(Modifier.weight(1f))
-                if (live == null) {
-                    Button(
-                        { startDrive() },
-                        Modifier.height(52.dp),
-                        shape = RoundedCornerShape(26.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935), contentColor = Color.White),
-                    ) { Text("Start", fontWeight = FontWeight.Bold) }
-                } else {
-                    Button(
-                        { Recorder.stop(ctx) },
-                        Modifier.height(52.dp),
-                        shape = RoundedCornerShape(26.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
+                // No Start button: RoadTrace records by itself. A small chip says what it's doing.
+                val chip = when {
+                    !enabled -> "Paused"
+                    needsSetup -> "Finish setup"
+                    live != null -> "● Recording"
+                    else -> null
+                }
+                if (chip != null) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Glass,
+                        modifier = Modifier.padding(bottom = 6.dp).clip(RoundedCornerShape(16.dp)).clickable {
+                            if (!enabled) Recorder.setEnabled(ctx, true).also { reload++ } else if (needsSetup) showSetup = true
+                        },
                     ) {
-                        Box(Modifier.size(10.dp).background(Color(0xFFE53935), RoundedCornerShape(2.dp)))
-                        Spacer(Modifier.width(8.dp))
-                        Text("Stop", fontWeight = FontWeight.Bold)
+                        Text(
+                            if (!enabled) "Paused · tap to resume" else chip,
+                            Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            color = if (chip == "● Recording") Color(0xFFFF8A80) else Color.White,
+                            style = MaterialTheme.typography.labelLarge,
+                        )
                     }
                 }
                 Spacer(Modifier.weight(1f))
@@ -389,6 +399,7 @@ private fun Screen(holder: MapHolder) {
     viewPhotos?.let { (files, start) -> PhotoViewer(files, start, onDelete = null) { viewPhotos = null } }
     if (showSettings) SettingsDialog { showSettings = false }
     if (showUpdates) UpdateDialog { showUpdates = false }
+    if (showSetup) SetupDialog(tick) { showSetup = false }
     if (showSync) SyncDialog(syncing || bgStep != null, status ?: bgStep, { sync() }) { showSync = false }
     gap?.let { g ->
         GapDialog(g, onPick = { option ->
@@ -716,4 +727,80 @@ private fun UpdateDialog(onClose: () -> Unit) {
         },
         dismissButton = { TextButton(onClose) { Text("Close") } },
     )
+}
+
+
+/** What always-on recording needs from Android, with a button for each missing piece. */
+@Composable
+private fun SetupDialog(tick: Int, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    val fine = remember(tick) { hasLocation(ctx) }
+    val bg = remember(tick) { hasBackground(ctx) }
+    val battery = remember(tick) { ignoresBattery(ctx) }
+    val askFine = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        setupTick.value++
+        Recorder.start(ctx)
+    }
+    val askBg = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        setupTick.value++
+        Recorder.start(ctx)
+    }
+    fun openAppSettings() {
+        ctx.startActivity(
+            Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${ctx.packageName}")),
+        )
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Always-on recording") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "RoadTrace now records by itself: it starts when you drive and stops about 10 minutes after you park. " +
+                        "There's no Start button anymore. It needs three things from Android:",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                SetupRow("1. Location: precise", fine) {
+                    val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+                    if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
+                    askFine.launch(perms.toTypedArray())
+                }
+                SetupRow("2. Location: Allow all the time", bg, enabled = fine) {
+                    if (Build.VERSION.SDK_INT >= 29) {
+                        try { askBg.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) } catch (e: Exception) { openAppSettings() }
+                    }
+                }
+                SetupRow("3. Battery: Unrestricted (so Samsung doesn't put it to sleep)", battery) {
+                    try {
+                        ctx.startActivity(
+                            Intent(
+                                android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                android.net.Uri.parse("package:${ctx.packageName}"),
+                            ),
+                        )
+                    } catch (e: Exception) {
+                        openAppSettings()
+                    }
+                }
+                Text(
+                    "One silent notification stays while it runs (Android requires it). You can hide it, and pause " +
+                        "recording from it or from the ⋮ menu.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClose) { Text(if (fine && bg && battery) "Done" else "Later") } },
+    )
+}
+
+@Composable
+private fun SetupRow(label: String, done: Boolean, enabled: Boolean = true, onFix: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        if (done) {
+            Text("✓", color = Color(0xFF66BB6A), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp))
+        } else {
+            FilledTonalButton(onFix, enabled = enabled) { Text("Allow") }
+        }
+    }
 }
