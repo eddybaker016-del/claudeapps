@@ -85,6 +85,7 @@ class CameraRig(
     private var session: CameraCaptureSession? = null
     private var recorder: MediaRecorder? = null
     private var recorderSurface: android.view.Surface? = null
+    private var recorderStarted = false
     private var preview: android.view.Surface? = null
     private var closed = false
     private var lastDegrees = 0
@@ -149,7 +150,7 @@ class CameraRig(
             done()
             return
         }
-        configure(startRecorder = false, done = done)
+        configure(done = done)
     }
 
     /** Ends the current clip and starts the next one. */
@@ -176,9 +177,10 @@ class CameraRig(
         try {
             val r = buildRecorder(file, orientationHint(deviceDegrees))
             recorder = r
+            recorderStarted = false
             recorderSurface = r.surface
             currentFile = file
-            configure(startRecorder = true, done = null)
+            configure(done = null)
         } catch (e: Exception) {
             stopRecorder()
             if (!retrySafer(file)) fail("Couldn't start filming with the ${facing.tag} camera: ${e.message}")
@@ -186,7 +188,7 @@ class CameraRig(
     }
 
     /** Builds a camera session that feeds the recorder (and the live picture, if shown). */
-    private fun configure(startRecorder: Boolean, done: (() -> Unit)?) {
+    private fun configure(done: (() -> Unit)?) {
         val camera = device
         val target = recorderSurface
         if (camera == null || target == null) {
@@ -207,11 +209,17 @@ class CameraRig(
                     session = s
                     try {
                         s.setRepeatingRequest(request(outputs), null, handler)
-                        if (startRecorder) recorder?.start()
+                        // Start the clip's recorder with whichever session comes up first. (A newer
+                        // setup, for example when the live picture appears, replaces older ones.)
+                        val r = recorder
+                        if (r != null && !recorderStarted) {
+                            r.start()
+                            recorderStarted = true
+                        }
                     } catch (e: Exception) {
                         val file = currentFile
                         stopRecorder()
-                        if (startRecorder && file != null && retrySafer(file)) {
+                        if (file != null && retrySafer(file)) {
                             done?.invoke()
                             return
                         }
@@ -229,7 +237,7 @@ class CameraRig(
                     if (preview != null) {
                         // Try again without the live picture; filming matters more.
                         preview = null
-                        configure(startRecorder, null)
+                        configure(null)
                     } else {
                         fail("The ${facing.tag} camera can't film at ${videoSize.width}x${videoSize.height} on this phone")
                     }
@@ -289,10 +297,13 @@ class CameraRig(
     private fun stopRecorder() {
         val r = recorder ?: return
         val file = currentFile
+        val started = recorderStarted
         recorder = null
+        recorderStarted = false
         recorderSurface = null
         currentFile = null
         try {
+            if (!started) throw IllegalStateException("never started")
             r.stop()
         } catch (e: RuntimeException) {
             // Never started, or no frames arrived: the file is unusable.
