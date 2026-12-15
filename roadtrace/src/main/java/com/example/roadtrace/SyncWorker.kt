@@ -1,0 +1,53 @@
+package com.example.roadtrace
+
+import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
+
+/**
+ * Syncs in the background: right after a drive ends, and every hour.
+ * Android only runs it when there's internet, and retries by itself if the
+ * connection drops halfway, so a drive recorded with no signal uploads later.
+ */
+class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        if (Settings.token(applicationContext).isBlank()) return@withContext Result.success()
+        try {
+            Sync.run(applicationContext) {}
+            Events.changed()
+            Result.success()
+        } catch (e: Exception) {
+            if (runAttemptCount < 8) Result.retry() else Result.failure()
+        }
+    }
+
+    companion object {
+        private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
+        /** Sync as soon as there's a connection. */
+        fun soon(ctx: Context) {
+            val req = OneTimeWorkRequestBuilder<SyncWorker>()
+                .setConstraints(online)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 2, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(ctx).enqueueUniqueWork("sync-now", ExistingWorkPolicy.REPLACE, req)
+        }
+
+        /** Also check every hour, so new red lines show up without tapping Sync. */
+        fun hourly(ctx: Context) {
+            val req = PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.HOURS).setConstraints(online).build()
+            WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("sync-hourly", ExistingPeriodicWorkPolicy.KEEP, req)
+        }
+    }
+}
