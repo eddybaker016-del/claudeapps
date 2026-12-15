@@ -45,6 +45,19 @@
             android:exported="false"
             android:foregroundServiceType="camera|microphone" />
 
+        <!-- Home screen widget: pick the cameras and start or stop recording. -->
+        <receiver
+            android:name=".DashcamWidget"
+            android:exported="false"
+            android:label="Dashcam">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/dashcam_widget" />
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -253,14 +253,14 @@ private fun RecordScreen(rec: RecState) {
             }
             if (settings.mode == CameraMode.DUAL) {
                 Text(
-                    "Films the road and your face at the same time, as two separate videos, up to 720p each. Not every phone can run both cameras at once; if yours can't, it records with the back camera.",
+                    "Films the road and your face at the same time into one video: the road big, your face small in the corner, at up to 720p. Not every phone can run both cameras at once; if yours can't, it records with the back camera.",
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
         }
 
         Section("Quality") {
-            val cams = if (settings.mode == CameraMode.DUAL) 2 else 1
+            val cams = 1
             Quality.entries.forEach { q ->
                 val hevc = remember(q) { Codecs.hevcSupported(q.width, q.height) }
                 Row(
@@ -491,8 +491,11 @@ private fun BatteryTip() {
 private val nameFormat = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US)
 private val showFormat = SimpleDateFormat("EEE d MMM yyyy, HH:mm:ss", Locale.getDefault())
 
-private fun camLabel(clip: Clip): String =
-    if (clip.name.substringAfterLast('_').removeSuffix(".mp4") == Facing.FRONT.tag) "Front" else "Back"
+private fun camLabel(clip: Clip): String = when (clip.name.substringAfterLast('_').removeSuffix(".mp4")) {
+    Facing.FRONT.tag -> "Front"
+    Clips.BOTH -> "Both"
+    else -> "Back"
+}
 
 /** One recording: a single video, or the back and front videos filmed together with Both. */
 private class Recording(val stamp: String, val clips: List<Clip>) {
@@ -511,7 +514,10 @@ private fun group(clips: List<Clip>): List<Recording> =
 
 private fun title(rec: Recording): String {
     val date = runCatching { showFormat.format(nameFormat.parse(rec.stamp)!!) }.getOrDefault(rec.stamp)
-    val cams = if (rec.clips.size > 1) "Back + Front" else "${camLabel(rec.clips.first())} camera"
+    val cams = when {
+        rec.clips.size > 1 || camLabel(rec.clips.first()) == "Both" -> "Back + Front"
+        else -> "${camLabel(rec.clips.first())} camera"
+    }
     return "$date · $cams"
 }
 
@@ -525,7 +531,7 @@ private fun VideosScreen(rec: RecState, onPlay: (Recording) -> Unit) {
     val recordings = remember(clips) { group(clips) }
     // While recording, the newest clip of each camera is still being written.
     val busy = if (rec.recording) {
-        rec.previews.keys.mapNotNull { f -> clips.filter { !it.locked && it.name.endsWith("_${f.tag}.mp4") }.maxByOrNull { it.name }?.file?.path }.toSet()
+        rec.recordingTags.mapNotNull { tag -> clips.filter { !it.locked && it.name.endsWith("_$tag.mp4") }.maxByOrNull { it.name }?.file?.path }.toSet()
     } else emptySet()
     // Paths of the videos picked for deleting. Press and hold a recording to start picking.
     var selected by remember { mutableStateOf(emptySet<String>()) }

@@ -30,8 +30,13 @@ object Clips {
 
     private val stamp = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US)
 
-    fun newFile(ctx: Context, facing: Facing, at: Date): File =
-        File(dir(ctx), "${stamp.format(at)}_${facing.tag}.mp4")
+    /** Name tag of a Both recording saved as one combined video. */
+    const val BOTH = "both"
+
+    fun newFile(ctx: Context, facing: Facing, at: Date): File = newFile(ctx, facing.tag, at)
+
+    fun newFile(ctx: Context, tag: String, at: Date): File =
+        File(dir(ctx), "${stamp.format(at)}_$tag.mp4")
 
     fun list(ctx: Context): List<Clip> {
         val open = dir(ctx).listFiles { f -> f.isFile && f.name.endsWith(".mp4") }.orEmpty().map { Clip(it, false) }

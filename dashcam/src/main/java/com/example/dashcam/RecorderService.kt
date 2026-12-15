@@ -34,6 +34,8 @@ data class RecState(
     val startedAt: Long = 0L,
     /** Size of each camera's picture while recording, for the live preview. */
     val previews: Map<Facing, Size> = emptyMap(),
+    /** Name tags of the clips being written ("back", "front" or "both"). */
+    val recordingTags: Set<String> = emptySet(),
     /** Last problem or notice to show the user. */
     val message: String? = null,
     /** Counts up whenever clips are added or removed, so the list refreshes. */
@@ -46,8 +48,10 @@ data class RecState(
  */
 class RecorderService : Service() {
     companion object {
-        private const val ACTION_START = "start"
-        private const val ACTION_STOP = "stop"
+        const val ACTION_START = "start"
+        const val ACTION_STOP = "stop"
+        /** Optional camera mode for this recording only (the widget sends its own choice). */
+        const val EXTRA_MODE = "mode"
         private const val CHANNEL = "recording"
         private const val NOTIFICATION_ID = 1
         private const val HOUSEKEEPING_MS = 20_000L
@@ -82,6 +86,8 @@ class RecorderService : Service() {
 
     // Only touched on the camera thread.
     private val rigs = mutableListOf<CameraRig>()
+    /** Set while Both is being recorded as one combined video. */
+    private var composer: DualComposer? = null
     private val previewSurfaces = mutableMapOf<Facing, Surface?>()
     private var settings: RecordSettings? = null
     @Volatile
@@ -109,7 +115,7 @@ class RecorderService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
-            ACTION_START -> begin()
+            ACTION_START -> begin(intent.getStringExtra(EXTRA_MODE)?.let { m -> runCatching { CameraMode.valueOf(m) }.getOrNull() })
             ACTION_STOP -> finish(null)
             else -> stopSelf()
         }
@@ -132,15 +138,15 @@ class RecorderService : Service() {
         done.await(2, TimeUnit.SECONDS)
         camThread.quitSafely()
         releaseWakeLock()
-        _state.update { it.copy(recording = false, previews = emptyMap(), clipsVersion = it.clipsVersion + 1) }
+        _state.update { it.copy(recording = false, previews = emptyMap(), recordingTags = emptySet(), clipsVersion = it.clipsVersion + 1) }
         super.onDestroy()
     }
 
     private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
-    private fun begin() {
+    private fun begin(modeOverride: CameraMode? = null) {
         if (_state.value.recording) return
-        val s = Prefs.load(this)
+        val s = Prefs.load(this).let { if (modeOverride != null) it.copy(mode = modeOverride) else it }
         val withSound = s.sound && granted(Manifest.permission.RECORD_AUDIO)
         val startedAt = System.currentTimeMillis()
         try {
@@ -162,6 +168,7 @@ class RecorderService : Service() {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Dashcam:recording")
             .apply { acquire() }
         _state.update { it.copy(recording = true, startedAt = startedAt, message = null) }
+        DashcamWidget.updateAll(this)
         cam.post { openCameras(s, withSound) }
     }
 
@@ -189,6 +196,13 @@ class RecorderService : Service() {
         }
         val dual = found.size == 2
         val q = s.quality
+        if (dual) {
+            // Both cameras go into ONE video (road big, face in the corner).
+            val error = openCombined(s, withSound, found, cm)
+            if (error == null) return
+            // This phone couldn't combine them: fall back to two separate videos.
+            notice = "Couldn't combine the cameras on this phone ($error), saving them as two videos"
+        }
         // Two cameras at once are only guaranteed to work at 720p each.
         val maxW = if (dual) minOf(q.width, 1280) else q.width
         val maxH = if (dual) minOf(q.height, 720) else q.height
@@ -230,14 +244,87 @@ class RecorderService : Service() {
             return
         }
         val sizes = rigs.associate { it.facing to it.videoSize }
-        _state.update { it.copy(previews = sizes, message = notice) }
+        _state.update { it.copy(previews = sizes, recordingTags = rigs.map { r -> r.facing.tag }.toSet(), message = notice) }
         cam.postDelayed(nextClipTask, s.segmentMinutes * 60_000L)
         cam.postDelayed(housekeepingTask, 3_000L)
+    }
+
+    /**
+     * Camera thread: records Both as one combined video. Returns null when it started, or why
+     * it couldn't (nothing is left running then).
+     */
+    private fun openCombined(s: RecordSettings, withSound: Boolean, found: List<Pair<Facing, String>>, cm: CameraManager): String? {
+        val q = s.quality
+        val (backId, frontId) = found.first { it.first == Facing.BACK }.second to found.first { it.first == Facing.FRONT }.second
+        return try {
+            val backChars = cm.getCameraCharacteristics(backId)
+            val frontChars = cm.getCameraCharacteristics(frontId)
+            // Two cameras at once are only guaranteed to work at 720p each.
+            val backSize = CameraPicker.pickSize(backChars, minOf(q.width, 1280), minOf(q.height, 720))
+            val frontSize = CameraPicker.pickSize(frontChars, minOf(q.width, 1280), minOf(q.height, 720))
+            val hevc = Codecs.hevcSupported(backSize.width, backSize.height)
+            val scale = (backSize.width.toDouble() * backSize.height / (q.width * q.height)).coerceAtMost(1.0)
+            val backFps = CameraPicker.pickFps(backChars, q.fps)
+            val c = DualComposer(
+                ctx = this,
+                size = backSize,
+                backSize = backSize,
+                frontSize = frontSize,
+                hevcBitrate = (q.hevcBitrate * scale).toInt().coerceAtLeast(800_000),
+                avcBitrate = (q.avcBitrate * scale).toInt().coerceAtLeast(1_200_000),
+                hevc = hevc,
+                audioBitrate = if (withSound) q.audioBitrate else null,
+                fps = backFps?.upper ?: 30,
+                onError = { msg -> main.post { finish(msg) } },
+            )
+            composer = c
+            fun rig(facing: Facing, id: String, chars: CameraCharacteristics, size: Size, feed: android.view.Surface) = CameraRig(
+                ctx = this,
+                facing = facing,
+                cameraId = id,
+                sensorOrientation = chars.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90,
+                videoSize = size,
+                fpsRange = CameraPicker.pickFps(chars, q.fps),
+                hevcBitrate = 0,
+                avcBitrate = 0,
+                hevc = false,
+                audioBitrate = null,
+                stabilize = q != Quality.ECO && CameraPicker.canStabilize(chars),
+                handler = cam,
+                onError = ::onRigError,
+                feed = feed,
+            )
+            val back = rig(Facing.BACK, backId, backChars, backSize, c.backFeed)
+            val front = rig(Facing.FRONT, frontId, frontChars, frontSize, c.frontFeed)
+            rigs += back
+            rigs += front
+            c.start(Clips.newFile(this, Clips.BOTH, Date()), displayRotation())
+            back.open(null, 0)
+            front.open(null, 0)
+            previewSurfaces[Facing.BACK]?.let { surface -> c.setPreview(surface) {} }
+            _state.update {
+                it.copy(previews = mapOf(Facing.BACK to c.size), recordingTags = setOf(Clips.BOTH), message = null)
+            }
+            cam.postDelayed(nextClipTask, s.segmentMinutes * 60_000L)
+            cam.postDelayed(housekeepingTask, 3_000L)
+            null
+        } catch (e: Exception) {
+            rigs.forEach { it.close() }
+            rigs.clear()
+            composer?.let { runCatching { it.close() } }
+            composer = null
+            e.message ?: e.javaClass.simpleName
+        }
     }
 
     /** Camera thread: a camera failed. Keep going with the other one if there is one. */
     private fun onRigError(rig: CameraRig, message: String) {
         if (stopping) return
+        if (composer != null) {
+            // The combined video needs both cameras.
+            main.post { finish(message) }
+            return
+        }
         rig.close()
         rigs.remove(rig)
         previewSurfaces.remove(rig.facing)
@@ -256,6 +343,7 @@ class RecorderService : Service() {
         val now = Date()
         val rotation = displayRotation()
         rigs.toList().forEach { it.roll(Clips.newFile(this, it.facing, now), rotation) }
+        composer?.roll(Clips.newFile(this, Clips.BOTH, now), rotation)
         clipsChanged()
         housekeeping()
         cam.postDelayed(nextClipTask, s.segmentMinutes * 60_000L)
@@ -266,7 +354,7 @@ class RecorderService : Service() {
         val s = settings ?: return
         if (stopping) return
         cam.removeCallbacks(housekeepingTask)
-        val busy = rigs.mapNotNull { it.currentFile }.toSet()
+        val busy = (rigs.mapNotNull { it.currentFile } + listOfNotNull(composer?.currentFile)).toSet()
         val limit = if (s.loop) s.limitGb.toLong() * 1024 * 1024 * 1024 else null
         val ok = Clips.makeRoom(this, limit, busy)
         if (!ok) {
@@ -286,8 +374,14 @@ class RecorderService : Service() {
         val done = CountDownLatch(1)
         cam.post {
             previewSurfaces[facing] = surface
+            val c = composer
             val rig = rigs.firstOrNull { it.facing == facing }
-            if (rig == null) done.countDown() else rig.setPreview(surface) { done.countDown() }
+            when {
+                // The combined picture shows in the big (back) preview.
+                c != null -> if (facing == Facing.BACK) c.setPreview(surface) { done.countDown() } else done.countDown()
+                rig == null -> done.countDown()
+                else -> rig.setPreview(surface) { done.countDown() }
+            }
         }
         // When the screen's surface goes away, wait until the camera has stopped drawing into it.
         if (surface == null) done.await(1500, TimeUnit.MILLISECONDS)
@@ -299,6 +393,8 @@ class RecorderService : Service() {
         cam.removeCallbacksAndMessages(null)
         rigs.forEach { it.close() }
         rigs.clear()
+        composer?.let { runCatching { it.close() } }
+        composer = null
         previewSurfaces.clear()
     }
 
@@ -312,8 +408,9 @@ class RecorderService : Service() {
         done.await(3, TimeUnit.SECONDS)
         releaseWakeLock()
         _state.update {
-            it.copy(recording = false, previews = emptyMap(), message = message, clipsVersion = it.clipsVersion + 1)
+            it.copy(recording = false, previews = emptyMap(), recordingTags = emptySet(), message = message, clipsVersion = it.clipsVersion + 1)
         }
+        DashcamWidget.updateAll(this)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
