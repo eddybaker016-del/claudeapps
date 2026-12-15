@@ -52,7 +52,7 @@ jobs:
           NAME="1.0.$GITHUB_RUN_NUMBER"
           echo "APP_CODE=$CODE" >> "$GITHUB_ENV"
           echo "APP_NAME=$NAME" >> "$GITHUB_ENV"
-          gradle :app:assembleRelease :dashcam:assembleRelease --no-daemon --stacktrace -PappVersionCode=$CODE -PappVersionName=$NAME
+          gradle :app:assembleRelease :dashcam:assembleRelease :approw:assembleRelease --no-daemon --stacktrace -PappVersionCode=$CODE -PappVersionName=$NAME
 
       - name: Publish the release the app updates from
         env:
@@ -62,11 +62,12 @@ jobs:
         run: |
           cp app/build/outputs/apk/release/app-release.apk Photos.apk
           cp dashcam/build/outputs/apk/release/dashcam-release.apk Dashcam.apk
+          cp approw/build/outputs/apk/release/approw-release.apk AppRow.apk
           TAG="v$APP_NAME"
           # Each app reads its own version file from the newest release.
           python3 - <<'PY'
           import json, os
-          for apk, out in (("Photos.apk", "version.json"), ("Dashcam.apk", "dashcam-version.json")):
+          for apk, out in (("Photos.apk", "version.json"), ("Dashcam.apk", "dashcam-version.json"), ("AppRow.apk", "approw-version.json")):
               json.dump({
                   "versionCode": int(os.environ["APP_CODE"]),
                   "versionName": os.environ["APP_NAME"],
@@ -74,5 +75,5 @@ jobs:
                   "notes": (os.environ.get("NOTES") or "").splitlines()[0] if os.environ.get("NOTES") else "",
               }, open(out, "w"))
           PY
-          cat version.json dashcam-version.json
-          gh release create "$TAG" Photos.apk version.json Dashcam.apk dashcam-version.json --title "Apps $APP_NAME" --notes "${NOTES:-New build}" --target "$GITHUB_SHA" --latest
+          cat version.json dashcam-version.json approw-version.json
+          gh release create "$TAG" Photos.apk version.json Dashcam.apk dashcam-version.json AppRow.apk approw-version.json --title "Apps $APP_NAME" --notes "${NOTES:-New build}" --target "$GITHUB_SHA" --latest
