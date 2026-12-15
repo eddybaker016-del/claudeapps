@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -711,8 +712,12 @@ private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> U
         if (ok) save() else Toast.makeText(ctx, "Storage access is needed to save to the phone", Toast.LENGTH_SHORT).show()
     }
 
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(Color.Black)) {
+    Dialog(
+        onDismissRequest = onClose,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        // Keep the buttons clear of the status bar and the phone's navigation bar.
+        Column(Modifier.fillMaxSize().background(Color.Black).systemBarsPadding()) {
             Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClose) { Text("Close") }
                 Spacer(Modifier.weight(1f))
@@ -753,8 +758,9 @@ private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> U
                         // Width / height of the video as it plays, known once it has loaded. The player is
                         // sized to that shape, as large as fits, so small (Eco) videos fill the screen too.
                         var aspect by remember(clip.file.path) { mutableStateOf(0f) }
+                        Box(if (aspect > 0f) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize()) {
                         AndroidView(
-                            modifier = if (aspect > 0f) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize(),
+                            modifier = Modifier.fillMaxSize(),
                             factory = { c ->
                                 VideoView(c).apply {
                                     if (!dual) {
@@ -786,6 +792,7 @@ private fun PlayerDialog(rec: Recording, onClose: () -> Unit, onChanged: () -> U
                                     .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             )
+                        }
                         }
                     }
                 }
