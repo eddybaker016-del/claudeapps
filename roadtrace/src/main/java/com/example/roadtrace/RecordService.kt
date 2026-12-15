@@ -36,6 +36,7 @@ data class LiveDrive(
 
 object Recorder {
     private val _live = MutableStateFlow<LiveDrive?>(null)
+    /** The drive being recorded right now; null while parked or paused. */
     val live: StateFlow<LiveDrive?> = _live
 
     /** The current drive's line, [lat, lon], for the map. */
@@ -45,20 +46,61 @@ object Recorder {
         _live.value = v
     }
 
+    /** Recording runs all the time unless Eddy pauses it from the menu. */
+    fun enabled(ctx: Context) = prefs(ctx).getBoolean("always_on", true)
+    fun setEnabled(ctx: Context, on: Boolean) {
+        prefs(ctx).edit().putBoolean("always_on", on).apply()
+        if (on) start(ctx) else stop(ctx)
+    }
+
+    /** Fine location granted, and on Android 10+ also "Allow all the time". */
+    fun canRunAlways(ctx: Context): Boolean {
+        val fine = ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val bg = Build.VERSION.SDK_INT < 29 || ctx.checkSelfPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        return fine && bg
+    }
+
     fun start(ctx: Context) {
-        val i = Intent(ctx, RecordService::class.java)
-        if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+        if (!enabled(ctx)) return
+        if (ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return
+        try {
+            val i = Intent(ctx, RecordService::class.java)
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
+        } catch (e: Exception) {
+            // Android refused a background start (no "Allow all the time"); the app starts it next time it opens.
+        }
     }
 
     fun stop(ctx: Context) {
-        ctx.startService(Intent(ctx, RecordService::class.java).setAction(RecordService.ACTION_STOP))
+        try {
+            ctx.startService(Intent(ctx, RecordService::class.java).setAction(RecordService.ACTION_STOP))
+        } catch (e: Exception) {
+        }
+    }
+
+    // Where the last drive ended, so the next one can start from there with no gap.
+    internal fun prefs(ctx: Context) = ctx.getSharedPreferences("recorder", Context.MODE_PRIVATE)
+}
+
+/** Starts recording again after the phone restarts or the app updates. */
+class BootReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        if (Recorder.enabled(ctx) && Recorder.canRunAlways(ctx)) Recorder.start(ctx)
     }
 }
 
 /**
- * Records one GPS fix per second while a drive is on. Each fix is written to the
- * drive's file straight away, so nothing is lost if the phone dies mid-drive,
- * and drives of many hours are fine.
+ * Always on. While parked the GPS is off: the phone's motion sensor and a cheap
+ * network location every minute watch for the car moving. As soon as it moves,
+ * GPS goes to once a second and a new drive starts, joined to where the last
+ * one parked so there's no gap. After 10 minutes without moving (or without
+ * GPS, like an underground garage), the drive ends and uploads.
+ * Each fix is written to the drive's file straight away, so nothing is lost if
+ * the phone dies mid-drive, and drives of many hours are fine.
  */
 class RecordService : Service(), LocationListener {
     private var writer: BufferedWriter? = null
@@ -66,70 +108,175 @@ class RecordService : Service(), LocationListener {
     private var startedAt = 0L
     private var points = 0
     private var km = 0.0
+    private var maxSpeed = 0f
     private var last: Location? = null
     private var wake: PowerManager.WakeLock? = null
     private var sinceFlush = 0
+    private var started = false
+
+    // Movement check while driving: the drive ends after PARK_MS within ANCHOR_M of one spot.
+    private var anchor: Location? = null
+    private var anchorAt = 0L
+    private var wokeAt = 0L
+    private var joinPending = false
+    private var origin: Location? = null
+    private var maxAway = 0f
+    private var lastFast: Location? = null
+    private var parkAt: Location? = null
+    private var shownDriving = false
+    private var falseStarts = 0
+
+    private val handler = android.os.Handler(Looper.getMainLooper())
+    private val tick = object : Runnable {
+        override fun run() {
+            checkParked()
+            handler.postDelayed(this, 30_000L)
+        }
+    }
+
+    // While parked: cheap network fixes, to notice the car has moved even if the motion sensor misses it.
+    private val parkedListener = object : LocationListener {
+        override fun onLocationChanged(loc: Location) {
+            val p = parkSpot() ?: return
+            if (loc.hasAccuracy() && loc.accuracy > 300f) return
+            val d = FloatArray(1)
+            Location.distanceBetween(p[0], p[1], loc.latitude, loc.longitude, d)
+            if (d[0] > 400f) startDrive()
+        }
+        @Deprecated("Deprecated in Java")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
+        override fun onProviderEnabled(provider: String) {}
+        override fun onProviderDisabled(provider: String) {}
+    }
+    private var motion: android.hardware.TriggerEventListener? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
+        if (intent?.action == ACTION_STOP || intent?.action == ACTION_PAUSE) {
+            if (intent.action == ACTION_PAUSE) Recorder.prefs(this).edit().putBoolean("always_on", false).apply()
             stopSelf()
             return START_NOT_STICKY
         }
-        if (id == null) begin()
+        if (!started) {
+            if (!goForeground()) return START_NOT_STICKY
+            started = true
+            val app = applicationContext
+            Thread {
+                Storage.recoverUnfinished(app, null)
+                Events.changed()
+                // We don't know if the car is moving: look with GPS for a moment, it parks again if not.
+                handler.post { if (started) startDrive() }
+            }.start()
+        }
         return START_STICKY
     }
 
-    @SuppressLint("MissingPermission")
-    private fun begin() {
-        val newId = Storage.newDriveId()
-        id = newId
-        startedAt = System.currentTimeMillis()
+    private fun goForeground(): Boolean {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Recording a drive", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(CHANNEL, "RoadTrace running", NotificationManager.IMPORTANCE_MIN).apply {
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+            },
         )
+        nm.deleteNotificationChannel("drive") // the old louder channel
+        return try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIFICATION_ID, notification(false), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            } else {
+                startForeground(NOTIFICATION_ID, notification(false))
+            }
+            true
+        } catch (e: Exception) {
+            stopSelf()
+            false
+        }
+    }
+
+    private fun notification(driving: Boolean): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
-        val stop = PendingIntent.getService(
-            this, 1, Intent(this, RecordService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE,
+        val pause = PendingIntent.getService(
+            this, 1, Intent(this, RecordService::class.java).setAction(ACTION_PAUSE), PendingIntent.FLAG_IMMUTABLE,
         )
-        val n = Notification.Builder(this, CHANNEL)
-            .setContentTitle("RoadTrace is recording")
-            .setContentText("Your drive is being saved every second.")
+        return Notification.Builder(this, CHANNEL)
+            .setContentTitle(if (driving) "RoadTrace: recording your drive" else "RoadTrace: parked")
+            .setContentText(if (driving) "Saved every second." else "Starts recording by itself when you drive.")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentIntent(open)
             .setOngoing(true)
-            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .addAction(Notification.Action.Builder(null, "Pause", pause).build())
             .build()
+    }
+
+    private fun showState(driving: Boolean) {
         try {
-            if (Build.VERSION.SDK_INT >= 29) {
-                startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-            } else {
-                startForeground(NOTIFICATION_ID, n)
-            }
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(driving))
         } catch (e: Exception) {
-            id = null
-            stopSelf()
-            return
         }
+    }
+
+    private fun parkSpot(): DoubleArray? {
+        val p = Recorder.prefs(this)
+        if (!p.contains("park_lat")) return null
+        return doubleArrayOf(p.getFloat("park_lat", 0f).toDouble(), p.getFloat("park_lon", 0f).toDouble())
+    }
+
+    // ---- Driving ----
+
+    @SuppressLint("MissingPermission")
+    private fun startDrive() {
+        if (id != null) return
+        stopWatchingParked()
+        val newId = Storage.newDriveId()
+        id = newId
+        startedAt = System.currentTimeMillis()
+        wokeAt = startedAt
+        points = 0
+        km = 0.0
+        maxSpeed = 0f
+        last = null
+        origin = null
+        maxAway = 0f
+        lastFast = null
+        parkAt = null
+        anchor = null
+        anchorAt = startedAt
+        joinPending = parkSpot() != null
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RoadTrace:drive").apply { acquire(12 * 60 * 60 * 1000L) }
-        writer = BufferedWriter(FileWriter(Storage.liveFile(this, newId), true))
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RoadTrace:drive").apply { acquire(24 * 60 * 60 * 1000L) }
+        writer = try { BufferedWriter(FileWriter(Storage.liveFile(this, newId), true)) } catch (e: Exception) { null }
         synchronized(Recorder.line) { Recorder.line.clear() }
         publish()
         try {
-            val lm = getSystemService(LocationManager::class.java)
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
+            getSystemService(LocationManager::class.java)
+                .requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
         } catch (e: Exception) {
-            stopSelf()
         }
+        handler.removeCallbacks(tick)
+        handler.postDelayed(tick, 30_000L)
     }
 
     override fun onLocationChanged(loc: Location) {
         val w = writer ?: return
+        if (joinPending && (!loc.hasAccuracy() || loc.accuracy <= 50f)) {
+            joinPending = false
+            // Start the line where the car was parked, so the first metres aren't missing.
+            val p = parkSpot()
+            if (p != null) {
+                val d = FloatArray(1)
+                Location.distanceBetween(p[0], p[1], loc.latitude, loc.longitude, d)
+                if (d[0] in 15f..2000f) {
+                    write(w, JSONObject().put("t", minOf(wokeAt, loc.time - 1000)).put("lat", p[0]).put("lon", p[1]).put("park", true))
+                    synchronized(Recorder.line) { Recorder.line.add(doubleArrayOf(p[0], p[1])) }
+                }
+            }
+        }
         val o = JSONObject()
             .put("t", loc.time)
             .put("lat", loc.latitude)
@@ -138,29 +285,59 @@ class RecordService : Service(), LocationListener {
         if (loc.hasSpeed()) o.put("spd", round1(loc.speed))
         if (loc.hasBearing()) o.put("brg", round1(loc.bearing))
         if (loc.hasAltitude()) o.put("alt", round1(loc.altitude.toFloat()))
-        try {
-            w.write(o.toString())
-            w.write("\n")
-            if (++sinceFlush >= 5) { // at most 5 seconds of driving can be lost
-                w.flush()
-                sinceFlush = 0
-            }
-        } catch (e: Exception) {
-            return
-        }
+        if (!write(w, o)) return
         last?.let { km += it.distanceTo(loc) / 1000.0 }
         last = loc
         points++
+        val good = !loc.hasAccuracy() || loc.accuracy <= 30f
+        if (loc.hasSpeed() && good) {
+            maxSpeed = maxOf(maxSpeed, loc.speed)
+            if (loc.speed >= DRIVING_SPEED) lastFast = loc
+        }
+        if (good) {
+            val o0 = origin
+            if (o0 == null) origin = loc else maxAway = maxOf(maxAway, o0.distanceTo(loc))
+        }
+        // Where the car stopped: the last fix within a minute and a half of last moving at driving speed.
+        val lf = lastFast
+        if (lf != null && loc.time <= lf.time + TAIL_MS) parkAt = loc
+        if (maxSpeed >= DRIVING_SPEED && !shownDriving) {
+            shownDriving = true
+            showState(true)
+        }
+        val a = anchor
+        if (a == null || a.distanceTo(loc) > ANCHOR_M) {
+            anchor = loc
+            anchorAt = System.currentTimeMillis()
+        }
         synchronized(Recorder.line) { Recorder.line.add(doubleArrayOf(loc.latitude, loc.longitude)) }
         publish(loc.accuracy)
     }
 
-    private fun publish(accuracy: Float = 0f) {
-        val i = id ?: return
-        Recorder.set(LiveDrive(i, startedAt, points, km, last?.time ?: 0L, accuracy, points))
+    private fun write(w: BufferedWriter, o: JSONObject): Boolean = try {
+        w.write(o.toString())
+        w.write("\n")
+        if (++sinceFlush >= 5) { // at most 5 seconds of driving can be lost
+            w.flush()
+            sinceFlush = 0
+        }
+        true
+    } catch (e: Exception) {
+        false
     }
 
-    override fun onDestroy() {
+    /** Ends the drive after 10 minutes in one spot (or with no GPS at all), or sooner if it was a false start. */
+    private fun checkParked() {
+        if (id == null) return
+        val now = System.currentTimeMillis()
+        val stillFor = now - anchorAt
+        val falseStart = maxSpeed < DRIVING_SPEED && now - wokeAt >= FALSE_START_MS && maxAway < 150f
+        if (stillFor >= PARK_MS || falseStart) endDrive()
+    }
+
+    private fun endDrive() {
+        val finished = id ?: return
+        handler.removeCallbacks(tick)
         try {
             getSystemService(LocationManager::class.java).removeUpdates(this)
         } catch (e: Exception) {
@@ -171,17 +348,88 @@ class RecordService : Service(), LocationListener {
         }
         writer = null
         wake?.let { if (it.isHeld) it.release() }
-        val finished = id
+        wake = null
         id = null
         Recorder.set(null)
-        if (finished != null) {
-            val app = applicationContext
-            Thread {
-                Storage.finish(app, finished)
+        val wasDrive = maxSpeed >= DRIVING_SPEED
+        // Walking around with the phone keeps waking the motion sensor: wait longer each time it was a false start.
+        falseStarts = if (wasDrive) 0 else falseStarts + 1
+        // Cut the walk away from the car off the end of the drive.
+        val until = lastFast?.let { it.time + TAIL_MS } ?: Long.MAX_VALUE
+        (if (wasDrive) parkAt ?: last else last)?.let {
+            Recorder.prefs(this).edit()
+                .putFloat("park_lat", it.latitude.toFloat()).putFloat("park_lon", it.longitude.toFloat()).apply()
+        }
+        val app = applicationContext
+        Thread {
+            if (wasDrive) {
+                Storage.finish(app, finished, until)
                 Events.changed()
                 SyncWorker.soon(app) // uploads now, or whenever the phone is back online
-            }.start()
+            } else {
+                Storage.liveFile(app, finished).delete() // never went faster than walking: not a drive
+            }
+        }.start()
+        if (started) {
+            shownDriving = false
+            showState(false)
+            watchParked()
         }
+    }
+
+    // ---- Parked ----
+
+    @SuppressLint("MissingPermission")
+    private fun watchParked() {
+        val sm = getSystemService(android.hardware.SensorManager::class.java)
+        val sensor = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_SIGNIFICANT_MOTION)
+        if (sm != null && sensor != null) {
+            val l = object : android.hardware.TriggerEventListener() {
+                override fun onTrigger(event: android.hardware.TriggerEvent?) {
+                    motion = null
+                    handler.post { startDrive() }
+                }
+            }
+            motion = l
+            // Give the car a moment: ignore the motion of walking away from it (longer after false starts;
+            // the network check below still notices a real drive within a minute or two).
+            val waitMin = when (falseStarts) { 0 -> 3L; 1 -> 10L; 2 -> 20L; else -> 30L }
+            handler.postDelayed({ if (id == null && motion === l) sm.requestTriggerSensor(l, sensor) }, waitMin * 60_000L)
+        }
+        try {
+            val lm = getSystemService(LocationManager::class.java)
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 60_000L, 100f, parkedListener, Looper.getMainLooper())
+            }
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun stopWatchingParked() {
+        motion?.let { l ->
+            try {
+                val sm = getSystemService(android.hardware.SensorManager::class.java)
+                sm?.getDefaultSensor(android.hardware.Sensor.TYPE_SIGNIFICANT_MOTION)?.let { sm.cancelTriggerSensor(l, it) }
+            } catch (e: Exception) {
+            }
+        }
+        motion = null
+        try {
+            getSystemService(LocationManager::class.java).removeUpdates(parkedListener)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun publish(accuracy: Float = 0f) {
+        val i = id ?: return
+        Recorder.set(LiveDrive(i, startedAt, points, km, last?.time ?: 0L, accuracy, points))
+    }
+
+    override fun onDestroy() {
+        started = false
+        endDrive()
+        stopWatchingParked()
+        handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
@@ -195,8 +443,14 @@ class RecordService : Service(), LocationListener {
 
     companion object {
         const val ACTION_STOP = "com.example.roadtrace.STOP"
-        private const val CHANNEL = "drive"
+        const val ACTION_PAUSE = "com.example.roadtrace.PAUSE"
+        private const val CHANNEL = "always"
         private const val NOTIFICATION_ID = 7
+        private const val PARK_MS = 10 * 60_000L
+        private const val ANCHOR_M = 100f
+        private const val FALSE_START_MS = 4 * 60_000L
+        private const val TAIL_MS = 90_000L
+        private const val DRIVING_SPEED = 4.5f // m/s, about 16 km/h: faster than walking or running
     }
 }
 

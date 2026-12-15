@@ -75,7 +75,7 @@ object Storage {
 
     /** Turns a recording (.jsonl) into the finished drive file. Safe to call after a crash. */
     @Synchronized
-    fun finish(ctx: Context, id: String) {
+    fun finish(ctx: Context, id: String, until: Long = Long.MAX_VALUE) {
         val live = liveFile(ctx, id)
         if (!live.exists()) return
         var count = 0
@@ -92,9 +92,10 @@ object Storage {
                     val l = line.trim()
                     if (!l.startsWith("{") || !l.endsWith("}")) continue // half-written last line after a crash
                     val o = try { JSONObject(l) } catch (e: Exception) { continue }
+                    val t = o.optLong("t")
+                    if (t > until) break // the walk after parking
                     if (count > 0) out.write(",")
                     out.write(l)
-                    val t = o.optLong("t")
                     val lat = o.optDouble("lat")
                     val lon = o.optDouble("lon")
                     if (count == 0) start = t
@@ -120,9 +121,11 @@ object Storage {
     }
 
     /** Finishes any recording that was cut off (phone restarted, app killed). */
-    fun recoverUnfinished(ctx: Context, except: String?) {
+    fun recoverUnfinished(ctx: Context, except: String?, skipRecent: Boolean = false) {
         drivesDir(ctx).listFiles { f -> f.name.endsWith(".jsonl") }?.forEach { f ->
             val id = f.name.removeSuffix(".jsonl")
+            // A file written in the last few minutes may be the drive recording right now.
+            if (skipRecent && System.currentTimeMillis() - f.lastModified() < 5 * 60_000L) return@forEach
             if (id != except) finish(ctx, id)
         }
     }
