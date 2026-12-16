@@ -515,12 +515,6 @@ private fun SyncDialog(running: Boolean, step: String?, onSync: () -> Unit, onCl
     )
 }
 
-private fun liveText(l: LiveDrive): String {
-    val mins = (System.currentTimeMillis() - l.startedAt) / 60000
-    val gps = if (l.points == 0) "Waiting for GPS…" else "GPS ±${l.accuracy.toInt()} m"
-    return "● ${"%.1f".format(l.km)} km · ${mins / 60}h ${"%02d".format(mins % 60)} · $gps"
-}
-
 private fun whenText(ctx: Context, ms: Long): String =
     DateFormat.getMediumDateFormat(ctx).format(Date(ms)) + " " + DateFormat.getTimeFormat(ctx).format(Date(ms))
 
@@ -535,7 +529,7 @@ private fun DrivesDialog(onClose: () -> Unit, onChanged: () -> Unit) {
         title = { Text("Drives") },
         text = {
             if (drives.isEmpty()) {
-                Text("No drives yet. Tap Start drive, then Stop drive when you arrive.")
+                Text("No drives yet. RoadTrace records by itself when you drive.")
             } else {
                 LazyColumn(Modifier.heightIn(max = 460.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(drives, key = { it.id }) { d ->

@@ -28,13 +28,13 @@ jobs:
       - name: Build debug APKs
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          gradle :app:assembleDebug :dashcam:assembleDebug :approw:assembleDebug :roadtrace:assembleDebug :roadtrace:testDebugUnitTest --no-daemon --stacktrace
+          gradle :photos:assembleDebug :dashcam:assembleDebug :approw:assembleDebug :roadtrace:assembleDebug :roadtrace:testDebugUnitTest --no-daemon --stacktrace
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: debug-apks
           path: |
-            app/build/outputs/apk/debug/*.apk
+            photos/build/outputs/apk/debug/*.apk
             dashcam/build/outputs/apk/debug/*.apk
             approw/build/outputs/apk/debug/*.apk
             roadtrace/build/outputs/apk/debug/*.apk
