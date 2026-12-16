@@ -12,7 +12,7 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
 
-    <!-- The ONLY use of the internet: checking for and downloading app updates. -->
+    <!-- Internet: app updates, and albums you choose to share with Claude (your private GitHub repo). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 

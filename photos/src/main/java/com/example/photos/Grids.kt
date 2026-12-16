@@ -201,7 +201,7 @@ private fun ThumbBadge(icon: ImageVector, description: String, modifier: Modifie
 }
 
 @Composable
-internal fun AlbumsGrid(albums: List<AlbumUi>, onOpen: (Long) -> Unit) {
+internal fun AlbumsGrid(albums: List<AlbumUi>, shared: Set<Long> = emptySet(), onOpen: (Long) -> Unit) {
     val ctx = LocalContext.current
     LazyVerticalGrid(
         columns = GridCells.Adaptive(150.dp),
@@ -240,9 +240,12 @@ internal fun AlbumsGrid(albums: List<AlbumUi>, onOpen: (Long) -> Unit) {
                     modifier = Modifier.padding(top = 6.dp),
                 )
                 Text(
-                    if (a.photos.size == 1) "1 photo" else "${a.photos.size} photos",
+                    (if (a.photos.size == 1) "1 photo" else "${a.photos.size} photos") +
+                        if (a.id in shared) " · Shared with Claude" else "",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
