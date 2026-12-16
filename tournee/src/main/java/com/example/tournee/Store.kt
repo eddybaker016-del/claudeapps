@@ -44,7 +44,7 @@ object Store {
         return m
     }
 
-    /** A GitHub token typed here; normally empty because RoadTrace lends its own. */
+    /** The GitHub token that reads the private repo's tours. */
     fun token(ctx: Context): String = p(ctx).getString("token", "") ?: ""
     fun setToken(ctx: Context, t: String) = p(ctx).edit().putString("token", t.trim()).apply()
 

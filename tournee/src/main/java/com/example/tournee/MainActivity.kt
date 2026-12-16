@@ -192,7 +192,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
                 val a = withContext(Dispatchers.IO) { Cloud.access(ctx) }
                 if (a == null) {
                     if (manual || tour == null) {
-                        status = "Pour recevoir les tournées toutes seules : mettez RoadTrace à jour (il prête son jeton GitHub), ou collez un jeton dans les réglages."
+                        status = "Pour recevoir les tournées toutes seules, collez une fois un jeton GitHub dans les réglages (⋮ > Réglages)."
                     }
                     return@launch
                 }
@@ -497,7 +497,7 @@ private fun EmptyState(loading: Boolean, onOpenFile: () -> Unit, onSettings: () 
         Text(if (loading) "Chargement de la tournée…" else "Aucune tournée chargée", fontWeight = FontWeight.Bold, fontSize = 18.sp)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Les tournées arrivent toutes seules depuis votre dépôt privé. Il faut RoadTrace à jour sur ce téléphone, ou un jeton GitHub dans les réglages.",
+            "Les tournées arrivent toutes seules depuis votre dépôt privé. Collez une fois un jeton GitHub dans les réglages pour commencer.",
             color = GREY, fontSize = 14.sp,
         )
         Spacer(Modifier.height(16.dp))
@@ -626,7 +626,6 @@ private fun SettingsScreen(onClose: () -> Unit, onSaved: (String, Truck) -> Unit
     var weight by remember { mutableStateOf(f(t0.weight)) }
     var axleWeight by remember { mutableStateOf(f(t0.axleWeight)) }
     var axles by remember { mutableStateOf(t0.axles?.toString() ?: "") }
-    val access = remember { Cloud.access(ctx) }
     fun num(s: String) = s.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -659,15 +658,11 @@ private fun SettingsScreen(onClose: () -> Unit, onSaved: (String, Truck) -> Unit
 
             Section("Tournées (dépôt GitHub privé)")
             Text(
-                when {
-                    token.isNotBlank() -> "Jeton collé ci-dessous."
-                    access?.fromRoadTrace == true -> "Jeton prêté par RoadTrace : rien à faire."
-                    else -> "RoadTrace n'a pas prêté de jeton (pas installé, pas à jour, ou pas de jeton dedans). Collez un jeton GitHub qui peut lire Claude-apps."
-                },
+                "Un jeton GitHub qui peut lire le dépôt privé Claude-apps (github.com > Settings > Developer settings > Fine-grained tokens, dépôt Claude-apps, Contents : Read-only). Il reste sur ce téléphone.",
                 fontSize = 12.5.sp, color = GREY,
             )
             OutlinedTextField(
-                token, { token = it }, label = { Text("Jeton GitHub (facultatif)") }, singleLine = true,
+                token, { token = it }, label = { Text("Jeton GitHub") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
             )
 

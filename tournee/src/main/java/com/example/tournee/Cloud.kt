@@ -1,7 +1,6 @@
 package com.example.tournee
 
 import android.content.Context
-import android.net.Uri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -13,26 +12,15 @@ class CloudError(msg: String) : Exception(msg)
 
 /**
  * Tours come from the `tournees/` folder of Eddy's private Claude-apps repo, where Claude
- * saves one file per tournée. Read with the GitHub token RoadTrace already has (RoadTrace
- * only lends it to apps signed with the same key), or one typed in Settings.
+ * saves one file per tournée. Read with a GitHub token typed once in Settings.
  */
 object Cloud {
     const val DEFAULT_REPO = "eddybaker016-del/Claude-apps"
     private const val FOLDER = "tournees"
 
-    data class Access(val token: String, val repo: String, val fromRoadTrace: Boolean)
+    data class Access(val token: String, val repo: String)
 
-    fun access(ctx: Context): Access? {
-        val own = Store.token(ctx)
-        if (own.isNotBlank()) return Access(own, DEFAULT_REPO, false)
-        return try {
-            val b = ctx.contentResolver.call(Uri.parse("content://com.example.roadtrace.token"), "token", null, null)
-            val t = b?.getString("token").orEmpty()
-            if (t.isBlank()) null else Access(t, b?.getString("repo")?.ifBlank { null } ?: DEFAULT_REPO, true)
-        } catch (e: Exception) {
-            null
-        }
-    }
+    fun access(ctx: Context): Access? = Store.token(ctx).takeIf { it.isNotBlank() }?.let { Access(it, DEFAULT_REPO) }
 
     /** Tour files in the repo, newest first (names start with the tour's first day). */
     suspend fun list(a: Access): List<String> = withContext(Dispatchers.IO) {
@@ -68,7 +56,7 @@ object Cloud {
             conn.setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
             when (val code = conn.responseCode) {
                 in 200..299 -> return conn.inputStream.bufferedReader().readText()
-                401 -> throw CloudError("GitHub refuse le jeton (expiré ou mal copié). Vérifiez-le dans RoadTrace ou les réglages.")
+                401 -> throw CloudError("GitHub refuse le jeton (expiré ou mal copié). Vérifiez-le dans les réglages.")
                 404 -> {
                     // GitHub also says 404 when the token can't see the repo at all.
                     if (path == "contents/$FOLDER") {

@@ -7,8 +7,6 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <queries>
-        <!-- RoadTrace lends its GitHub token (only to apps signed with the same key), so there's nothing to paste. -->
-        <provider android:authorities="com.example.roadtrace.token" />
         <!-- Navigation apps a stop can be handed to (TomTom GO, Google Maps, Waze...). -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
