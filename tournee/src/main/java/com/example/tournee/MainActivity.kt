@@ -1,6 +1,8 @@
 package com.example.tournee
 
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -38,7 +40,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
@@ -115,6 +116,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         holder = MapHolder(this)
         holder.onCreate(savedInstanceState)
+        if (savedInstanceState == null) takeFile(intent)
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(
@@ -126,6 +128,26 @@ class MainActivity : ComponentActivity() {
                 App(holder, imported) { openFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeFile(intent)
+    }
+
+    /** A tour file tapped in the chat, Downloads or a share sheet, opened with Tournée. */
+    private fun takeFile(intent: Intent?) {
+        val uri = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            else -> null
+        }
+        if (uri != null) imported.value = uri
     }
 
     override fun onStart() { super.onStart(); holder.onStart() }
@@ -162,9 +184,6 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
     var done by remember { mutableStateOf(tour?.let { Store.done(ctx, it.id) } ?: emptyMap()) }
     var day by remember { mutableStateOf(tour?.let { startDay(it, done) } ?: "") }
     var status by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(false) }
-    var remote by remember { mutableStateOf<List<String>>(emptyList()) }
-    var showPicker by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Int?>(null) }
@@ -184,65 +203,8 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
         selected = null
     }
 
-    fun refresh(manual: Boolean) {
-        if (loading) return
-        scope.launch {
-            loading = true
-            try {
-                val a = withContext(Dispatchers.IO) { Cloud.access(ctx) }
-                if (a == null) {
-                    if (manual || tour == null) {
-                        status = "Pour recevoir les tournées toutes seules, collez une fois un jeton GitHub dans les réglages (⋮ > Réglages)."
-                    }
-                    return@launch
-                }
-                val names = Cloud.list(a)
-                remote = names
-                val newest = names.firstOrNull()
-                if (newest == null) {
-                    if (manual) status = "Aucune tournée dans le dépôt pour l'instant."
-                    return@launch
-                }
-                // A tour file that wasn't there before opens by itself; otherwise the current one is refreshed.
-                val target = if (newest != Store.newestSeen(ctx) || tourName == null) newest else tourName!!
-                val text = Cloud.fetch(a, target)
-                val t = withContext(Dispatchers.Default) { TourParser.parse(text) }
-                Store.setNewestSeen(ctx, newest)
-                val changed = target != tourName
-                if (changed || text != Store.tourText(ctx)) use(target, text, t)
-                status = when {
-                    changed -> "${t.title} chargée."
-                    manual -> "À jour."
-                    else -> null
-                }
-            } catch (e: Exception) {
-                if (manual || tour == null) status = e.message ?: "Impossible de charger les tournées."
-            } finally {
-                loading = false
-            }
-        }
-    }
-
-    fun pick(name: String) {
-        showPicker = false
-        scope.launch {
-            loading = true
-            try {
-                val a = withContext(Dispatchers.IO) { Cloud.access(ctx) } ?: throw CloudError("Pas de jeton GitHub.")
-                val text = Cloud.fetch(a, name)
-                use(name, text, withContext(Dispatchers.Default) { TourParser.parse(text) })
-                status = "${tour?.title} chargée."
-            } catch (e: Exception) {
-                status = e.message
-            } finally {
-                loading = false
-            }
-        }
-    }
-
-    // First open: load the newest tour and look for an app update.
+    // First open: look for an app update.
     LaunchedEffect(Unit) {
-        refresh(manual = false)
         try {
             val u = Updater.check()
             if (u.versionCode > BuildConfig.VERSION_CODE) update = u
@@ -250,7 +212,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
         }
     }
 
-    // A tour file opened from the phone (backup way in).
+    // A tour file: opened from the app, or tapped in the chat / Downloads and opened with Tournée.
     LaunchedEffect(imported.value) {
         val uri = imported.value ?: return@LaunchedEffect
         imported.value = null
@@ -260,7 +222,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
             }
             val t = TourParser.parse(text)
             use("fichier:${t.id}", text, t)
-            status = "${t.title} chargée depuis le fichier."
+            status = "${t.title} ouverte."
         } catch (e: Exception) {
             status = "Ce fichier n'est pas une tournée (${e.message})."
         }
@@ -326,7 +288,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            // Header: tour, progress, refresh, menu.
+            // Header: tour, progress, open a file, menu.
             Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(t?.title ?: "Tournée", fontWeight = FontWeight.Bold, fontSize = 17.sp)
@@ -335,13 +297,12 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
                         Text("${t.dates} · $nd / ${t.stops.size} livrées", fontSize = 12.sp, color = GREY)
                     }
                 }
-                IconButton(onClick = { refresh(manual = true) }) { Icon(Icons.Default.Refresh, "Actualiser") }
+                IconButton(onClick = onOpenFile) { Icon(Icons.Default.FolderOpen, "Ouvrir une tournée") }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(text = { Text("Autres tournées") }, onClick = { menu = false; showPicker = true; refresh(manual = true) })
                         DropdownMenuItem(
-                            text = { Text("Ouvrir un fichier") },
+                            text = { Text("Ouvrir une tournée") },
                             leadingIcon = { Icon(Icons.Default.FolderOpen, null) },
                             onClick = { menu = false; onOpenFile() },
                         )
@@ -360,8 +321,6 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
                     color = GREEN,
                     trackColor = LINE,
                 )
-            } else if (loading) {
-                LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp))
             }
 
             update?.let { u ->
@@ -381,7 +340,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
             status?.let { Banner(it, "OK") { status = null } }
 
             if (t == null) {
-                EmptyState(loading, onOpenFile) { showSettings = true }
+                EmptyState(onOpenFile)
             } else {
 
             // Day chips.
@@ -447,25 +406,6 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
         }
     }
 
-    if (showPicker) {
-        AlertDialog(
-            onDismissRequest = { showPicker = false },
-            title = { Text("Tournées") },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    if (remote.isEmpty()) Text(if (loading) "Chargement…" else "Aucune tournée trouvée dans le dépôt.", color = GREY)
-                    remote.forEach { name ->
-                        val label = name.removeSuffix(".json").split("_").let { p -> if (p.size == 2) "Tournée ${p[1]} · ${p[0]}" else name }
-                        TextButton(onClick = { pick(name) }, modifier = Modifier.fillMaxWidth()) {
-                            Text(label + if (name == tourName) "  (ouverte)" else "", modifier = Modifier.fillMaxWidth())
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showPicker = false }) { Text("Fermer") } },
-        )
-    }
-
     if (showSettings) {
         SettingsScreen(
             onClose = { showSettings = false },
@@ -473,7 +413,6 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
                 tomtomKey = key
                 truck = tr
                 showSettings = false
-                refresh(manual = false)
             },
         )
     }
@@ -492,17 +431,16 @@ private fun Banner(text: String, action: String, onAction: () -> Unit) {
 }
 
 @Composable
-private fun EmptyState(loading: Boolean, onOpenFile: () -> Unit, onSettings: () -> Unit) {
+private fun EmptyState(onOpenFile: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(if (loading) "Chargement de la tournée…" else "Aucune tournée chargée", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+        Text("Aucune tournée ouverte", fontWeight = FontWeight.Bold, fontSize = 18.sp)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Les tournées arrivent toutes seules depuis votre dépôt privé. Collez une fois un jeton GitHub dans les réglages pour commencer.",
+            "Touchez le fichier de tournée reçu (par exemple tournee-36141.json) et choisissez Tournée, ou ouvrez-le ici.",
             color = GREY, fontSize = 14.sp,
         )
         Spacer(Modifier.height(16.dp))
-        OutlinedButton(onClick = onSettings) { Text("Réglages") }
-        TextButton(onClick = onOpenFile) { Text("Ouvrir un fichier de tournée") }
+        Button(onClick = onOpenFile) { Text("Ouvrir une tournée") }
     }
 }
 
@@ -619,7 +557,6 @@ private fun SettingsScreen(onClose: () -> Unit, onSaved: (String, Truck) -> Unit
     val t0 = remember { Store.truck(ctx) }
     fun f(d: Double?) = d?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: ""
     var key by remember { mutableStateOf(Store.tomtomKey(ctx)) }
-    var token by remember { mutableStateOf(Store.token(ctx)) }
     var height by remember { mutableStateOf(f(t0.height)) }
     var width by remember { mutableStateOf(f(t0.width)) }
     var length by remember { mutableStateOf(f(t0.length)) }
@@ -656,16 +593,6 @@ private fun SettingsScreen(onClose: () -> Unit, onSaved: (String, Truck) -> Unit
                 visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
             )
 
-            Section("Tournées (dépôt GitHub privé)")
-            Text(
-                "Un jeton GitHub qui peut lire le dépôt privé Claude-apps (github.com > Settings > Developer settings > Fine-grained tokens, dépôt Claude-apps, Contents : Read-only). Il reste sur ce téléphone.",
-                fontSize = 12.5.sp, color = GREY,
-            )
-            OutlinedTextField(
-                token, { token = it }, label = { Text("Jeton GitHub") }, singleLine = true,
-                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
-            )
-
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(onClick = onClose, modifier = Modifier.weight(1f)) { Text("Annuler") }
@@ -674,7 +601,6 @@ private fun SettingsScreen(onClose: () -> Unit, onSaved: (String, Truck) -> Unit
                         val tr = Truck(num(height), num(width), num(length), num(weight), num(axleWeight), axles.trim().toIntOrNull()?.takeIf { it > 0 })
                         Store.setTruck(ctx, tr)
                         Store.setTomtomKey(ctx, key)
-                        Store.setToken(ctx, token)
                         onSaved(key.trim(), tr)
                     },
                     modifier = Modifier.weight(1f),

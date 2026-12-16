@@ -25,10 +25,6 @@ object Store {
         p(ctx).edit().putString("tour", text).putString("tourName", name).apply()
     }
 
-    /** The newest tour file seen in the repo; a newer one opens by itself. */
-    fun newestSeen(ctx: Context): String? = p(ctx).getString("newestSeen", null)
-    fun setNewestSeen(ctx: Context, name: String) = p(ctx).edit().putString("newestSeen", name).apply()
-
     /** Delivered stops of a tour: stop n° -> time it was marked delivered. */
     fun done(ctx: Context, tourId: String): Map<Int, Long> {
         val j = try { JSONObject(p(ctx).getString("done_$tourId", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }
@@ -43,10 +39,6 @@ object Store {
         p(ctx).edit().putString("done_$tourId", j.toString()).apply()
         return m
     }
-
-    /** The GitHub token that reads the private repo's tours. */
-    fun token(ctx: Context): String = p(ctx).getString("token", "") ?: ""
-    fun setToken(ctx: Context, t: String) = p(ctx).edit().putString("token", t.trim()).apply()
 
     fun tomtomKey(ctx: Context): String = p(ctx).getString("tomtomKey", "") ?: ""
     fun setTomtomKey(ctx: Context, k: String) = p(ctx).edit().putString("tomtomKey", k.trim()).apply()

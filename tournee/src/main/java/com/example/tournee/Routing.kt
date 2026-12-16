@@ -7,6 +7,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
+class RouteError(msg: String) : Exception(msg)
+
 data class TruckRoute(
     /** One line per leg (stop to stop), as [lat, lon] points. */
     val legs: List<List<DoubleArray>>,
@@ -34,11 +36,11 @@ object Routing {
         try {
             conn.connectTimeout = 15000
             conn.readTimeout = 30000
-            val code = try { conn.responseCode } catch (e: java.io.IOException) { throw CloudError("Pas de connexion pour calculer le trajet.") }
-            if (code == 403 || code == 401) throw CloudError("TomTom refuse la clé. Vérifiez-la dans les réglages.")
+            val code = try { conn.responseCode } catch (e: java.io.IOException) { throw RouteError("Pas de connexion pour calculer le trajet.") }
+            if (code == 403 || code == 401) throw RouteError("TomTom refuse la clé. Vérifiez-la dans les réglages.")
             if (code !in 200..299) {
                 val why = try { JSONObject(conn.errorStream.bufferedReader().readText()).optJSONObject("error")?.optString("description") } catch (e: Exception) { null }
-                throw CloudError("TomTom n'a pas trouvé de trajet camion" + (why?.let { " : $it" } ?: " ($code)."))
+                throw RouteError("TomTom n'a pas trouvé de trajet camion" + (why?.let { " : $it" } ?: " ($code)."))
             }
             val route = JSONObject(conn.inputStream.bufferedReader().readText()).getJSONArray("routes").getJSONObject(0)
             val sum = route.getJSONObject("summary")
