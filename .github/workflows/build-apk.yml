@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      all_apps:
+        description: "Give every app a new version (otherwise only apps whose folder changed)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -22,6 +27,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 0 # full history and tags: each app's version follows its own folder
 
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
@@ -58,23 +64,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          NOTES: ${{ github.event.head_commit.message }}
+          NOTES: ${{ github.event.head_commit.message || 'Fresh build of every app' }}
         run: |
           cp app/build/outputs/apk/release/app-release.apk Photos.apk
           cp dashcam/build/outputs/apk/release/dashcam-release.apk Dashcam.apk
           cp approw/build/outputs/apk/release/approw-release.apk AppRow.apk
           cp roadtrace/build/outputs/apk/release/roadtrace-release.apk RoadTrace.apk
           TAG="v$APP_NAME"
-          # Each app reads its own version file from the newest release.
-          python3 - <<'PY'
-          import json, os
-          for apk, out in (("Photos.apk", "version.json"), ("Dashcam.apk", "dashcam-version.json"), ("AppRow.apk", "approw-version.json"), ("RoadTrace.apk", "roadtrace-version.json")):
-              json.dump({
-                  "versionCode": int(os.environ["APP_CODE"]),
-                  "versionName": os.environ["APP_NAME"],
-                  "apkUrl": f"https://github.com/{os.environ['REPO']}/releases/download/v{os.environ['APP_NAME']}/{apk}",
-                  "notes": (os.environ.get("NOTES") or "").splitlines()[0] if os.environ.get("NOTES") else "",
-              }, open(out, "w"))
-          PY
+          # Each app reads its own version file from the newest release; an app only gets a new
+          # version (and its own notes) when its folder changed.
+          ALL_APPS="${{ inputs.all_apps }}" python3 .github/scripts/versions.py
           cat version.json dashcam-version.json approw-version.json roadtrace-version.json
           gh release create "$TAG" Photos.apk version.json Dashcam.apk dashcam-version.json AppRow.apk approw-version.json RoadTrace.apk roadtrace-version.json --title "Apps $APP_NAME" --notes "${NOTES:-New build}" --target "$GITHUB_SHA" --latest
