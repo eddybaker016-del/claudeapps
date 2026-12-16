@@ -1,9 +1,13 @@
 package com.example.photos
 
 import android.app.Activity
+import android.os.Build
+import android.content.pm.PackageManager
+import android.Manifest
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -25,6 +29,7 @@ import androidx.compose.material.icons.outlined.PhotoAlbum
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.RemoveCircleOutline
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -100,6 +105,35 @@ fun PhotosApp(vm: AppViewModel) {
     var menu by remember { mutableStateOf(false) }
     var pdfTarget by remember { mutableStateOf<List<Photo>?>(null) }
     val pdf by vm.pdf.collectAsState()
+    val restoring by vm.restoreProgress.collectAsState()
+    val restoreMessage by vm.restoreMessage.collectAsState()
+    var confirmRestore by remember { mutableStateOf<List<Photo>?>(null) }
+
+    // ---- restoring backups to the phone's gallery. Android 9 and older need storage permission.
+    var restoreAfterPermission by remember { mutableStateOf<List<Photo>?>(null) }
+    val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        val items = restoreAfterPermission
+        restoreAfterPermission = null
+        if (ok && items != null) vm.restore(items)
+        else if (!ok) Toast.makeText(ctx, "Photos needs storage access to put pictures back.", Toast.LENGTH_LONG).show()
+    }
+    fun restoreToPhone(items: List<Photo>) {
+        selected = emptySet()
+        if (Build.VERSION.SDK_INT < 29 &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) {
+            restoreAfterPermission = items
+            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            vm.restore(items)
+        }
+    }
+    LaunchedEffect(restoreMessage) {
+        restoreMessage?.let {
+            Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
+            vm.restoreMessage.value = null
+        }
+    }
 
     // ---- deleting from the phone (camera roll). Backed up copies are not touched.
     val scope = rememberCoroutineScope()
@@ -231,6 +265,7 @@ fun PhotosApp(vm: AppViewModel) {
                                     IconButton({ deleteFromPhone(chosen) }) { Icon(Icons.Outlined.Delete, "Delete from phone") }
                                 }
                                 if (album == null && tab == Tab.Backup) {
+                                    IconButton({ restoreToPhone(chosen) }) { Icon(Icons.Outlined.Restore, "Restore to phone") }
                                     IconButton({ confirmDelete = chosen }) { Icon(Icons.Outlined.Delete, "Delete backup") }
                                 }
                             },
@@ -260,6 +295,15 @@ fun PhotosApp(vm: AppViewModel) {
                         else -> TopAppBar(
                             title = { Text(tab.label) },
                             actions = {
+                                if (tab == Tab.Backup) {
+                                    val onPhone = library.map { it.key }.toSet()
+                                    val missing = vault.filter { it.key !in onPhone }
+                                    if (missing.isNotEmpty()) {
+                                        IconButton({ confirmRestore = missing }) {
+                                            Icon(Icons.Outlined.Restore, "Restore all to phone")
+                                        }
+                                    }
+                                }
                                 IconButton({ showSettings = true }) {
                                     BadgedBox(badge = {
                                         if (update is UpdateState.Available || update is UpdateState.Ready) Badge()
@@ -297,6 +341,12 @@ fun PhotosApp(vm: AppViewModel) {
                     progress?.let { (i, n) ->
                         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                             Text("Backing up $i of $n", style = MaterialTheme.typography.bodySmall)
+                            LinearProgressIndicator(progress = { i.toFloat() / n }, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                    restoring?.let { (i, n) ->
+                        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                            Text("Restoring $i of $n to your phone", style = MaterialTheme.typography.bodySmall)
                             LinearProgressIndicator(progress = { i.toFloat() / n }, modifier = Modifier.fillMaxWidth())
                         }
                     }
@@ -364,6 +414,7 @@ fun PhotosApp(vm: AppViewModel) {
                 onAlbum = { albumTarget = listOf(it) },
                 onBackup = { vm.backup(listOf(it)) },
                 onDelete = { confirmDelete = listOf(it) },
+                onRestore = { restoreToPhone(listOf(it)) },
                 onDeleteFromPhone = { deleteFromPhone(listOf(it)) },
             )
         }
@@ -430,6 +481,27 @@ fun PhotosApp(vm: AppViewModel) {
                 }) { Text("Delete") }
             },
             dismissButton = { TextButton({ confirmDelete = null }) { Text("Cancel") } },
+        )
+    }
+
+    confirmRestore?.let { items ->
+        val n = items.size
+        AlertDialog(
+            onDismissRequest = { confirmRestore = null },
+            title = { Text(if (n == 1) "Restore 1 item to your phone?" else "Restore $n items to your phone?") },
+            text = {
+                Text(
+                    "These are no longer in your phone's gallery. They'll be copied back into a Restored folder " +
+                        "(Pictures/Restored, Movies/Restored). The backup copies stay in the app.",
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    confirmRestore = null
+                    restoreToPhone(items)
+                }) { Text("Restore") }
+            },
+            dismissButton = { TextButton({ confirmRestore = null }) { Text("Cancel") } },
         )
     }
 

@@ -5,6 +5,7 @@ A Google Photos style gallery for Android that works fully offline. Your photos 
 - **Photos**: your whole phone library, pictures and videos, grouped by month. Tap to open and swipe. Videos play in the viewer. Press and hold to select several.
 - **Albums**: custom albums you create, rename and delete. Add photos and videos from the library or from any selection. Deleting an album never deletes anything else.
 - **Backed up**: the app's own gallery. Backing up copies pictures and videos into the app's private storage on the phone, so they stay even if you delete the originals from the camera roll.
+- **Restore**: puts backed up pictures and videos back into the phone's gallery, in a `Restored` folder (Pictures/Restored, Movies/Restored). The backup copy stays in the app. On the Backed up tab, tap the restore icon at the top to bring back everything that's no longer on the phone, or select some and tap restore, or tap restore in the viewer. Albums and favorites stay linked to the restored picture. Items still on the phone are skipped, so nothing is doubled.
 - **Favorites**: tap the heart in the viewer.
 
 ## Get the APK

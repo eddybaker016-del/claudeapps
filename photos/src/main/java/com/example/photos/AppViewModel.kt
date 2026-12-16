@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,7 +60,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (pdf.value !is PdfState.Making) pdf.value = PdfState.Idle
     }
 
-    private val dao = AppDb.get(app).dao()
+    private val db = AppDb.get(app)
+    private val dao = db.dao()
     private val prefs = app.getSharedPreferences("photos", Context.MODE_PRIVATE)
     val update = MutableStateFlow<UpdateState>(UpdateState.Idle)
 
@@ -210,6 +212,53 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     Vault.delete(it.vaultPath)
                     dao.removeBackup(it.sourceUri)
                 }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ restore
+
+    val restoreProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    /** A one-off note for the screen to show when a restore ends. */
+    val restoreMessage = MutableStateFlow<String?>(null)
+
+    /**
+     * Copies backed up items back into the phone's gallery. The backup copies stay.
+     * Items whose original is still on the phone are skipped, so nothing is doubled.
+     */
+    fun restore(photos: List<Photo>) {
+        if (restoreProgress.value != null) return
+        val onPhone = library.value.map { it.key }.toSet()
+        val todo = photos.filter { it.key !in onPhone }
+        val skipped = photos.size - todo.size
+        if (todo.isEmpty()) {
+            restoreMessage.value = if (photos.size == 1) "This one is already in your phone's gallery."
+            else "All of these are already in your phone's gallery."
+            return
+        }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            var ok = 0
+            todo.forEachIndexed { i, p ->
+                restoreProgress.value = (i + 1) to todo.size
+                val b = dao.backupFor(p.key) ?: return@forEachIndexed
+                val newUri = Vault.restore(app, b) ?: return@forEachIndexed
+                val new = newUri.toString()
+                db.withTransaction {
+                    dao.rekeyBackup(p.key, new)
+                    dao.rekeyAlbumItems(p.key, new)
+                    dao.rekeyFavorite(p.key, new)
+                }
+                ok++
+            }
+            restoreProgress.value = null
+            refresh(force = true)
+            val failed = todo.size - ok
+            restoreMessage.value = buildString {
+                append(if (ok == 1) "Restored 1 item" else "Restored $ok items")
+                append(" to your phone's gallery (Restored folder). The backup is kept.")
+                if (skipped > 0) append(" $skipped already on your phone.")
+                if (failed > 0) append(" $failed couldn't be restored.")
             }
         }
     }

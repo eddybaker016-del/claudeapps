@@ -2,10 +2,12 @@ package com.example.photos
 
 import android.Manifest
 import android.content.ContentUris
+import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.ContextCompat
 import androidx.room.Dao
@@ -117,6 +119,17 @@ interface PhotoDao {
 
     @Query("DELETE FROM backups WHERE sourceUri = :src")
     suspend fun removeBackup(src: String)
+
+    // After a restore the picture has a new phone address. These move the backup, its
+    // albums and its heart over to that address, so everything stays linked.
+    @Query("UPDATE backups SET sourceUri = :newKey WHERE sourceUri = :oldKey")
+    suspend fun rekeyBackup(oldKey: String, newKey: String)
+
+    @Query("UPDATE OR IGNORE album_items SET uri = :newKey WHERE uri = :oldKey")
+    suspend fun rekeyAlbumItems(oldKey: String, newKey: String)
+
+    @Query("UPDATE OR IGNORE favorites SET uri = :newKey WHERE uri = :oldKey")
+    suspend fun rekeyFavorite(oldKey: String, newKey: String)
 }
 
 @Database(
@@ -279,4 +292,57 @@ object Vault {
     }
 
     suspend fun delete(path: String) = withContext(Dispatchers.IO) { File(path).delete() }
+
+    /**
+     * Copies a backed up picture or video back into the phone's gallery, in a "Restored"
+     * folder (Pictures/Restored or Movies/Restored). The backup copy is left in place.
+     * Returns the new gallery address, or null if it didn't work.
+     */
+    suspend fun restore(ctx: Context, b: BackupEntity): Uri? = withContext(Dispatchers.IO) {
+        val src = File(b.vaultPath)
+        if (!src.exists()) return@withContext null
+        val resolver = ctx.contentResolver
+        val ext = src.extension.lowercase()
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+            ?: if (b.isVideo) "video/mp4" else "image/jpeg"
+        val name = b.name.ifBlank { src.name }
+        val collection = if (b.isVideo) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        val topDir = if (b.isVideo) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            if (b.dateTaken > 0) {
+                put(if (b.isVideo) MediaStore.Video.Media.DATE_TAKEN else MediaStore.Images.Media.DATE_TAKEN, b.dateTaken)
+            }
+            if (Build.VERSION.SDK_INT >= 29) {
+                put(MediaStore.MediaColumns.RELATIVE_PATH, "$topDir/Restored")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            } else {
+                // Android 9 and older: write to a real file path in the shared folder.
+                @Suppress("DEPRECATION")
+                val dir = File(Environment.getExternalStoragePublicDirectory(topDir), "Restored").apply { mkdirs() }
+                var target = File(dir, name)
+                var n = 1
+                while (target.exists()) {
+                    target = File(dir, "${name.substringBeforeLast('.')} ($n).${name.substringAfterLast('.', ext)}")
+                    n++
+                }
+                @Suppress("DEPRECATION")
+                put(MediaStore.MediaColumns.DATA, target.absolutePath)
+            }
+        }
+        var uri: Uri? = null
+        try {
+            uri = resolver.insert(collection, values) ?: return@withContext null
+            val out = resolver.openOutputStream(uri) ?: throw IllegalStateException("no stream")
+            out.use { o -> src.inputStream().use { i -> i.copyTo(o) } }
+            if (Build.VERSION.SDK_INT >= 29) {
+                resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            }
+            uri
+        } catch (e: Exception) {
+            uri?.let { runCatching { resolver.delete(it, null, null) } }
+            null
+        }
+    }
 }
