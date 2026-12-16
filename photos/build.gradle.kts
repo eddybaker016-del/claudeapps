@@ -29,7 +29,7 @@ android {
 
     // Every release must be signed with the SAME key, or Android refuses the update.
     // The cloud build reads the key from the repo's secrets (never stored in the code).
-    // On your own computer you can use keystore.properties instead (see README.md).
+    // On your own computer you can use keystore.properties instead (see the README.md at the top of the repo).
     val envStore = System.getenv("KEYSTORE_FILE")
     val keystoreFile = rootProject.file("keystore.properties")
     signingConfigs {

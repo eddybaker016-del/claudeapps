@@ -10,7 +10,6 @@ import android.graphics.drawable.Drawable
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.min
-import kotlin.math.roundToInt
 
 const val MAX_ROWS = 5
 const val MAX_APPS = 6
@@ -177,6 +176,4 @@ object Sizing {
         val fit = fitDp(cfg, row, size)
         return if (row.sizeDp <= 0) fit else min(row.sizeDp, fit)
     }
-
-    fun dpToPx(ctx: Context, dp: Int): Int = (dp * ctx.resources.displayMetrics.density).roundToInt()
 }

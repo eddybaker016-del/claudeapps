@@ -58,7 +58,7 @@ jobs:
           NAME="1.0.$GITHUB_RUN_NUMBER"
           echo "APP_CODE=$CODE" >> "$GITHUB_ENV"
           echo "APP_NAME=$NAME" >> "$GITHUB_ENV"
-          gradle :app:assembleRelease :dashcam:assembleRelease :approw:assembleRelease :roadtrace:assembleRelease --no-daemon --stacktrace -PappVersionCode=$CODE -PappVersionName=$NAME
+          gradle :photos:assembleRelease :dashcam:assembleRelease :approw:assembleRelease :roadtrace:assembleRelease --no-daemon --stacktrace -PappVersionCode=$CODE -PappVersionName=$NAME
 
       - name: Publish the release the app updates from
         env:
@@ -66,7 +66,7 @@ jobs:
           REPO: ${{ github.repository }}
           NOTES: ${{ github.event.head_commit.message || 'Fresh build of every app' }}
         run: |
-          cp app/build/outputs/apk/release/app-release.apk Photos.apk
+          cp photos/build/outputs/apk/release/photos-release.apk Photos.apk
           cp dashcam/build/outputs/apk/release/dashcam-release.apk Dashcam.apk
           cp approw/build/outputs/apk/release/approw-release.apk AppRow.apk
           cp roadtrace/build/outputs/apk/release/roadtrace-release.apk RoadTrace.apk

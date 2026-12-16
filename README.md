@@ -1,64 +1,29 @@
-# Photos
+# Claude apps
 
-A Google Photos style gallery for Android that works fully offline. Your photos and videos never leave the phone. The only internet use is checking for and downloading app updates (see **Updates** below).
+Four separate Android apps, each in its own folder. Each one installs on its own, has its own icon and package name, and updates itself from this repo's **Releases** page.
 
-- **Photos**: your whole phone library, pictures and videos, grouped by month. Tap to open and swipe. Videos play in the viewer. Press and hold to select several.
-- **Albums**: custom albums you create, rename and delete. Add photos and videos from the library or from any selection. Deleting an album never deletes anything else.
-- **Backed up**: the app's own gallery. Backing up copies pictures and videos into the app's private storage on the phone, so they stay even if you delete the originals from the camera roll.
-- **Favorites**: tap the heart in the viewer.
+| App | Folder | What it does | Download |
+|---|---|---|---|
+| Photos | [`photos`](photos/README.md) | Offline gallery: library by month, albums, favorites, a private backup vault, photos to PDF | `Photos.apk` |
+| Dashcam | [`dashcam`](dashcam/README.md) | Road and face camera, loop recording in the background, home screen widget | `Dashcam.apk` |
+| App Row | [`approw`](approw/README.md) | Home screen widget with rows of your apps, icon size per row | `AppRow.apk` |
+| RoadTrace | [`roadtrace`](roadtrace/README.md) | Records drives by itself and paints the streets you've driven red | `RoadTrace.apk` |
 
-## Get the APK
+## How releases work
 
-Every push to `main` builds a signed APK on GitHub and publishes it on the repo's **Releases** page. Download `Photos.apk` from the newest release and open it on your phone.
+- Every merge to `main` builds all four apps, signs them, and publishes one release (`Apps 1.0.N`) with the four APKs.
+- Each app has its own version file in the release (`version.json` for Photos, `dashcam-version.json`, `approw-version.json`, `roadtrace-version.json`). An app only gets a new version when its own folder changed, so it doesn't offer an update that is just another app's change.
+- To give every app a fresh version, run **Actions > Build APK > Run workflow** with "all apps" ticked.
+- Every pull request is built first (debug APKs, plus RoadTrace's tests) by **Build check**.
 
-## Updates
+Needs:
+- the repo to be **public**, so phones can download updates without a password
+- two repo secrets (**Settings > Secrets and variables > Actions**): `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD`. That key signs every app. Keep a copy somewhere safe: without it, new versions can't install over the old ones.
 
-The app checks the newest release when you open it (at most every 6 hours), or tap the update icon in the top bar. When a newer version exists, the icon gets a dot: tap it, then **Download** and **Install**. Android always asks you to confirm the install, and the first time it asks you to allow installs from Photos.
+## Building on your own computer
 
-This needs:
-- the repo to be **public**, so the phone can download releases without a password
-- two repo secrets (**Settings > Secrets and variables > Actions**): `KEYSTORE_BASE64` and `KEYSTORE_PASSWORD`. That key signs every build. Keep a copy somewhere safe: without it, future versions can't install over the old one.
+Open the folder in Android Studio. To build signed release APKs, add a `keystore.properties` file next to this README (it is never committed) with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`.
 
-## Good to know
+## Adding another app
 
-- Backed up files live in the app's private storage. **Uninstalling the app deletes them**, and so does clearing the app's data.
-- Android 14+ lets you share only some photos. The app shows whatever you allowed.
-- Backing up a long video copies the whole file, so it takes space and time.
-- The internet is used only for update checks and downloads. Photos never leave the phone.
-
----
-
-# Dashcam
-
-A dashcam and bodycam app for Android (the `dashcam` folder). It installs next to Photos as a separate app.
-
-- **Cameras**: Back (the road), Front (your face), or Both at once. Both records one video, the road big with your face small in the corner (up to 720p), on phones that can run two cameras together; other phones fall back to the back camera.
-- **Keeps filming in the background**: once you press record it keeps going with the screen off, the app closed or swiped away, until you press Stop in the app or in the "Recording" notification.
-- **Quality**:
-  - Eco: 720p, 24 fps, H.265. Least battery and heat, about 12 MB per minute.
-  - Balanced: 1080p, 30 fps, H.265, about 38 MB per minute.
-  - High: 1080p, 30 fps, high bitrate, about 90 MB per minute.
-  (Phones without an H.265 encoder use H.264, which takes a bit more space.)
-- **Loop recording**: films in clips of 1, 3, 5 or 10 minutes and deletes the oldest clips once the videos reach the space you picked (2 to 32 GB). Lock a clip in the viewer to keep it forever. With loop off, recording stops when the phone is nearly full.
-- **Private storage**: videos are saved inside the app's private storage, not in the phone gallery. Watch, lock, share, save to the gallery (Movies/Dashcam) or delete them on the Videos tab. Uninstalling the app deletes them.
-
-**Home screen widget**: long-press the home screen, Widgets, Dashcam. Pick Road or Face and tap Start: it records in the background without opening the app. Tap Stop to end.
-
-Download `Dashcam.apk` from the newest release. It updates itself the same way Photos does (from `dashcam-version.json`).
-
-Tip: on the first run, tap **Allow background recording** so the phone's battery saver doesn't stop long recordings.
-
----
-
-# App Row
-
-A home screen widget (one row, 4x1) for your apps (the `approw` folder). It installs as a separate app called App Row.
-
-- **Rows of apps**: each widget holds up to 5 rows of up to 6 apps. Tap an icon to open the app. Place as many widgets as you like; each has its own setup.
-- **Bigger icons when a row has fewer apps**: every row has its own icon size. Auto makes the icons as big as the widget allows, or pick Small, Medium, Large, Huge or any size with the slider (24 to 160 dp). If a size doesn't fit, the icons shrink to fit until you make the widget bigger.
-- **Look**: show or hide app names, lines between rows, spread icons across the row or line them up in 6 columns, background colour and how see-through it is.
-- **Editing**: the editor opens when you add the widget. Later, long-press the widget and tap Settings, or open the App Row app and tap the widget.
-
-Add it: open App Row and tap **Add a widget to the home screen**, or long-press the home screen, Widgets, App Row.
-
-Download `AppRow.apk` from the newest release. It updates itself the same way the other apps do (from `approw-version.json`).
+Add a new folder (Gradle module) with its own package name, then add it to `settings.gradle.kts`, to the gradle lines in `.github/workflows/build-apk.yml` and `build-check.yml`, and to `APPS` in `.github/scripts/versions.py`.

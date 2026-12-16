@@ -12,8 +12,8 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "Photos"
-include(":app")
+rootProject.name = "ClaudeApps"
+include(":photos")
 include(":dashcam")
 include(":approw")
 include(":roadtrace")

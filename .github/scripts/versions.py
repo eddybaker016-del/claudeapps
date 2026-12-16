@@ -15,7 +15,7 @@ import subprocess
 import urllib.request
 
 APPS = (  # module folder, APK name, version file
-    ("app", "Photos.apk", "version.json"),
+    ("photos", "Photos.apk", "version.json"),
     ("dashcam", "Dashcam.apk", "dashcam-version.json"),
     ("approw", "AppRow.apk", "approw-version.json"),
     ("roadtrace", "RoadTrace.apk", "roadtrace-version.json"),
