@@ -81,6 +81,15 @@ interface PhotoDao {
     @Query("SELECT * FROM album_items")
     fun albumItems(): Flow<List<AlbumItemEntity>>
 
+    @Query("SELECT * FROM albums")
+    suspend fun albumsNow(): List<AlbumEntity>
+
+    @Query("SELECT * FROM album_items")
+    suspend fun albumItemsNow(): List<AlbumItemEntity>
+
+    @Query("SELECT * FROM backups")
+    suspend fun backupsNow(): List<BackupEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun addAlbum(album: AlbumEntity): Long
 

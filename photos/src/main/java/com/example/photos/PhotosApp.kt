@@ -108,6 +108,11 @@ fun PhotosApp(vm: AppViewModel) {
     val restoring by vm.restoreProgress.collectAsState()
     val restoreMessage by vm.restoreMessage.collectAsState()
     var confirmRestore by remember { mutableStateOf<List<Photo>?>(null) }
+    val claude by vm.claude.collectAsState()
+    var confirmShare by remember { mutableStateOf(false) }
+    var confirmUnshare by remember { mutableStateOf(false) }
+    // Album to share once a token is saved; -1 = just change the token.
+    var tokenFor by remember { mutableStateOf<Long?>(null) }
 
     // ---- restoring backups to the phone's gallery. Android 9 and older need storage permission.
     var restoreAfterPermission by remember { mutableStateOf<List<Photo>?>(null) }
@@ -284,6 +289,17 @@ fun PhotosApp(vm: AppViewModel) {
                                             menu = false
                                             renameAlbum = true
                                         })
+                                        if (album.id in claude.shared) {
+                                            DropdownMenuItem(text = { Text("Stop sharing with Claude") }, onClick = {
+                                                menu = false
+                                                confirmUnshare = true
+                                            })
+                                        } else {
+                                            DropdownMenuItem(text = { Text("Share with Claude") }, onClick = {
+                                                menu = false
+                                                if (vm.hasClaudeToken()) confirmShare = true else tokenFor = album.id
+                                            })
+                                        }
                                         DropdownMenuItem(text = { Text("Delete album") }, onClick = {
                                             menu = false
                                             confirmAlbumDelete = true
@@ -350,6 +366,9 @@ fun PhotosApp(vm: AppViewModel) {
                             LinearProgressIndicator(progress = { i.toFloat() / n }, modifier = Modifier.fillMaxWidth())
                         }
                     }
+                    if (album != null && (album.id in claude.shared || claude.error != null)) {
+                        ClaudeBanner(claude, album)
+                    }
                     when {
                         album != null ->
                             if (album.photos.isEmpty()) {
@@ -379,7 +398,7 @@ fun PhotosApp(vm: AppViewModel) {
                             if (albums.isEmpty()) {
                                 Empty("No albums yet", "Tap New album to group photos your own way.")
                             } else {
-                                AlbumsGrid(albums, onOpen = { openAlbumId = it })
+                                AlbumsGrid(albums, shared = claude.shared, onOpen = { openAlbumId = it })
                             }
                         else ->
                             if (vault.isEmpty()) {
@@ -560,7 +579,95 @@ fun PhotosApp(vm: AppViewModel) {
                     Toast.makeText(ctx, "Couldn't open the installer.", Toast.LENGTH_LONG).show()
                 }
             },
+            onClaudeToken = {
+                showSettings = false
+                tokenFor = -1L
+            },
             onDismiss = { showSettings = false },
         )
+    }
+
+    tokenFor?.let { target ->
+        ClaudeTokenDialog(
+            current = remember { ClaudeShare.token(ctx) },
+            onSaved = {
+                vm.saveClaudeToken(it)
+                tokenFor = null
+                if (target >= 0 && album?.id == target) confirmShare = true
+                else if (claude.shared.isNotEmpty()) ClaudeShare.syncSoon(ctx)
+            },
+            onDismiss = { tokenFor = null },
+        )
+    }
+
+    if (confirmShare && album != null) {
+        val pictures = album.photos.count { !it.video }
+        val videos = album.photos.size - pictures
+        AlertDialog(
+            onDismissRequest = { confirmShare = false },
+            title = { Text("Share \"${album.name}\" with Claude?") },
+            text = {
+                Text(
+                    "Only this album's pictures ($pictures) are copied to your private Claude-apps repo on GitHub, " +
+                        "so Claude can see them. Nothing else on your phone is shared. They're resized and their " +
+                        "location data is removed." +
+                        (if (videos > 0) " Videos aren't sent." else "") +
+                        " Photos you add to the album later are shared too, and photos you take out are removed.",
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    vm.shareWithClaude(album.id)
+                    confirmShare = false
+                }) { Text("Share") }
+            },
+            dismissButton = { TextButton({ confirmShare = false }) { Text("Cancel") } },
+        )
+    }
+
+    if (confirmUnshare && album != null) {
+        AlertDialog(
+            onDismissRequest = { confirmUnshare = false },
+            title = { Text("Stop sharing \"${album.name}\"?") },
+            text = {
+                Text(
+                    "Its pictures are deleted from the Claude-apps repo, so Claude can't see them anymore. " +
+                        "Your photos and the album stay on your phone. (GitHub keeps old versions in the repo's " +
+                        "history, which is private to you.)",
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    vm.stopSharingWithClaude(album.id)
+                    confirmUnshare = false
+                }) { Text("Stop sharing") }
+            },
+            dismissButton = { TextButton({ confirmUnshare = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** Shows on a shared album: how far the upload got, or what went wrong. */
+@Composable
+private fun ClaudeBanner(claude: ClaudeShare.Status, album: AlbumUi) {
+    val shared = album.id in claude.shared
+    val p = claude.progress[album.id]
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        if (shared) {
+            val mb = claude.bytes / 1_000_000
+            val line = when {
+                p != null && p.done < p.total && claude.working -> "Sharing with Claude: ${p.done} of ${p.total} pictures uploaded"
+                p != null && p.done < p.total -> "Shared with Claude: ${p.done} of ${p.total} pictures uploaded, the rest when online"
+                p != null -> "Shared with Claude: ${p.done} pictures"
+                else -> "Shared with Claude"
+            }
+            Text("$line ($mb MB of 1 GB used)", style = MaterialTheme.typography.bodySmall)
+            if (p != null && p.done < p.total && p.total > 0) {
+                LinearProgressIndicator(progress = { p.done.toFloat() / p.total }, modifier = Modifier.fillMaxWidth())
+            }
+        }
+        claude.error?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }

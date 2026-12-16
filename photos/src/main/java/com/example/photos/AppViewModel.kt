@@ -108,6 +108,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    // ------------------------------------------------------------ share with Claude
+
+    /** Which albums are shared with Claude, and how far their upload got. */
+    val claude = ClaudeShare.status
+
+    init {
+        ClaudeShare.init(app)
+    }
+
+    fun shareWithClaude(id: Long) = ClaudeShare.share(getApplication(), id)
+    fun stopSharingWithClaude(id: Long) = ClaudeShare.unshare(getApplication(), id)
+    fun hasClaudeToken() = ClaudeShare.token(getApplication()).isNotBlank()
+    fun saveClaudeToken(token: String) = ClaudeShare.setToken(getApplication(), token)
+
+    /** After any album change: if something is shared, bring Claude's copy up to date. */
+    private fun claudeChanged() {
+        if (ClaudeShare.status.value.shared.isNotEmpty()) ClaudeShare.syncSoon(getApplication())
+    }
+
     private var loadJob: Job? = null
     private var lastStamp: String? = null
 
@@ -138,7 +157,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun addToAlbum(id: Long, keys: List<String>) {
-        viewModelScope.launch { dao.addItems(keys.map { AlbumItemEntity(id, it) }) }
+        viewModelScope.launch {
+            dao.addItems(keys.map { AlbumItemEntity(id, it) })
+            claudeChanged()
+        }
         backupKeys(keys)
     }
 
@@ -149,17 +171,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun removeFromAlbum(id: Long, keys: List<String>) {
-        viewModelScope.launch { keys.chunked(500).forEach { dao.removeItems(id, it) } }
+        viewModelScope.launch {
+            keys.chunked(500).forEach { dao.removeItems(id, it) }
+            claudeChanged()
+        }
     }
 
     fun renameAlbum(id: Long, name: String) {
-        viewModelScope.launch { dao.renameAlbum(id, name.trim()) }
+        viewModelScope.launch {
+            dao.renameAlbum(id, name.trim())
+            claudeChanged()
+        }
     }
 
     fun deleteAlbum(id: Long) {
         viewModelScope.launch {
             dao.clearAlbum(id)
             dao.deleteAlbum(id)
+            claudeChanged()
         }
     }
 
@@ -253,6 +282,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             restoreProgress.value = null
             refresh(force = true)
+            claudeChanged()
             val failed = todo.size - ok
             restoreMessage.value = buildString {
                 append(if (ok == 1) "Restored 1 item" else "Restored $ok items")

@@ -21,9 +21,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat as PdfDateFormat
 import java.util.Date
@@ -100,6 +102,7 @@ fun SettingsDialog(
     onCheck: () -> Unit,
     onDownload: (UpdateInfo) -> Unit,
     onInstall: (File) -> Unit,
+    onClaudeToken: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     AlertDialog(
@@ -108,9 +111,12 @@ fun SettingsDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "Your photos never leave this phone. The internet is only used to check for and download app updates.",
+                    "Your photos stay on this phone. The internet is only used for app updates, and for albums " +
+                        "you choose to share with Claude (album menu > Share with Claude), which go to your private " +
+                        "Claude-apps repo on GitHub.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                TextButton(onClaudeToken) { Text("GitHub token for Claude sharing") }
                 when (update) {
                     UpdateState.Idle -> {}
                     UpdateState.Checking -> {
@@ -219,5 +225,52 @@ fun PdfStatusDialog(
         dismissButton = {
             if (state !is PdfState.Making) TextButton(onDismiss) { Text("Close") }
         },
+    )
+}
+
+/** Asks for the GitHub token that lets the app put shared albums in the private Claude-apps repo. */
+@Composable
+fun ClaudeTokenDialog(current: String, onSaved: (String) -> Unit, onDismiss: () -> Unit) {
+    var token by remember { mutableStateOf(current) }
+    var checking by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = { if (!checking) onDismiss() },
+        title = { Text("GitHub token for Claude") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Shared albums go to your private Claude-apps repo on GitHub, and nowhere else. " +
+                        "On GitHub, make a fine-grained token (Settings > Developer settings > Fine-grained tokens) " +
+                        "with Repository access: only Claude-apps, and Contents: Read and write. " +
+                        "The token from RoadTrace works too.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    value = token,
+                    onValueChange = { token = it; error = null },
+                    label = { Text("Token") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (checking) LinearProgressIndicator(Modifier.fillMaxWidth())
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = token.isNotBlank() && !checking,
+                onClick = {
+                    checking = true
+                    scope.launch {
+                        val problem = ClaudeShare.checkToken(token)
+                        checking = false
+                        if (problem == null) onSaved(token.trim()) else error = problem
+                    }
+                },
+            ) { Text("Save") }
+        },
+        dismissButton = { TextButton({ onDismiss() }, enabled = !checking) { Text("Cancel") } },
     )
 }
