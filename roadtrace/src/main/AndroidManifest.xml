@@ -50,6 +50,12 @@
             </intent-filter>
         </receiver>
 
+        <!-- Lends the GitHub token to the Tournée app (same signing key only, checked in the code). -->
+        <provider
+            android:name=".TokenProvider"
+            android:authorities="com.example.roadtrace.token"
+            android:exported="true" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

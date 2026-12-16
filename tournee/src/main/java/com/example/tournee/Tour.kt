@@ -1,0 +1,94 @@
+package com.example.tournee
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * One tournée, as Claude writes it to the private repo's `tournees/` folder
+ * (one file per tour, named `<first day>_<tour n°>.json`). No client names, ever.
+ *
+ * {"format":1, "id":"36141", "title":"Tournée 36141", "dates":"15 – 18 déc. 2026",
+ *  "days":[{"key":"2026-12-15","label":"mar. 15 déc."}, ...],
+ *  "stops":[{"n":1, "day":"2026-12-15", "block":"13-17", "client":"133397",
+ *            "street":"829 RUE GAUTHIER", "city":"LATERRIERE", "lat":48.3, "lon":-71.1,
+ *            "s":"7", "e":"2", "note":null, "check":null, "approx":true}, ...]}
+ */
+data class Tour(
+    val id: String,
+    val title: String,
+    val dates: String,
+    val days: List<Day>,
+    val stops: List<Stop>,
+)
+
+data class Day(val key: String, val label: String)
+
+data class Stop(
+    val n: Int,
+    val day: String,
+    /** Time block as "8-13", "13-17" or "17-21". */
+    val block: String,
+    val client: String,
+    val street: String?,
+    val city: String?,
+    val lat: Double?,
+    val lon: Double?,
+    val s: String?,
+    val e: String?,
+    val note: String?,
+    /** Something to check before delivering (shown in amber). */
+    val check: String?,
+    /** The pin is only roughly placed (address not found exactly on the map). */
+    val approx: Boolean,
+) {
+    val hasPlace get() = lat != null && lon != null
+    val address get() = listOfNotNull(street, city).joinToString(", ")
+    /** Full address for copying and for navigation apps (the documents never print the province). */
+    val fullAddress get() = if (street == null) "" else "$address, QC"
+}
+
+/** "8-13" -> "8 h – 13 h". */
+fun blockLabel(block: String): String {
+    val p = block.split("-")
+    return if (p.size == 2) "${p[0]} h – ${p[1]} h" else block
+}
+
+private val BLOCK_ORDER = listOf("8-13", "13-17", "17-21")
+fun blockRank(block: String): Int = BLOCK_ORDER.indexOf(block).let { if (it < 0) 99 else it }
+
+private fun JSONObject.str(name: String): String? =
+    if (!has(name) || isNull(name)) null else optString(name).trim().ifBlank { null }
+
+private fun JSONObject.num(name: String): Double? =
+    if (!has(name) || isNull(name)) null else optDouble(name).takeIf { !it.isNaN() }
+
+object TourParser {
+    fun parse(text: String): Tour {
+        val j = JSONObject(text)
+        val format = j.optInt("format", 0)
+        require(format == 1) { "Ce fichier de tournée est d'un format inconnu ($format). Mettez l'app à jour." }
+        val stops = j.getJSONArray("stops").objects().map { s ->
+            Stop(
+                n = s.getInt("n"),
+                day = s.getString("day"),
+                block = s.str("block") ?: "",
+                client = s.str("client") ?: "?",
+                street = s.str("street"),
+                city = s.str("city"),
+                lat = s.num("lat"),
+                lon = s.num("lon"),
+                s = s.str("s"),
+                e = s.str("e"),
+                note = s.str("note"),
+                check = s.str("check"),
+                approx = s.optBoolean("approx", false),
+            )
+        }.sortedBy { it.n }
+        val days = j.optJSONArray("days")?.objects()?.map { Day(it.getString("key"), it.str("label") ?: it.getString("key")) }
+            ?: stops.map { it.day }.distinct().map { Day(it, it) }
+        val id = j.str("id") ?: "?"
+        return Tour(id, j.str("title") ?: "Tournée $id", j.str("dates") ?: "", days, stops)
+    }
+
+    private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
+}

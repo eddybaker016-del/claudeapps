@@ -1,6 +1,6 @@
 # Claude apps
 
-Four separate Android apps, each in its own folder. Each one installs on its own, has its own icon and package name, and updates itself from this repo's **Releases** page.
+Five separate Android apps, each in its own folder. Each one installs on its own, has its own icon and package name, and updates itself from this repo's **Releases** page.
 
 | App | Folder | What it does | Download |
 |---|---|---|---|
@@ -8,11 +8,12 @@ Four separate Android apps, each in its own folder. Each one installs on its own
 | Dashcam | [`dashcam`](dashcam/README.md) | Road and face camera, loop recording in the background, home screen widget | `Dashcam.apk` |
 | App Row | [`approw`](approw/README.md) | Home screen widget with rows of your apps, icon size per row | `AppRow.apk` |
 | RoadTrace | [`roadtrace`](roadtrace/README.md) | Records drives by itself and paints the streets you've driven red | `RoadTrace.apk` |
+| Tournée | [`tournee`](tournee/README.md) | L'Épicier delivery tours: every stop on a map by time block, Livré, hand-off to TomTom GO / Google Maps, TomTom truck route | `Tournee.apk` |
 
 ## How releases work
 
-- Every merge to `main` builds all four apps, signs them, and publishes one release (`Apps 1.0.N`) with the four APKs.
-- Each app has its own version file in the release (`version.json` for Photos, `dashcam-version.json`, `approw-version.json`, `roadtrace-version.json`). An app only gets a new version when its own folder changed, so it doesn't offer an update that is just another app's change.
+- Every merge to `main` builds all five apps, signs them, and publishes one release (`Apps 1.0.N`) with the five APKs.
+- Each app has its own version file in the release (`version.json` for Photos, `dashcam-version.json`, `approw-version.json`, `roadtrace-version.json`, `tournee-version.json`). An app only gets a new version when its own folder changed, so it doesn't offer an update that is just another app's change.
 - To give every app a fresh version, run **Actions > Build APK > Run workflow** with "all apps" ticked.
 - Every pull request is built first (debug APKs, plus RoadTrace's tests) by **Build check**.
 

@@ -10,6 +10,6 @@ Paints every street you have driven red on a map. It installs as its own app.
 - **Sync**: works offline; uploads wait and retry. Long-press Sync to see the log in plain words.
 - **Map**: OpenFreeMap (online, cached on the phone).
 
-Setup: in Settings, paste a fine-grained GitHub token that can write to the private `Claude-apps` repo. Drive data never goes into this public repo.
+Setup: in Settings, paste a fine-grained GitHub token that can write to the private `Claude-apps` repo. Drive data never goes into this public repo. RoadTrace lends this token to the Tournée app (same signing key only), so it isn't pasted twice.
 
 Download `RoadTrace.apk` from the newest release. It updates itself (from `roadtrace-version.json`).
