@@ -122,14 +122,14 @@ interface PhotoDao {
 
     // After a restore the picture has a new phone address. These move the backup, its
     // albums and its heart over to that address, so everything stays linked.
-    @Query("UPDATE backups SET sourceUri = :new WHERE sourceUri = :old")
-    suspend fun rekeyBackup(old: String, new: String)
+    @Query("UPDATE backups SET sourceUri = :newKey WHERE sourceUri = :oldKey")
+    suspend fun rekeyBackup(oldKey: String, newKey: String)
 
-    @Query("UPDATE OR IGNORE album_items SET uri = :new WHERE uri = :old")
-    suspend fun rekeyAlbumItems(old: String, new: String)
+    @Query("UPDATE OR IGNORE album_items SET uri = :newKey WHERE uri = :oldKey")
+    suspend fun rekeyAlbumItems(oldKey: String, newKey: String)
 
-    @Query("UPDATE OR IGNORE favorites SET uri = :new WHERE uri = :old")
-    suspend fun rekeyFavorite(old: String, new: String)
+    @Query("UPDATE OR IGNORE favorites SET uri = :newKey WHERE uri = :oldKey")
+    suspend fun rekeyFavorite(oldKey: String, newKey: String)
 }
 
 @Database(
