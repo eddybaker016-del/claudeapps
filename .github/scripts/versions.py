@@ -19,6 +19,7 @@ APPS = (  # module folder, APK name, version file
     ("dashcam", "Dashcam.apk", "dashcam-version.json"),
     ("approw", "AppRow.apk", "approw-version.json"),
     ("roadtrace", "RoadTrace.apk", "roadtrace-version.json"),
+    ("tournee", "Tournee.apk", "tournee-version.json"),
 )
 
 
