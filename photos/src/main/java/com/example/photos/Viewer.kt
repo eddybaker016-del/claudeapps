@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.CloudDone
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +58,7 @@ fun Viewer(
     onBackup: (Photo) -> Unit,
     onDelete: (Photo) -> Unit,
     onDeleteFromPhone: (Photo) -> Unit,
+    onRestore: (Photo) -> Unit = {},
 ) {
     if (photos.isEmpty()) {
         LaunchedEffect(Unit) { onClose() }
@@ -108,7 +110,10 @@ fun Viewer(
             }
             IconButton({ onAlbum(current) }) { Icon(Icons.Outlined.CreateNewFolder, "Add to album", tint = Color.White) }
             when {
-                inVault -> IconButton({ onDelete(current) }) { Icon(Icons.Outlined.Delete, "Delete backup", tint = Color.White) }
+                inVault -> {
+                    IconButton({ onRestore(current) }) { Icon(Icons.Outlined.Restore, "Restore to phone", tint = Color.White) }
+                    IconButton({ onDelete(current) }) { Icon(Icons.Outlined.Delete, "Delete backup", tint = Color.White) }
+                }
                 current.backedUp -> Icon(
                     Icons.Outlined.CloudDone, "Backed up",
                     tint = Color.White, modifier = Modifier.padding(12.dp),
