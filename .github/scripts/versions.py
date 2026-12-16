@@ -12,6 +12,7 @@ import json
 import os
 import re
 import subprocess
+import urllib.request
 
 APPS = (  # module folder, APK name, version file
     ("app", "Photos.apk", "version.json"),
@@ -37,11 +38,25 @@ tags = [t for t in tags if t != f"v{name}"]  # earlier releases only
 
 for folder, apk, out in APPS:
     now = tree("HEAD", folder)
-    same = None  # earliest release in the unbroken run of releases with this same folder
-    for t in ([] if all_apps else reversed(tags)):
-        if tree(t, folder) != now:
-            break
-        same = t
+    same = None
+    if not all_apps and tags:
+        # Keep the version the app has now (from the newest release's file) if its folder is unchanged since then.
+        prev = None
+        try:
+            url = f"https://github.com/{repo}/releases/download/{tags[-1]}/{out}"
+            with urllib.request.urlopen(url, timeout=30) as r:
+                prev = json.loads(r.read().decode())
+        except Exception:
+            pass
+        m = re.search(r"/download/(v1\.0\.\d+)/", (prev or {}).get("apkUrl", ""))
+        if m and m.group(1) in tags and tree(m.group(1), folder) == now:
+            same = m.group(1)
+        elif prev is None:
+            # No file to go by: earliest release in the unbroken run with this same folder.
+            for t in reversed(tags):
+                if tree(t, folder) != now:
+                    break
+                same = t
     if same is None:
         # Changed since the last release: new version, notes from this app's own commits.
         since = f"{tags[-1]}..HEAD" if tags else "HEAD"
