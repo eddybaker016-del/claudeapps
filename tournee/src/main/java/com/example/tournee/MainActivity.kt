@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -395,7 +396,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
                         Modifier.clip(RoundedCornerShape(9.dp))
                             .background(if (on) Color(0xFF15171A) else Color.White)
                             .border(1.dp, if (on) Color(0xFF15171A) else LINE, RoundedCornerShape(9.dp))
-                            .combinedClickable(onClick = { day = d.key; selected = null })
+                            .clickable { day = d.key; selected = null }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
