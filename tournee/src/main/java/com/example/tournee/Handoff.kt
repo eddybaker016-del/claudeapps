@@ -9,10 +9,16 @@ import android.widget.Toast
 
 /** Sends a stop (or a whole block) to a real navigation app for the turn-by-turn driving. */
 object Handoff {
-    private fun geo(s: Stop): Uri = if (s.hasPlace) {
-        Uri.parse("geo:${s.lat},${s.lon}?q=${s.lat},${s.lon}(" + Uri.encode("Arrêt ${s.n}") + ")")
-    } else {
-        Uri.parse("geo:0,0?q=" + Uri.encode(s.fullAddress))
+    /**
+     * The receipt's address (with postal code) is what's sent, so TomTom GO and Google Maps find the
+     * house with their own address search, never our pin's coordinates. A pin placed from
+     * OpenStreetMap can be a few houses off (TomTom then shows the neighbour's number) or, when the
+     * address isn't on the map, only roughly placed.
+     */
+    private fun geo(s: Stop): Uri = when {
+        // Address text only: with coordinates in the link, some apps go to the coordinates instead.
+        s.street != null -> Uri.parse("geo:0,0?q=" + Uri.encode(s.fullAddress))
+        else -> Uri.parse("geo:${s.lat},${s.lon}?q=${s.lat},${s.lon}(" + Uri.encode("Arrêt ${s.n}") + ")")
     }
 
     /** TomTom GO (any TomTom app that opens map points); otherwise Android asks which app to use. */
@@ -30,7 +36,7 @@ object Handoff {
         }
     }
 
-    private fun place(s: Stop): String = if (s.hasPlace) "${s.lat},${s.lon}" else s.fullAddress
+    private fun place(s: Stop): String = if (s.street != null) s.fullAddress else "${s.lat},${s.lon}"
 
     fun google(ctx: Context, s: Stop) {
         if (!s.hasPlace && s.street == null) return toast(ctx, "Pas d'adresse pour cet arrêt.")

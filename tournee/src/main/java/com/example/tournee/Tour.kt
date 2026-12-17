@@ -10,7 +10,7 @@ import org.json.JSONObject
  * {"format":1, "id":"36141", "title":"Tournée 36141", "dates":"15 – 18 déc. 2026",
  *  "days":[{"key":"2026-12-15","label":"mar. 15 déc."}, ...],
  *  "stops":[{"n":1, "day":"2026-12-15", "block":"13-17", "client":"133397",
- *            "street":"829 RUE GAUTHIER", "city":"LATERRIERE", "lat":48.3, "lon":-71.1,
+ *            "street":"829 RUE GAUTHIER", "city":"LATERRIERE", "postal":"G7N 1G7", "lat":48.3, "lon":-71.1,
  *            "s":"7", "e":"2", "note":null, "check":null, "approx":true}, ...]}
  */
 data class Tour(
@@ -31,6 +31,8 @@ data class Stop(
     val client: String,
     val street: String?,
     val city: String?,
+    /** Postal code from the receipt, e.g. "G8P 1A2". */
+    val postal: String?,
     val lat: Double?,
     val lon: Double?,
     val s: String?,
@@ -43,8 +45,8 @@ data class Stop(
 ) {
     val hasPlace get() = lat != null && lon != null
     val address get() = listOfNotNull(street, city).joinToString(", ")
-    /** Full address for copying and for navigation apps (the documents never print the province). */
-    val fullAddress get() = if (street == null) "" else "$address, QC"
+    /** Full address for the navigation apps (the documents never print the province). */
+    val fullAddress get() = if (street == null) "" else "$address, QC" + (postal?.let { " $it" } ?: "")
 }
 
 /** "8-13" -> "8 h – 13 h". */
@@ -75,6 +77,7 @@ object TourParser {
                 client = s.str("client") ?: "?",
                 street = s.str("street"),
                 city = s.str("city"),
+                postal = s.str("postal"),
                 lat = s.num("lat"),
                 lon = s.num("lon"),
                 s = s.str("s"),
