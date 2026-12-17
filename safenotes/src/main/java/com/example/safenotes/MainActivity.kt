@@ -1,6 +1,9 @@
 package com.example.safenotes
 
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import androidx.core.content.FileProvider
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
@@ -108,6 +111,9 @@ object Session {
     /** True while a file picker or the installer is open, so leaving for it doesn't lock. */
     var away = false
 
+    /** An encrypted note or backup file that was opened from Files/Drive, waiting to be unlocked. */
+    var pendingFile by mutableStateOf<ByteArray?>(null)
+
     fun saveEditing() {
         val v = vault ?: return
         val id = editId ?: return
@@ -126,12 +132,15 @@ object Session {
         runCatching { saveEditing() }
         v.lock()
         notes.clear()
+        shareDir?.deleteRecursively()
         editId = null
         editTitle = ""
         editBody = ""
         screen = Screen.Locked
         lockCount++
     }
+
+    var shareDir: java.io.File? = null
 
     fun opened() {
         notes.clear()
@@ -148,6 +157,8 @@ class MainActivity : FragmentActivity() {
         val v = Session.vault ?: Vault(applicationContext).also { Session.vault = it }
         if (!v.exists) Session.screen = Screen.Setup
         else if (!v.unlocked) Session.screen = Screen.Locked
+        Session.shareDir = java.io.File(cacheDir, "share")
+        if (savedInstanceState == null) takeFile(intent)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF7FB4FF), background = Color(0xFF111418), surface = Color(0xFF111418))) {
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -155,6 +166,21 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeFile(intent)
+    }
+
+    /** A .snote / .snb file tapped in Files or Drive, or shared to the app. Read now, opened after unlock. */
+    private fun takeFile(intent: Intent?) {
+        val uri: Uri? = when (intent?.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+            else -> null
+        }
+        if (uri != null) Session.pendingFile = readSmall(this, uri)
     }
 
     override fun onStop() {
@@ -167,6 +193,71 @@ class MainActivity : FragmentActivity() {
         super.onStart()
         Session.away = false
     }
+}
+
+/** Reads a picked file, refusing anything over 20 MB. */
+fun readSmall(ctx: Context, uri: Uri): ByteArray? = runCatching {
+    ctx.contentResolver.openInputStream(uri)!!.use { input ->
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(64 * 1024)
+        while (true) {
+            val n = input.read(buf)
+            if (n < 0) break
+            out.write(buf, 0, n)
+            require(out.size() <= 20 * 1024 * 1024) { "File too big" }
+        }
+        out.toByteArray()
+    }
+}.getOrNull()
+
+/** Hands an encrypted file to the share sheet (Google Drive, email, another app...). */
+fun shareEncrypted(ctx: Context, bytes: ByteArray, name: String) {
+    val dir = Session.shareDir ?: java.io.File(ctx.cacheDir, "share")
+    dir.deleteRecursively()
+    dir.mkdirs()
+    val f = java.io.File(dir, name)
+    f.writeBytes(bytes)
+    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+    val send = Intent(Intent.ACTION_SEND)
+        .setType("application/octet-stream")
+        .putExtra(Intent.EXTRA_STREAM, uri)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    Session.away = true
+    ctx.startActivity(Intent.createChooser(send, "Send encrypted file to…").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+/** A safe file name from a note title. */
+fun fileName(title: String, ext: String): String {
+    val base = title.replace(Regex("[^A-Za-z0-9 _-]"), "").trim().take(40).ifBlank { "note" }
+    return "$base.$ext"
+}
+
+/** Asks for a new password for one exported file (typed twice). */
+@Composable
+fun FilePasswordDialog(title: String, explain: String, onDismiss: () -> Unit, onPassword: (CharArray) -> Unit) {
+    var p1 by remember { mutableStateOf("") }
+    var p2 by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(explain, fontSize = 14.sp)
+                PasswordField(p1, { p1 = it; error = null }, "File password (8+ characters)")
+                PasswordField(p2, { p2 = it; error = null }, "Same password again")
+                error?.let { Text(it, color = Color(0xFFFF8A80)) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (p1.length < 8) error = "Use at least 8 characters."
+                else if (p1 != p2) error = "The two passwords don't match."
+                else { onPassword(p1.toCharArray()); p1 = ""; p2 = "" }
+            }) { Text("Encrypt") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -276,7 +367,13 @@ fun SetupScreen(activity: FragmentActivity) {
 }
 
 @Composable
-fun BackupPasswordDialog(title: String, onDismiss: () -> Unit, run: (CharArray) -> Int, onDone: (Int) -> Unit) {
+fun BackupPasswordDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    run: (CharArray) -> Int,
+    onDone: (Int) -> Unit,
+    prompt: String = "Enter the password the backup was made with.",
+) {
     var pw by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -286,9 +383,9 @@ fun BackupPasswordDialog(title: String, onDismiss: () -> Unit, run: (CharArray) 
         title = { Text(title) },
         text = {
             Column {
-                Text("Enter the password the backup was made with.")
+                Text(prompt)
                 Spacer(Modifier.height(8.dp))
-                PasswordField(pw, { pw = it; error = null }, "Backup password")
+                PasswordField(pw, { pw = it; error = null }, "Password")
                 error?.let { Text(it, color = Color(0xFFFF8A80)) }
             }
         },
@@ -389,6 +486,7 @@ fun ListScreen(activity: FragmentActivity) {
     var menu by remember { mutableStateOf(false) }
     var changePw by remember { mutableStateOf(false) }
     var importBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var noteFile by remember { mutableStateOf<ByteArray?>(null) }
     var bioOn by remember { mutableStateOf(v.bioBlob != null) }
     var update by remember { mutableStateOf<UpdateInfo?>(null) }
     fun say(s: String) { scope.launch { snack.showSnackbar(s) } }
@@ -402,7 +500,14 @@ fun ListScreen(activity: FragmentActivity) {
         }
     }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) importBytes = runCatching { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }.getOrNull()
+        if (uri != null) Session.pendingFile = readSmall(ctx, uri) ?: run { say("Couldn't read that file."); null }
+    }
+
+    // A file picked above, or tapped in Files/Drive: a single note or a whole backup.
+    LaunchedEffect(Session.pendingFile) {
+        val f = Session.pendingFile ?: return@LaunchedEffect
+        Session.pendingFile = null
+        if (v.isNoteFile(f)) noteFile = f else importBytes = f
     }
 
     LaunchedEffect(Unit) {
@@ -447,7 +552,14 @@ fun ListScreen(activity: FragmentActivity) {
                         DropdownMenuItem(text = { Text("Save encrypted backup") }, onClick = {
                             menu = false; Session.away = true; export.launch("safe-notes-backup.snb")
                         })
-                        DropdownMenuItem(text = { Text("Restore from backup") }, onClick = {
+                        DropdownMenuItem(text = { Text("Send encrypted backup (Drive, email…)") }, onClick = {
+                            menu = false
+                            scope.launch {
+                                val b = withContext(Dispatchers.IO) { v.exportBackup() }
+                                runCatching { shareEncrypted(ctx, b, "safe-notes-backup.snb") }.onFailure { say("Couldn't share.") }
+                            }
+                        })
+                        DropdownMenuItem(text = { Text("Open encrypted file / restore backup") }, onClick = {
                             menu = false; Session.away = true; import.launch(arrayOf("*/*"))
                         })
                     }
@@ -524,6 +636,19 @@ fun ListScreen(activity: FragmentActivity) {
         }
     }
 
+    noteFile?.let { bytes ->
+        var opened by remember { mutableStateOf<Note?>(null) }
+        BackupPasswordDialog(
+            title = "Open encrypted note",
+            prompt = "Enter the password this note file was saved with.",
+            onDismiss = { noteFile = null },
+            run = { pw -> opened = v.importNoteFile(bytes, pw); 1 },
+            onDone = {
+                noteFile = null
+                opened?.let { n -> Session.notes.add(n); say("Note \"${n.title.ifBlank { "Untitled" }}\" added.") }
+            },
+        )
+    }
     if (changePw) ChangePasswordDialog(onClose = { changePw = false; it?.let(::say) })
     importBytes?.let { bytes ->
         BackupPasswordDialog(
@@ -586,6 +711,24 @@ fun ChangePasswordDialog(onClose: (String?) -> Unit) {
 fun EditScreen() {
     val v = Session.vault!!
     var confirmDelete by remember { mutableStateOf(false) }
+    var fileAction by remember { mutableStateOf<String?>(null) } // "save" or "share"
+    var editMenu by remember { mutableStateOf(false) }
+    var readyBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        val b = readyBytes
+        readyBytes = null
+        if (uri != null && b != null) {
+            val ok = runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { it.write(b) } }.isSuccess
+            message = if (ok) "Encrypted note saved. It opens in Safe Notes with the file password." else "Couldn't save the file."
+        }
+    }
+    fun current() = Note(
+        Session.editId ?: "", Session.editTitle, Session.editBody, Session.editCreated,
+        System.currentTimeMillis(), Session.editPinned,
+    )
 
     fun close() {
         runCatching { Session.saveEditing() }
@@ -613,6 +756,11 @@ fun EditScreen() {
                         Icon(if (Session.editPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin, "Pin")
                     }
                     IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Filled.Delete, "Delete") }
+                    IconButton(onClick = { editMenu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                    DropdownMenu(expanded = editMenu, onDismissRequest = { editMenu = false }) {
+                        DropdownMenuItem(text = { Text("Save as encrypted file") }, onClick = { editMenu = false; fileAction = "save" })
+                        DropdownMenuItem(text = { Text("Send encrypted (Drive, email…)") }, onClick = { editMenu = false; fileAction = "share" })
+                    }
                 },
             )
         },
@@ -637,6 +785,37 @@ fun EditScreen() {
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )
         }
+    }
+
+    fileAction?.let { action ->
+        FilePasswordDialog(
+            title = if (action == "save") "Save as encrypted file" else "Send encrypted",
+            explain = "Pick a password for this file. It's encrypted with AES-256 and Argon2id. Anyone who gets the file needs this password and Safe Notes to read it.",
+            onDismiss = { fileAction = null },
+            onPassword = { pw ->
+                fileAction = null
+                val note = current()
+                val name = fileName(note.title, "snote")
+                scope.launch {
+                    val b = withContext(Dispatchers.Default) { v.exportNoteFile(note, pw) }
+                    pw.fill(' ')
+                    if (action == "save") {
+                        readyBytes = b
+                        Session.away = true
+                        saveFile.launch(name)
+                    } else {
+                        runCatching { shareEncrypted(ctx, b, name) }.onFailure { message = "Couldn't share." }
+                    }
+                }
+            },
+        )
+    }
+    message?.let { m ->
+        AlertDialog(
+            onDismissRequest = { message = null },
+            text = { Text(m) },
+            confirmButton = { TextButton(onClick = { message = null }) { Text("OK") } },
+        )
     }
 
     if (confirmDelete) AlertDialog(

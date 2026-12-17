@@ -13,9 +13,15 @@ An offline notes app where every note is encrypted. Unlock with your fingerprint
 - **Nothing leaves the phone:** no cloud, no Google backup. Internet is only used to check for app updates.
 - Wrong passwords get slower each time.
 
+## Encrypted note files (phone storage or cloud)
+
+In a note, ⋮ > **Save as encrypted file** saves that one note as a `.snote` file. The picker lets you put it in phone storage, Google Drive, or any other cloud app on the phone. **Send encrypted** hands the file to the share sheet instead (Drive, email, a chat...).
+
+Each file gets its own password (Argon2id + AES-256-GCM), so you can give a note to someone without giving them your Safe Notes password. To open one, tap it in Files or Drive and choose Safe Notes, or use ⋮ > **Open encrypted file** in the notes list. It's added as a new note.
+
 ## Backups
 
-⋮ > **Save encrypted backup** writes one `.snb` file (still encrypted; it opens with the password you had when you made it). **Restore from backup** merges notes back in, and on a new phone the first screen offers to restore.
+⋮ > **Save encrypted backup** writes one `.snb` file (still encrypted; it opens with the password you had when you made it). **Send encrypted backup** sends the same file to Drive, email and so on. **Open encrypted file / restore backup** merges notes back in, and on a new phone the first screen offers to restore.
 
 If you forget the password and fingerprint stops working, the notes can't be recovered by anyone.
 
