@@ -1,0 +1,661 @@
+package com.example.safenotes
+
+import android.net.Uri
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.PushPin
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.withResumed
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
+
+enum class Screen { Setup, Locked, List, Edit }
+
+/** Lives as long as the app process, so turning the phone doesn't lock it. Closing the app does. */
+object Session {
+    var vault: Vault? = null
+    var screen by mutableStateOf(Screen.Locked)
+    val notes = mutableStateListOf<Note>()
+    var lockCount by mutableStateOf(0)
+
+    // The note open in the editor.
+    var editId by mutableStateOf<String?>(null)
+    var editTitle by mutableStateOf("")
+    var editBody by mutableStateOf("")
+    var editPinned by mutableStateOf(false)
+    var editCreated = 0L
+    var dirty = false
+
+    /** True while a file picker or the installer is open, so leaving for it doesn't lock. */
+    var away = false
+
+    fun saveEditing() {
+        val v = vault ?: return
+        val id = editId ?: return
+        if (!dirty || !v.unlocked) return
+        if (editTitle.isBlank() && editBody.isBlank()) return
+        val old = notes.firstOrNull { it.id == id }
+        val n = Note(id, editTitle, editBody, editCreated, System.currentTimeMillis(), editPinned)
+        v.save(n)
+        if (old == null) notes.add(n) else notes[notes.indexOf(old)] = n
+        dirty = false
+    }
+
+    fun lock() {
+        val v = vault ?: return
+        if (!v.unlocked) return
+        runCatching { saveEditing() }
+        v.lock()
+        notes.clear()
+        editId = null
+        editTitle = ""
+        editBody = ""
+        screen = Screen.Locked
+        lockCount++
+    }
+
+    fun opened() {
+        notes.clear()
+        notes.addAll(vault!!.loadAll())
+        screen = Screen.List
+    }
+}
+
+class MainActivity : FragmentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // No screenshots, no screen recording, and a blank preview in the recent apps list.
+        window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
+        val v = Session.vault ?: Vault(applicationContext).also { Session.vault = it }
+        if (!v.exists) Session.screen = Screen.Setup
+        else if (!v.unlocked) Session.screen = Screen.Locked
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF7FB4FF), background = Color(0xFF111418), surface = Color(0xFF111418))) {
+                Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                    App(this@MainActivity)
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Leaving the app (home button, screen off, another app) locks it straight away.
+        if (!isChangingConfigurations && !Session.away) Session.lock()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Session.away = false
+    }
+}
+
+@Composable
+fun App(activity: FragmentActivity) {
+    when (Session.screen) {
+        Screen.Setup -> SetupScreen(activity)
+        Screen.Locked -> LockScreen(activity)
+        Screen.List -> ListScreen(activity)
+        Screen.Edit -> EditScreen()
+    }
+}
+
+@Composable
+fun PasswordField(value: String, onChange: (String) -> Unit, label: String) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        singleLine = true,
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+fun Centered(content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(28.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) { content() }
+}
+
+/** Offers fingerprint unlock right after the vault opens with the password. */
+fun offerFingerprint(activity: FragmentActivity, onResult: (String) -> Unit) {
+    val v = Session.vault ?: return
+    if (!Biometrics.available(activity)) {
+        onResult("No fingerprint set up on this phone. Add one in the phone's settings, then turn it on in the ⋮ menu.")
+        return
+    }
+    Biometrics.enroll(activity, v.currentKey(), onDone = { blob ->
+        v.setBioBlob(blob)
+        onResult("Fingerprint unlock is on.")
+    }, onFail = { msg -> onResult(msg ?: "Fingerprint unlock is off. Turn it on any time in the ⋮ menu.") })
+}
+
+@Composable
+fun SetupScreen(activity: FragmentActivity) {
+    var p1 by remember { mutableStateOf("") }
+    var p2 by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var restoreBytes by remember { mutableStateOf<ByteArray?>(null) }
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) restoreBytes = runCatching { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }.getOrNull()
+    }
+    Centered {
+        Icon(Icons.Filled.Lock, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(12.dp))
+        Text("Safe Notes", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "Pick a password. Every note is encrypted with it (AES-256, Argon2id). You'll mostly unlock with your fingerprint; the password is the backup way in.\n\nIf you forget the password and your fingerprint stops working, nobody can open the notes, not even me.",
+            color = Color(0xFFB8C0CC), fontSize = 14.sp,
+        )
+        Spacer(Modifier.height(20.dp))
+        PasswordField(p1, { p1 = it; error = null }, "Password (at least 8 characters)")
+        Spacer(Modifier.height(8.dp))
+        PasswordField(p2, { p2 = it; error = null }, "Same password again")
+        error?.let { Text(it, color = Color(0xFFFF8A80), modifier = Modifier.padding(top = 8.dp)) }
+        Spacer(Modifier.height(16.dp))
+        Button(
+            enabled = !busy,
+            onClick = {
+                when {
+                    p1.length < 8 -> error = "Use at least 8 characters."
+                    p1 != p2 -> error = "The two passwords don't match."
+                    else -> {
+                        busy = true
+                        scope.launch {
+                            val pw = p1.toCharArray()
+                            withContext(Dispatchers.Default) { Session.vault!!.create(pw) }
+                            pw.fill(' ')
+                            p1 = ""; p2 = ""
+                            Session.opened()
+                            offerFingerprint(activity) { }
+                        }
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text("Create my safe") }
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = { Session.away = true; pick.launch(arrayOf("*/*")) }) { Text("Restore from a backup file") }
+    }
+    restoreBytes?.let { bytes ->
+        BackupPasswordDialog(
+            title = "Restore backup",
+            onDismiss = { restoreBytes = null },
+            run = { pw -> Session.vault!!.importBackup(bytes, pw) },
+            onDone = { restoreBytes = null; Session.opened(); offerFingerprint(activity) { } },
+        )
+    }
+}
+
+@Composable
+fun BackupPasswordDialog(title: String, onDismiss: () -> Unit, run: (CharArray) -> Int, onDone: (Int) -> Unit) {
+    var pw by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(title) },
+        text = {
+            Column {
+                Text("Enter the password the backup was made with.")
+                Spacer(Modifier.height(8.dp))
+                PasswordField(pw, { pw = it; error = null }, "Backup password")
+                error?.let { Text(it, color = Color(0xFFFF8A80)) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    val chars = pw.toCharArray()
+                    val r = withContext(Dispatchers.Default) { runCatching { run(chars) } }
+                    chars.fill(' ')
+                    busy = false
+                    r.onSuccess { onDone(it) }.onFailure {
+                        error = if (it is WrongPasswordException) "Wrong password." else (it.message ?: "Couldn't read the backup.")
+                    }
+                }
+            }) { Text(if (busy) "Opening…" else "Open") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+fun LockScreen(activity: FragmentActivity) {
+    val v = Session.vault!!
+    var pw by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    var fails by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+    val hasBio = v.bioBlob != null
+
+    fun fingerprint() {
+        val blob = v.bioBlob ?: return
+        Biometrics.unlock(activity, blob, onKey = { key ->
+            v.unlockWithKey(key)
+            Session.opened()
+        }, onFail = { m -> if (m != null) msg = m }, onInvalid = {
+            v.setBioBlob(null)
+            msg = "Your fingerprints changed, so fingerprint unlock was switched off for safety. Unlock with the password once to turn it back on."
+        })
+    }
+
+    // Ask for the finger as soon as the lock screen shows.
+    // Waits until the app is actually on screen; once per lock, so cancelling doesn't loop.
+    LaunchedEffect(Session.lockCount) { if (hasBio) activity.lifecycle.withResumed { fingerprint() } }
+
+    Centered {
+        Icon(Icons.Filled.Lock, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(12.dp))
+        Text("Safe Notes is locked", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(24.dp))
+        if (v.bioBlob != null) {
+            Button(onClick = { fingerprint() }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.Fingerprint, null)
+                Spacer(Modifier.width(8.dp))
+                Text("Unlock with fingerprint")
+            }
+            Spacer(Modifier.height(20.dp))
+            Text("or", color = Color(0xFF8A94A3))
+            Spacer(Modifier.height(8.dp))
+        }
+        PasswordField(pw, { pw = it; msg = null }, "Password")
+        msg?.let { Text(it, color = Color(0xFFFF8A80), modifier = Modifier.padding(top = 8.dp)) }
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(enabled = !busy && pw.isNotEmpty(), modifier = Modifier.fillMaxWidth(), onClick = {
+            busy = true
+            scope.launch {
+                val chars = pw.toCharArray()
+                val r = withContext(Dispatchers.Default) { runCatching { v.unlock(chars) } }
+                chars.fill(' ')
+                r.onSuccess {
+                    pw = ""
+                    Session.opened()
+                    if (v.bioBlob == null && Biometrics.available(activity)) offerFingerprint(activity) { }
+                }.onFailure {
+                    fails++
+                    // Each wrong guess waits longer, on top of Argon2's own cost.
+                    delay(minOf(30_000L, 1000L shl minOf(fails, 5)))
+                    msg = if (it is WrongPasswordException) "Wrong password." else (it.message ?: "Couldn't unlock.")
+                }
+                busy = false
+            }
+        }) { if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Text("Unlock with password") }
+    }
+}
+
+private val dateFmt: DateFormat = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ListScreen(activity: FragmentActivity) {
+    val v = Session.vault!!
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val snack = remember { SnackbarHostState() }
+    var query by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var menu by remember { mutableStateOf(false) }
+    var changePw by remember { mutableStateOf(false) }
+    var importBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var bioOn by remember { mutableStateOf(v.bioBlob != null) }
+    var update by remember { mutableStateOf<UpdateInfo?>(null) }
+    fun say(s: String) { scope.launch { snack.showSnackbar(s) } }
+
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        if (uri != null) scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { it.write(v.exportBackup()) } }
+            }
+            say(if (r.isSuccess) "Backup saved. It's still encrypted with your password." else "Couldn't save the backup.")
+        }
+    }
+    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) importBytes = runCatching { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }.getOrNull()
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { Updater.check() }.onSuccess { if (it.versionCode > BuildConfig.VERSION_CODE) update = it }
+    }
+
+    val shown = Session.notes
+        .filter { query.isBlank() || it.title.contains(query, true) || it.body.contains(query, true) }
+        .sortedWith(compareByDescending<Note> { it.pinned }.thenByDescending { it.updated })
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snack) },
+        topBar = {
+            TopAppBar(
+                title = {
+                    if (searching) {
+                        TextField(
+                            value = query, onValueChange = { query = it }, singleLine = true,
+                            placeholder = { Text("Search notes") },
+                            colors = TextFieldDefaults.colors(unfocusedContainerColor = Color.Transparent, focusedContainerColor = Color.Transparent),
+                        )
+                    } else Text("Safe Notes")
+                },
+                actions = {
+                    IconButton(onClick = { searching = !searching; if (!searching) query = "" }) { Icon(Icons.Filled.Search, "Search") }
+                    IconButton(onClick = { Session.lock() }) { Icon(Icons.Filled.Lock, "Lock now") }
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                        DropdownMenuItem(
+                            text = { Text("Fingerprint unlock") },
+                            trailingIcon = { Switch(checked = bioOn, onCheckedChange = null) },
+                            onClick = {
+                                menu = false
+                                if (bioOn) {
+                                    v.setBioBlob(null); Biometrics.remove(); bioOn = false
+                                    say("Fingerprint unlock is off.")
+                                } else offerFingerprint(activity) { m -> bioOn = v.bioBlob != null; say(m) }
+                            },
+                        )
+                        DropdownMenuItem(text = { Text("Change password") }, onClick = { menu = false; changePw = true })
+                        DropdownMenuItem(text = { Text("Save encrypted backup") }, onClick = {
+                            menu = false; Session.away = true; export.launch("safe-notes-backup.snb")
+                        })
+                        DropdownMenuItem(text = { Text("Restore from backup") }, onClick = {
+                            menu = false; Session.away = true; import.launch(arrayOf("*/*"))
+                        })
+                    }
+                },
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(onClick = {
+                Session.editId = v.newId()
+                Session.editTitle = ""
+                Session.editBody = ""
+                Session.editPinned = false
+                Session.editCreated = System.currentTimeMillis()
+                Session.dirty = false
+                Session.screen = Screen.Edit
+            }) { Icon(Icons.Filled.Add, "New note") }
+        },
+    ) { pad ->
+        LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
+            update?.let { u ->
+                item {
+                    Card(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("Update ${u.versionName} is ready", Modifier.weight(1f))
+                            TextButton(onClick = {
+                                update = null
+                                say("Downloading update…")
+                                scope.launch {
+                                    val r = runCatching { Updater.download(ctx, u) {} }
+                                    r.onSuccess { f -> Session.away = true; if (!Updater.install(ctx, f)) { Session.away = false; say("Couldn't open the installer.") } }
+                                        .onFailure { say("Update failed: ${it.message}") }
+                                }
+                            }) { Text("Install") }
+                        }
+                    }
+                }
+            }
+            if (shown.isEmpty()) item {
+                Text(
+                    if (query.isBlank()) "No notes yet. Tap + to write one." else "Nothing matches.",
+                    color = Color(0xFF8A94A3), modifier = Modifier.padding(24.dp),
+                )
+            }
+            items(shown, key = { it.id }) { n ->
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF1B2028)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).clickable {
+                        Session.editId = n.id
+                        Session.editTitle = n.title
+                        Session.editBody = n.body
+                        Session.editPinned = n.pinned
+                        Session.editCreated = n.created
+                        Session.dirty = false
+                        Session.screen = Screen.Edit
+                    },
+                ) {
+                    Column(Modifier.padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                n.title.ifBlank { n.body.lineSequence().firstOrNull().orEmpty().ifBlank { "Untitled" } },
+                                fontWeight = FontWeight.SemiBold, fontSize = 17.sp, maxLines = 1,
+                                overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                            )
+                            if (n.pinned) Icon(Icons.Filled.PushPin, "Pinned", Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                        }
+                        if (n.body.isNotBlank()) {
+                            Text(n.body, color = Color(0xFFB8C0CC), maxLines = 3, overflow = TextOverflow.Ellipsis, fontSize = 14.sp)
+                        }
+                        Text(dateFmt.format(Date(n.updated)), color = Color(0xFF6E7785), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    if (changePw) ChangePasswordDialog(onClose = { changePw = false; it?.let(::say) })
+    importBytes?.let { bytes ->
+        BackupPasswordDialog(
+            title = "Restore backup",
+            onDismiss = { importBytes = null },
+            run = { pw -> v.importBackup(bytes, pw) },
+            onDone = { n ->
+                importBytes = null
+                Session.notes.clear(); Session.notes.addAll(v.loadAll())
+                say(if (n == 0) "Nothing new in that backup." else "$n notes restored.")
+            },
+        )
+    }
+}
+
+@Composable
+fun ChangePasswordDialog(onClose: (String?) -> Unit) {
+    val v = Session.vault!!
+    var old by remember { mutableStateOf("") }
+    var p1 by remember { mutableStateOf("") }
+    var p2 by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    AlertDialog(
+        onDismissRequest = { if (!busy) onClose(null) },
+        title = { Text("Change password") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PasswordField(old, { old = it; error = null }, "Current password")
+                PasswordField(p1, { p1 = it; error = null }, "New password (8+ characters)")
+                PasswordField(p2, { p2 = it; error = null }, "New password again")
+                error?.let { Text(it, color = Color(0xFFFF8A80)) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = {
+                if (p1.length < 8) error = "Use at least 8 characters."
+                else if (p1 != p2) error = "The new passwords don't match."
+                else scope.launch {
+                    busy = true
+                    val o = old.toCharArray()
+                    val n = p1.toCharArray()
+                    val ok = withContext(Dispatchers.Default) {
+                        if (v.checkPassword(o)) { v.changePassword(n); true } else false
+                    }
+                    o.fill(' '); n.fill(' ')
+                    busy = false
+                    if (ok) onClose("Password changed. Old backups still open with the old password.")
+                    else error = "The current password is wrong."
+                }
+            }) { Text(if (busy) "Saving…" else "Change") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = { onClose(null) }) { Text("Cancel") } },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun EditScreen() {
+    val v = Session.vault!!
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    fun close() {
+        runCatching { Session.saveEditing() }
+        Session.editId = null
+        Session.screen = Screen.List
+    }
+    BackHandler { close() }
+
+    // Saves a moment after you stop typing.
+    LaunchedEffect(Session.editTitle, Session.editBody, Session.editPinned) {
+        if (Session.dirty) {
+            delay(800)
+            runCatching { Session.saveEditing() }
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+            TopAppBar(
+                title = {},
+                navigationIcon = { IconButton(onClick = { close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                actions = {
+                    IconButton(onClick = { Session.editPinned = !Session.editPinned; Session.dirty = true }) {
+                        Icon(if (Session.editPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin, "Pin")
+                    }
+                    IconButton(onClick = { confirmDelete = true }) { Icon(Icons.Filled.Delete, "Delete") }
+                },
+            )
+        },
+    ) { pad ->
+        val clear = TextFieldDefaults.colors(
+            unfocusedContainerColor = Color.Transparent, focusedContainerColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent, focusedIndicatorColor = Color.Transparent,
+        )
+        Column(Modifier.padding(pad).fillMaxSize().imePadding()) {
+            TextField(
+                value = Session.editTitle,
+                onValueChange = { Session.editTitle = it; Session.dirty = true },
+                placeholder = { Text("Title", fontSize = 22.sp) },
+                textStyle = MaterialTheme.typography.titleLarge,
+                singleLine = true, colors = clear, modifier = Modifier.fillMaxWidth(),
+            )
+            TextField(
+                value = Session.editBody,
+                onValueChange = { Session.editBody = it; Session.dirty = true },
+                placeholder = { Text("Write your note…") },
+                colors = clear,
+                modifier = Modifier.fillMaxWidth().weight(1f),
+            )
+        }
+    }
+
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("Delete this note?") },
+        text = { Text("It's erased from the phone and can't be brought back.") },
+        confirmButton = {
+            TextButton(onClick = {
+                val id = Session.editId
+                if (id != null) {
+                    v.delete(id)
+                    Session.notes.removeAll { it.id == id }
+                }
+                Session.dirty = false
+                Session.editId = null
+                confirmDelete = false
+                Session.screen = Screen.List
+            }) { Text("Delete") }
+        },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+    )
+}

@@ -58,7 +58,7 @@ jobs:
           NAME="1.0.$GITHUB_RUN_NUMBER"
           echo "APP_CODE=$CODE" >> "$GITHUB_ENV"
           echo "APP_NAME=$NAME" >> "$GITHUB_ENV"
-          gradle :photos:assembleRelease :dashcam:assembleRelease :approw:assembleRelease :roadtrace:assembleRelease :tournee:assembleRelease --no-daemon --stacktrace -PappVersionCode=$CODE -PappVersionName=$NAME
+          gradle :photos:assembleRelease :dashcam:assembleRelease :approw:assembleRelease :roadtrace:assembleRelease :tournee:assembleRelease :safenotes:assembleRelease --no-daemon --stacktrace -PappVersionCode=$CODE -PappVersionName=$NAME
 
       - name: Publish the release the app updates from
         env:
@@ -71,9 +71,10 @@ jobs:
           cp approw/build/outputs/apk/release/approw-release.apk AppRow.apk
           cp roadtrace/build/outputs/apk/release/roadtrace-release.apk RoadTrace.apk
           cp tournee/build/outputs/apk/release/tournee-release.apk Tournee.apk
+          cp safenotes/build/outputs/apk/release/safenotes-release.apk SafeNotes.apk
           TAG="v$APP_NAME"
           # Each app reads its own version file from the newest release; an app only gets a new
           # version (and its own notes) when its folder changed.
           ALL_APPS="${{ inputs.all_apps }}" python3 .github/scripts/versions.py
-          cat version.json dashcam-version.json approw-version.json roadtrace-version.json tournee-version.json
-          gh release create "$TAG" Photos.apk version.json Dashcam.apk dashcam-version.json AppRow.apk approw-version.json RoadTrace.apk roadtrace-version.json Tournee.apk tournee-version.json --title "Apps $APP_NAME" --notes "${NOTES:-New build}" --target "$GITHUB_SHA" --latest
+          cat version.json dashcam-version.json approw-version.json roadtrace-version.json tournee-version.json safenotes-version.json
+          gh release create "$TAG" Photos.apk version.json Dashcam.apk dashcam-version.json AppRow.apk approw-version.json RoadTrace.apk roadtrace-version.json Tournee.apk tournee-version.json SafeNotes.apk safenotes-version.json --title "Apps $APP_NAME" --notes "${NOTES:-New build}" --target "$GITHUB_SHA" --latest
