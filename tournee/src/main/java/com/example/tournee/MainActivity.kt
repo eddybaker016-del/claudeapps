@@ -78,6 +78,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -215,7 +216,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
     // A tour file: opened from the app, or tapped in the chat / Downloads and opened with Tournée.
     LaunchedEffect(imported.value) {
         val uri = imported.value ?: return@LaunchedEffect
-        imported.value = null
+        // Cleared only once the file is read: clearing it first restarts this effect and cancels the read.
         try {
             val text = withContext(Dispatchers.IO) {
                 ctx.contentResolver.openInputStream(uri)?.use { it.bufferedReader().readText() } ?: error("Fichier illisible")
@@ -223,9 +224,12 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
             val t = TourParser.parse(text)
             use("fichier:${t.id}", text, t)
             status = "${t.title} ouverte."
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             status = "Ce fichier n'est pas une tournée (${e.message})."
         }
+        imported.value = null
     }
 
     val t = tour
@@ -275,6 +279,8 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
             val min = (r.seconds % 3600) / 60
             "Trajet camion : ${r.meters / 1000} km · ${if (h > 0) "$h h " else ""}$min min de route" +
                 if (truck.isEmpty) " (ajoutez les mesures du camion dans les réglages)" else ""
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             e.message ?: "Trajet camion indisponible."
         }
