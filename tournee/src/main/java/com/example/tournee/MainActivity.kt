@@ -381,46 +381,26 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
                 }
             }
 
-            // One client at a time: the card, then previous / next.
+            // One client at a time, kept small so the map gets the screen.
             if (current == null) {
                 Text("Aucun arrêt ce jour-là.", color = GREY, modifier = Modifier.padding(14.dp))
             } else {
                 StopCard(
                     current,
+                    pos = pos,
+                    count = dayStops.size,
                     doneAt = done[current.n],
-                    onShow = { if (current.hasPlace) holder.flyTo(current.lat!!, current.lon!!) },
+                    onPrev = { dayStops.getOrNull(pos - 1)?.let { go(it) } },
+                    onNext = { dayStops.getOrNull(pos + 1)?.let { go(it) } },
                     onDone = {
                         done = Store.setDone(ctx, t.id, current.n, if (current.n in done) null else System.currentTimeMillis())
                     },
                 )
-                val blockLeft = dayStops.filter { it.block == current.block && it.n !in done }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedButton(
-                        onClick = { dayStops.getOrNull(pos - 1)?.let { go(it) } },
-                        enabled = pos > 0,
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                    ) { Text("←", fontSize = 18.sp) }
-                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("${pos + 1} / ${dayStops.size}", fontSize = 13.sp, color = GREY)
-                        if (blockLeft.isNotEmpty()) {
-                            TextButton(onClick = { Handoff.googleBlock(ctx, blockLeft) }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
-                                Text("Itinéraire du bloc · ${blockLeft.size}", fontSize = 12.5.sp)
-                            }
-                        } else {
-                            Text("Bloc terminé", fontSize = 12.5.sp, color = GREEN, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { dayStops.getOrNull(pos + 1)?.let { go(it) } },
-                        enabled = pos < dayStops.size - 1,
-                        contentPadding = PaddingValues(horizontal = 14.dp),
-                    ) { Text("→", fontSize = 18.sp) }
-                }
             }
 
             // The day's map underneath, filling the rest of the screen.
             Box(
-                Modifier.fillMaxWidth().weight(1f).padding(start = 10.dp, end = 10.dp, top = 6.dp)
+                Modifier.fillMaxWidth().weight(1f).padding(start = 10.dp, end = 10.dp, top = 2.dp)
                     .clip(RoundedCornerShape(14.dp)).border(1.dp, LINE, RoundedCornerShape(14.dp)),
             ) {
                 AndroidView(factory = { holder.map }, modifier = Modifier.fillMaxSize())
@@ -490,86 +470,61 @@ private fun Legend(c: Color, label: String) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+/** The client card: stop and client n°, time block, ← →, Livré, TomTom GO and Google Maps. Nothing else. */
 @Composable
-private fun StopCard(s: Stop, doneAt: Long?, onShow: () -> Unit, onDone: () -> Unit) {
+private fun StopCard(
+    s: Stop,
+    pos: Int,
+    count: Int,
+    doneAt: Long?,
+    onPrev: () -> Unit,
+    onNext: () -> Unit,
+    onDone: () -> Unit,
+) {
     val ctx = LocalContext.current
     val isDone = doneAt != null
-    val shape = RoundedCornerShape(13.dp)
+    val shape = RoundedCornerShape(12.dp)
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(shape)
             .background(if (isDone) GREEN_SOFT else Color.White)
             .border(1.dp, if (isDone) GREEN else LINE, shape)
-            .padding(11.dp),
+            .padding(horizontal = 6.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onPrev, enabled = pos > 0, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(40.dp)) {
+                Text("←", fontSize = 20.sp)
+            }
             Box(
-                Modifier.size(30.dp).clip(CircleShape).background(if (isDone) GREEN else blockColor(s.block)),
+                Modifier.size(28.dp).clip(CircleShape).background(if (isDone) GREEN else blockColor(s.block)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(if (isDone) "✓" else s.n.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(if (isDone) "✓" else s.n.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text("Client ${s.client}", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = if (isDone) GREEN else Color(0xFF15171A))
-                val qty = listOfNotNull(s.s?.let { "S $it" }, s.e?.let { "E $it" }).joinToString(" · ")
                 Text(
-                    "Arrêt ${s.n} · ${blockLabel(s.block)}" + (if (qty.isNotEmpty()) " · $qty" else "") +
-                        (doneAt?.let { " · livré à " + SimpleDateFormat("HH:mm", Locale.CANADA_FRENCH).format(Date(it)) } ?: ""),
-                    fontSize = 12.5.sp, color = GREY,
+                    blockLabel(s.block) + "  ·  ${pos + 1} / $count" +
+                        (doneAt?.let { "  ·  livré " + SimpleDateFormat("HH:mm", Locale.CANADA_FRENCH).format(Date(it)) } ?: ""),
+                    fontSize = 12.sp, color = GREY, maxLines = 1,
                 )
             }
-        }
-        // Address: tap shows it on the map, long-press copies it.
-        Column(
-            Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(10.dp))
-                .background(Color(0xFFFAFBF9)).border(1.dp, LINE, RoundedCornerShape(10.dp))
-                .combinedClickable(onClick = onShow, onLongClick = { Handoff.copy(ctx, s.fullAddress) })
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-        ) {
-            if (s.street != null) {
-                Text(s.street, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    s.city.orEmpty() + (if (s.approx) " · position approximative" else "") + "  ·  appui long : copier",
-                    fontSize = 12.sp, color = GREY, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            } else {
-                Text("Adresse non disponible" + (s.city?.let { " · $it" } ?: ""), fontSize = 14.sp, color = AMBER)
+            TextButton(onClick = onNext, enabled = pos < count - 1, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(40.dp)) {
+                Text("→", fontSize = 20.sp)
             }
         }
-        s.note?.let {
-            Text(
-                "Consignes  $it", fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFF6F7F4)).padding(8.dp),
-            )
-        }
-        s.check?.let { c ->
-            // Things to check: short by default so the map stays on screen; tap to read it all.
-            var open by remember(s.n) { mutableStateOf(false) }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(8.dp)).background(AMBER_SOFT)
-                    .clickable { open = !open }.padding(8.dp),
-            ) {
-                Icon(Icons.Default.Warning, null, tint = AMBER, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    c.split(" | ").joinToString("\n"), fontSize = 12.5.sp, color = AMBER,
-                    maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 9.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp, start = 4.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(
                 onClick = onDone,
-                modifier = Modifier.weight(1.2f),
+                modifier = Modifier.weight(1f).height(40.dp),
                 colors = if (isDone) ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = GREY)
                 else ButtonDefaults.buttonColors(containerColor = GREEN),
-                contentPadding = PaddingValues(horizontal = 6.dp),
-            ) { Text(if (isDone) "Annuler" else "Livré", fontWeight = FontWeight.Bold) }
-            OutlinedButton(onClick = { Handoff.tomtom(ctx, s) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
-                Text("TomTom", fontSize = 13.sp)
+                contentPadding = PaddingValues(horizontal = 4.dp),
+            ) { Text(if (isDone) "Annuler" else "Livré", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+            OutlinedButton(onClick = { Handoff.tomtom(ctx, s) }, modifier = Modifier.weight(1f).height(40.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
+                Text("TomTom GO", fontSize = 13.sp)
             }
-            OutlinedButton(onClick = { Handoff.google(ctx, s) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 4.dp)) {
+            OutlinedButton(onClick = { Handoff.google(ctx, s) }, modifier = Modifier.weight(1f).height(40.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
                 Text("Google", fontSize = 13.sp)
             }
         }
