@@ -114,6 +114,8 @@ internal fun unb64(s: String): ByteArray = Base64.decode(s, Base64.NO_WRAP)
  *   vault/notes/<id>.note   one encrypted file per note
  * Nothing readable is ever written to disk.
  */
+const val NOTE_FILE_AAD = "safenotes-note-file-v1"
+
 class Vault(ctx: Context) {
     private val dir = File(ctx.filesDir, "vault")
     private val notesDir = File(dir, "notes")
@@ -236,6 +238,48 @@ class Vault(ctx: Context) {
     }
 
     fun newId(): String = UUID.randomUUID().toString()
+
+    // ---- single-note files (.snote): one note, locked with a password you pick for that file ----
+
+    /**
+     * Makes a stand-alone encrypted file of one note, to keep on the phone, in Google Drive or
+     * anywhere else. It has its own Argon2id salt and AES-256-GCM encryption, so it opens with
+     * the file password on any phone that has Safe Notes.
+     */
+    fun exportNoteFile(n: Note, filePassword: CharArray): ByteArray {
+        val kdf = KdfParams.fresh()
+        val k = Crypto.deriveKey(filePassword, kdf)
+        val data = Crypto.seal(k, encode(n), NOTE_FILE_AAD)
+        k.fill(0)
+        return JSONObject()
+            .put("type", "safenotes-note").put("v", 1)
+            .put("kdf", kdf.toJson()).put("data", b64(data))
+            .toString().toByteArray()
+    }
+
+    /** True if [bytes] look like a single-note file rather than a full backup. */
+    fun isNoteFile(bytes: ByteArray): Boolean =
+        runCatching { JSONObject(String(bytes)).optString("type") == "safenotes-note" }.getOrDefault(false)
+
+    /** Opens a .snote file with its password and adds it as a new note. Returns the note. */
+    fun importNoteFile(bytes: ByteArray, filePassword: CharArray): Note {
+        val j = JSONObject(String(bytes))
+        require(j.optString("type") == "safenotes-note") { "That isn't a Safe Notes note file" }
+        val kdf = KdfParams.fromJson(j.getJSONObject("kdf"))
+        val k = Crypto.deriveKey(filePassword, kdf)
+        val plain = try {
+            Crypto.open(k, unb64(j.getString("data")), NOTE_FILE_AAD)
+        } catch (e: javax.crypto.AEADBadTagException) {
+            throw WrongPasswordException()
+        } finally {
+            k.fill(0)
+        }
+        val now = System.currentTimeMillis()
+        // Always a new note (new id), so opening the same file twice never overwrites anything.
+        val n = decode(newId(), plain).copy(updated = now)
+        save(n)
+        return n
+    }
 
     // ---- backup: the same encrypted files bundled into one file. Still locked by the password. ----
 
