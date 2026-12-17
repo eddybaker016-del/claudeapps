@@ -232,34 +232,6 @@ fun fileName(title: String, ext: String): String {
     return "$base.$ext"
 }
 
-/** Asks for a new password for one exported file (typed twice). */
-@Composable
-fun FilePasswordDialog(title: String, explain: String, onDismiss: () -> Unit, onPassword: (CharArray) -> Unit) {
-    var p1 by remember { mutableStateOf("") }
-    var p2 by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf<String?>(null) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(explain, fontSize = 14.sp)
-                PasswordField(p1, { p1 = it; error = null }, "File password (8+ characters)")
-                PasswordField(p2, { p2 = it; error = null }, "Same password again")
-                error?.let { Text(it, color = Color(0xFFFF8A80)) }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                if (p1.length < 8) error = "Use at least 8 characters."
-                else if (p1 != p2) error = "The two passwords don't match."
-                else { onPassword(p1.toCharArray()); p1 = ""; p2 = "" }
-            }) { Text("Encrypt") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
-}
-
 @Composable
 fun App(activity: FragmentActivity) {
     when (Session.screen) {
@@ -372,7 +344,7 @@ fun BackupPasswordDialog(
     onDismiss: () -> Unit,
     run: (CharArray) -> Int,
     onDone: (Int) -> Unit,
-    prompt: String = "Enter the password the backup was made with.",
+    prompt: String = "Enter your Safe Notes password (the one you had when this file was saved).",
 ) {
     var pw by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -491,16 +463,12 @@ fun ListScreen(activity: FragmentActivity) {
     var update by remember { mutableStateOf<UpdateInfo?>(null) }
     fun say(s: String) { scope.launch { snack.showSnackbar(s) } }
 
-    var backupAction by remember { mutableStateOf<String?>(null) } // "save" or "share"
-    var backupBytes by remember { mutableStateOf<ByteArray?>(null) }
     val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
-        val b = backupBytes
-        backupBytes = null
-        if (uri != null && b != null) scope.launch {
+        if (uri != null) scope.launch {
             val r = withContext(Dispatchers.IO) {
-                runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { it.write(b) } }
+                runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { it.write(v.exportBackup()) } }
             }
-            say(if (r.isSuccess) "All notes saved in one encrypted file." else "Couldn't save the file.")
+            say(if (r.isSuccess) "All notes saved in one file, encrypted with your app password." else "Couldn't save the file.")
         }
     }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -554,10 +522,14 @@ fun ListScreen(activity: FragmentActivity) {
                         )
                         DropdownMenuItem(text = { Text("Change password") }, onClick = { menu = false; changePw = true })
                         DropdownMenuItem(text = { Text("Save all notes to encrypted file") }, onClick = {
-                            menu = false; backupAction = "save"
+                            menu = false; Session.away = true; export.launch("safe-notes.snb")
                         })
                         DropdownMenuItem(text = { Text("Send all notes encrypted (Drive, email…)") }, onClick = {
-                            menu = false; backupAction = "share"
+                            menu = false
+                            scope.launch {
+                                val b = withContext(Dispatchers.IO) { v.exportBackup() }
+                                runCatching { shareEncrypted(ctx, b, "safe-notes.snb") }.onFailure { say("Couldn't share.") }
+                            }
                         })
                         DropdownMenuItem(text = { Text("Restore from encrypted file") }, onClick = {
                             menu = false; Session.away = true; import.launch(arrayOf("*/*"))
@@ -636,28 +608,6 @@ fun ListScreen(activity: FragmentActivity) {
         }
     }
 
-    backupAction?.let { action ->
-        FilePasswordDialog(
-            title = if (action == "save") "Save all notes" else "Send all notes",
-            explain = "Choose a password for this file. All ${Session.notes.size} notes go into one file encrypted with AES-256 and Argon2id. You'll need this password to restore it.",
-            onDismiss = { backupAction = null },
-            onPassword = { pw ->
-                backupAction = null
-                say("Encrypting…")
-                scope.launch {
-                    val b = withContext(Dispatchers.Default) { runCatching { v.exportBackup(pw) } }
-                    pw.fill(' ')
-                    b.onSuccess { bytes ->
-                        if (action == "save") {
-                            backupBytes = bytes
-                            Session.away = true
-                            export.launch("safe-notes.snb")
-                        } else runCatching { shareEncrypted(ctx, bytes, "safe-notes.snb") }.onFailure { say("Couldn't share.") }
-                    }.onFailure { say("Couldn't make the file: ${it.message}") }
-                }
-            },
-        )
-    }
     noteFile?.let { bytes ->
         var opened by remember { mutableStateOf<Note?>(null) }
         BackupPasswordDialog(

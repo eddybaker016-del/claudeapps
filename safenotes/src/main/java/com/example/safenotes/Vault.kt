@@ -268,24 +268,19 @@ class Vault(ctx: Context) {
     // ---- backup: the same encrypted files bundled into one file. Still locked by the password. ----
 
     /**
-     * All notes in one file, locked with a password you choose for that file (it can be the same
-     * as the app password or a different one). A fresh random key encrypts the notes; the file
-     * password, through Argon2id, encrypts that key. Same layout the restore step reads.
+     * All notes in one file, locked with the app password (no extra password to remember).
+     * The notes stay exactly as encrypted on the phone, bundled with the password-wrapped key.
+     * The fingerprint copy is never included, so the file only opens with the password.
      */
-    fun exportBackup(filePassword: CharArray): ByteArray {
-        val backupKey = Crypto.random(32)
-        val kdf = KdfParams.fresh()
-        val kek = Crypto.deriveKey(filePassword, kdf)
-        val wrapped = Crypto.seal(kek, backupKey, Crypto.WRAP_AAD)
-        kek.fill(0)
+    fun exportBackup(): ByteArray {
+        val h = header()
         val notes = JSONArray()
-        for (n in loadAll()) {
-            notes.put(JSONObject().put("id", n.id).put("data", b64(Crypto.seal(backupKey, encode(n), aad(n.id)))))
+        notesDir.listFiles { f -> f.name.endsWith(".note") }.orEmpty().forEach { f ->
+            notes.put(JSONObject().put("id", f.name.removeSuffix(".note")).put("data", b64(f.readBytes())))
         }
-        backupKey.fill(0)
         return JSONObject()
-            .put("type", "safenotes-backup").put("v", 2)
-            .put("kdf", kdf.toJson()).put("wrapped", b64(wrapped))
+            .put("type", "safenotes-backup").put("v", 1)
+            .put("kdf", h.getJSONObject("kdf")).put("wrapped", h.getString("wrapped"))
             .put("notes", notes)
             .toString().toByteArray()
     }
