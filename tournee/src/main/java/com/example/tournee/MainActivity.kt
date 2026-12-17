@@ -41,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -204,6 +205,37 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
         selected = null
     }
 
+    fun install(u: UpdateInfo) {
+        update = null
+        scope.launch {
+            status = "Téléchargement de la mise à jour…"
+            status = try {
+                val f = Updater.download(ctx, u) {}
+                if (Updater.install(ctx, f)) "Mise à jour ${u.versionName} : suivez l'installateur." else "Impossible d'ouvrir l'installateur."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Mise à jour impossible : ${e.message}"
+            }
+        }
+    }
+
+    /** The update button: checks now, and installs straight away if there's a newer version. */
+    fun checkUpdate() {
+        scope.launch {
+            status = "Recherche de mise à jour…"
+            try {
+                val u = Updater.check()
+                if (u.versionCode > BuildConfig.VERSION_CODE) install(u)
+                else status = "L'app est à jour (version ${BuildConfig.VERSION_NAME})."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                status = "Impossible de vérifier les mises à jour (${e.message})."
+            }
+        }
+    }
+
     // First open: look for an app update.
     LaunchedEffect(Unit) {
         try {
@@ -303,6 +335,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
                         Text("${t.dates} · $nd / ${t.stops.size} livrées", fontSize = 12.sp, color = GREY)
                     }
                 }
+                IconButton(onClick = { checkUpdate() }) { Icon(Icons.Default.SystemUpdate, "Mettre à jour l'app") }
                 IconButton(onClick = onOpenFile) { Icon(Icons.Default.FolderOpen, "Ouvrir une tournée") }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
@@ -311,6 +344,11 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
                             text = { Text("Ouvrir une tournée") },
                             leadingIcon = { Icon(Icons.Default.FolderOpen, null) },
                             onClick = { menu = false; onOpenFile() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Mettre à jour l'app") },
+                            leadingIcon = { Icon(Icons.Default.SystemUpdate, null) },
+                            onClick = { menu = false; checkUpdate() },
                         )
                         DropdownMenuItem(
                             text = { Text("Réglages") },
@@ -330,18 +368,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
             }
 
             update?.let { u ->
-                Banner("Nouvelle version ${u.versionName} disponible.", "Installer") {
-                    update = null
-                    scope.launch {
-                        status = "Téléchargement de la mise à jour…"
-                        status = try {
-                            val f = Updater.download(ctx, u) {}
-                            if (Updater.install(ctx, f)) null else "Impossible d'ouvrir l'installateur."
-                        } catch (e: Exception) {
-                            "Mise à jour impossible : ${e.message}"
-                        }
-                    }
-                }
+                Banner("Nouvelle version ${u.versionName} disponible.", "Installer") { install(u) }
             }
             status?.let { Banner(it, "OK") { status = null } }
 
