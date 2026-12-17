@@ -239,23 +239,7 @@ class Vault(ctx: Context) {
 
     fun newId(): String = UUID.randomUUID().toString()
 
-    // ---- single-note files (.snote): one note, locked with a password you pick for that file ----
-
-    /**
-     * Makes a stand-alone encrypted file of one note, to keep on the phone, in Google Drive or
-     * anywhere else. It has its own Argon2id salt and AES-256-GCM encryption, so it opens with
-     * the file password on any phone that has Safe Notes.
-     */
-    fun exportNoteFile(n: Note, filePassword: CharArray): ByteArray {
-        val kdf = KdfParams.fresh()
-        val k = Crypto.deriveKey(filePassword, kdf)
-        val data = Crypto.seal(k, encode(n), NOTE_FILE_AAD)
-        k.fill(0)
-        return JSONObject()
-            .put("type", "safenotes-note").put("v", 1)
-            .put("kdf", kdf.toJson()).put("data", b64(data))
-            .toString().toByteArray()
-    }
+    // ---- single-note files (.snote) from the short-lived per-note export: still open them ----
 
     /** True if [bytes] look like a single-note file rather than a full backup. */
     fun isNoteFile(bytes: ByteArray): Boolean =
@@ -283,15 +267,25 @@ class Vault(ctx: Context) {
 
     // ---- backup: the same encrypted files bundled into one file. Still locked by the password. ----
 
-    fun exportBackup(): ByteArray {
-        val h = header()
+    /**
+     * All notes in one file, locked with a password you choose for that file (it can be the same
+     * as the app password or a different one). A fresh random key encrypts the notes; the file
+     * password, through Argon2id, encrypts that key. Same layout the restore step reads.
+     */
+    fun exportBackup(filePassword: CharArray): ByteArray {
+        val backupKey = Crypto.random(32)
+        val kdf = KdfParams.fresh()
+        val kek = Crypto.deriveKey(filePassword, kdf)
+        val wrapped = Crypto.seal(kek, backupKey, Crypto.WRAP_AAD)
+        kek.fill(0)
         val notes = JSONArray()
-        notesDir.listFiles { f -> f.name.endsWith(".note") }.orEmpty().forEach { f ->
-            notes.put(JSONObject().put("id", f.name.removeSuffix(".note")).put("data", b64(f.readBytes())))
+        for (n in loadAll()) {
+            notes.put(JSONObject().put("id", n.id).put("data", b64(Crypto.seal(backupKey, encode(n), aad(n.id)))))
         }
+        backupKey.fill(0)
         return JSONObject()
-            .put("type", "safenotes-backup").put("v", 1)
-            .put("kdf", h.getJSONObject("kdf")).put("wrapped", h.getString("wrapped"))
+            .put("type", "safenotes-backup").put("v", 2)
+            .put("kdf", kdf.toJson()).put("wrapped", b64(wrapped))
             .put("notes", notes)
             .toString().toByteArray()
     }
