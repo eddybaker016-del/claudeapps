@@ -4,8 +4,8 @@ Eddy's L'Épicier delivery tours on a map. It installs as its own app.
 
 - **Tours come as a file**: Claude sends each tournée as a small file in the chat (`tournee-<n°>.json`: stop n°, client n°, address, time block, coordinates, S/E, notes; never client names). Tap it and open it with Tournée, or use the folder button in the app. No account, no token, and nothing is stored online.
 - **One screen, no scrolling**: pick the day at the top, then one client at a time (← → for the previous / next stop, or tap a pin), and the day's map underneath. The stop in the card is the big pin with a dark ring. Pins: blue 8–13, orange 13–17, purple 17–21, green once delivered.
-- **The card**: client n°, stop n°, time block, S/E, address (tap to zoom the map on it, long-press to copy it), notes, and things to check in amber (tap to read them in full). Livré stamps the time and turns it green (Annuler undoes it). "Itinéraire du bloc" sends every stop left in that block to Google Maps.
-- **Driving**: TomTom sends the stop to TomTom GO (or asks which app if it isn't installed), Google sends it to Google Maps. "Itinéraire du bloc" sends every stop left in that block to Google Maps.
+- **The card** is small: stop n°, client n°, time block, ← →, Livré (stamps the time, turns it green; Annuler undoes it), TomTom GO and Google. The address, notes and warnings stay in the tour file and the navigation apps.
+- **Driving**: TomTom GO sends the stop to TomTom GO (or asks which app if it isn't installed), Google sends it to Google Maps.
 - **Update button**: the ⤓ button at the top (or ⋮ > Mettre à jour l'app) checks for a new version and installs it. The app also offers new versions by itself when it opens.
 - **Truck route**: with a free TomTom key and the truck's measurements in Réglages, the map switches to TomTom and draws the TomTom truck route for the day (respects height, width, length, weight and axles), with km and driving time. Without a key it shows a dashed line in stop order.
 
