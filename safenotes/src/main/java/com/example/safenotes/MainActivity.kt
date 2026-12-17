@@ -177,7 +177,7 @@ class MainActivity : FragmentActivity() {
     private fun takeFile(intent: Intent?) {
         val uri: Uri? = when (intent?.action) {
             Intent.ACTION_VIEW -> intent.data
-            Intent.ACTION_SEND -> intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+            Intent.ACTION_SEND -> intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
             else -> null
         }
         if (uri != null) Session.pendingFile = readSmall(this, uri)
