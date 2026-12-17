@@ -39,7 +39,7 @@ import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 
 /** A stop's pin on the map: its number in a circle of the block's colour (green once delivered). */
-data class MapPin(val n: Int, val lat: Double, val lon: Double, val color: Int, val approx: Boolean)
+data class MapPin(val n: Int, val lat: Double, val lon: Double, val color: Int, val approx: Boolean, val selected: Boolean)
 
 /**
  * The map. Without a TomTom key it uses OpenFreeMap (free, no key). Once a key is entered
@@ -128,7 +128,7 @@ class MapHolder(ctx: Context) {
             iconImage(Expression.get("icon")),
             iconAllowOverlap(true),
             iconIgnorePlacement(true),
-            symbolSortKey(Expression.get("n")),
+            symbolSortKey(Expression.get("z")),
         ))
         draw()
         pendingFit?.let { fit(it) }
@@ -143,11 +143,13 @@ class MapHolder(ctx: Context) {
     private fun draw() {
         val s = style ?: return
         val features = pins.map { p ->
-            val key = "pin-${p.n}-${Integer.toHexString(p.color)}-${p.approx}"
-            if (images.add(key)) s.addImage(key, pinBitmap(p.n.toString(), p.color, p.approx))
+            val key = "pin-${p.n}-${Integer.toHexString(p.color)}-${p.approx}-${p.selected}"
+            if (images.add(key)) s.addImage(key, pinBitmap(p.n.toString(), p.color, p.approx, p.selected))
             Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)).apply {
                 addStringProperty("icon", key)
                 addNumberProperty("n", p.n)
+                // The stop in the card is drawn on top of the others.
+                addNumberProperty("z", if (p.selected) 1000 else p.n)
             }
         }
         s.getSourceAs<GeoJsonSource>("pins")?.setGeoJson(FeatureCollection.fromFeatures(features))
@@ -193,20 +195,35 @@ class MapHolder(ctx: Context) {
         mm.easeCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), zoom), 500)
     }
 
-    private fun pinBitmap(label: String, color: Int, approx: Boolean): Bitmap {
-        val size = (30 * dp).toInt()
+    /** Moves the map to a stop without changing the zoom. */
+    fun panTo(lat: Double, lon: Double) {
+        m?.easeCamera(CameraUpdateFactory.newLatLng(LatLng(lat, lon)), 400)
+    }
+
+    private fun pinBitmap(label: String, color: Int, approx: Boolean, selected: Boolean): Bitmap {
+        val size = ((if (selected) 40 else 30) * dp).toInt()
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
         val r = size / 2f
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.color = if (approx) 0xFF15171A.toInt() else 0xFFFFFFFF.toInt()
-        c.drawCircle(r, r, r - 1, paint)
-        paint.color = color
-        c.drawCircle(r, r, r - 3.5f * dp, paint)
+        if (selected) {
+            // The stop in the card: a dark ring around a bigger pin.
+            paint.color = 0xFF15171A.toInt()
+            c.drawCircle(r, r, r - 1, paint)
+            paint.color = 0xFFFFFFFF.toInt()
+            c.drawCircle(r, r, r - 3.5f * dp, paint)
+            paint.color = color
+            c.drawCircle(r, r, r - 6f * dp, paint)
+        } else {
+            paint.color = if (approx) 0xFF15171A.toInt() else 0xFFFFFFFF.toInt()
+            c.drawCircle(r, r, r - 1, paint)
+            paint.color = color
+            c.drawCircle(r, r, r - 3.5f * dp, paint)
+        }
         paint.color = 0xFFFFFFFF.toInt()
         paint.typeface = Typeface.DEFAULT_BOLD
         paint.textAlign = Paint.Align.CENTER
-        paint.textSize = (if (label.length > 2) 10.5f else 12.5f) * dp
+        paint.textSize = (if (label.length > 2) 10.5f else 12.5f) * dp * (if (selected) 1.25f else 1f)
         val y = r - (paint.descent() + paint.ascent()) / 2
         c.drawText(label, r, y, paint)
         return bmp

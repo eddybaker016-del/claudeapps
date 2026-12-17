@@ -171,11 +171,6 @@ private fun startDay(t: Tour, done: Map<Int, Long>): String {
     return t.days.firstOrNull { d -> t.stops.any { it.day == d.key && it.n !in done } }?.key ?: t.days.firstOrNull()?.key ?: ""
 }
 
-private sealed interface ListRow {
-    data class Block(val block: String, val stops: List<Stop>) : ListRow
-    data class Item(val stop: Stop) : ListRow
-}
-
 @Composable
 fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit) {
     val ctx = LocalContext.current
@@ -188,13 +183,13 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
     var status by remember { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
-    var selected by remember { mutableStateOf<Int?>(null) }
+    // The stop shown in the card (stop n°); null = first stop of the day not yet delivered.
+    var cur by remember { mutableStateOf<Int?>(null) }
     var tomtomKey by remember { mutableStateOf(Store.tomtomKey(ctx)) }
     var truck by remember { mutableStateOf(Store.truck(ctx)) }
     var route by remember { mutableStateOf<TruckRoute?>(null) }
     var routeMsg by remember { mutableStateOf<String?>(null) }
     var update by remember { mutableStateOf<UpdateInfo?>(null) }
-    val listState = rememberLazyListState()
 
     fun use(name: String, text: String, t: Tour) {
         Store.saveTour(ctx, name, text)
@@ -202,7 +197,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
         tourName = name
         done = Store.done(ctx, t.id)
         day = startDay(t, done)
-        selected = null
+        cur = null
     }
 
     fun install(u: UpdateInfo) {
@@ -266,32 +261,24 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
 
     val t = tour
     val dayStops = remember(t, day) { t?.stops?.filter { it.day == day }.orEmpty() }
-    val rows = remember(dayStops) {
-        val out = ArrayList<ListRow>()
-        // Stops stay in tour order; a block header starts each run of the same block.
-        var last: String? = null
-        val byBlock = dayStops.groupBy { it.block }
-        for (s in dayStops) {
-            if (s.block != last) {
-                last = s.block
-                out.add(ListRow.Block(s.block, byBlock[s.block].orEmpty()))
-            }
-            out.add(ListRow.Item(s))
-        }
-        out
+    LaunchedEffect(tomtomKey) { holder.setTomtomKey(tomtomKey) }
+    val current = dayStops.firstOrNull { it.n == cur } ?: dayStops.firstOrNull { it.n !in done } ?: dayStops.firstOrNull()
+    val pos = dayStops.indexOf(current)
+    fun go(s: Stop) {
+        cur = s.n
+        if (s.hasPlace) holder.panTo(s.lat!!, s.lon!!)
     }
 
-    LaunchedEffect(tomtomKey) { holder.setTomtomKey(tomtomKey) }
-    LaunchedEffect(dayStops, done, route) {
+    LaunchedEffect(dayStops, done, route, current?.n) {
         holder.show(
             dayStops.filter { it.hasPlace }.map {
-                MapPin(it.n, it.lat!!, it.lon!!, (if (it.n in done) GREEN else blockColor(it.block)).argb(), it.approx)
+                MapPin(it.n, it.lat!!, it.lon!!, (if (it.n in done) GREEN else blockColor(it.block)).argb(), it.approx, it.n == current?.n)
             },
             route?.legs,
         )
     }
     LaunchedEffect(t?.id, day) {
-        holder.fit(dayStops.filter { it.hasPlace }.map { MapPin(it.n, it.lat!!, it.lon!!, 0, false) })
+        holder.fit(dayStops.filter { it.hasPlace }.map { MapPin(it.n, it.lat!!, it.lon!!, 0, false, false) })
     }
     // The truck route for the day, once a TomTom key is entered.
     LaunchedEffect(dayStops, tomtomKey, truck) {
@@ -318,11 +305,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
         }
     }
 
-    holder.onPinTapped = { n ->
-        selected = n
-        val i = rows.indexOfFirst { it is ListRow.Item && it.stop.n == n }
-        if (i >= 0) scope.launch { listState.animateScrollToItem(i) }
-    }
+    holder.onPinTapped = { n -> cur = n }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -388,7 +371,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
                         Modifier.clip(RoundedCornerShape(9.dp))
                             .background(if (on) Color(0xFF15171A) else Color.White)
                             .border(1.dp, if (on) Color(0xFF15171A) else LINE, RoundedCornerShape(9.dp))
-                            .clickable { day = d.key; selected = null }
+                            .clickable { day = d.key; cur = null }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
@@ -398,42 +381,63 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
                 }
             }
 
-            // Map.
-            Box(Modifier.fillMaxWidth().weight(0.42f).padding(horizontal = 10.dp).clip(RoundedCornerShape(14.dp)).border(1.dp, LINE, RoundedCornerShape(14.dp))) {
+            // One client at a time: the card, then previous / next.
+            if (current == null) {
+                Text("Aucun arrêt ce jour-là.", color = GREY, modifier = Modifier.padding(14.dp))
+            } else {
+                StopCard(
+                    current,
+                    doneAt = done[current.n],
+                    onShow = { if (current.hasPlace) holder.flyTo(current.lat!!, current.lon!!) },
+                    onDone = {
+                        done = Store.setDone(ctx, t.id, current.n, if (current.n in done) null else System.currentTimeMillis())
+                    },
+                )
+                val blockLeft = dayStops.filter { it.block == current.block && it.n !in done }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedButton(
+                        onClick = { dayStops.getOrNull(pos - 1)?.let { go(it) } },
+                        enabled = pos > 0,
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                    ) { Text("←", fontSize = 18.sp) }
+                    Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("${pos + 1} / ${dayStops.size}", fontSize = 13.sp, color = GREY)
+                        if (blockLeft.isNotEmpty()) {
+                            TextButton(onClick = { Handoff.googleBlock(ctx, blockLeft) }, contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)) {
+                                Text("Itinéraire du bloc · ${blockLeft.size}", fontSize = 12.5.sp)
+                            }
+                        } else {
+                            Text("Bloc terminé", fontSize = 12.5.sp, color = GREEN, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = { dayStops.getOrNull(pos + 1)?.let { go(it) } },
+                        enabled = pos < dayStops.size - 1,
+                        contentPadding = PaddingValues(horizontal = 14.dp),
+                    ) { Text("→", fontSize = 18.sp) }
+                }
+            }
+
+            // The day's map underneath, filling the rest of the screen.
+            Box(
+                Modifier.fillMaxWidth().weight(1f).padding(start = 10.dp, end = 10.dp, top = 6.dp)
+                    .clip(RoundedCornerShape(14.dp)).border(1.dp, LINE, RoundedCornerShape(14.dp)),
+            ) {
                 AndroidView(factory = { holder.map }, modifier = Modifier.fillMaxSize())
             }
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Legend(BLUE, "8–13")
                 Legend(ORANGE, "13–17")
                 Legend(PURPLE, "17–21")
                 Legend(GREEN, "Livré")
             }
-            routeMsg?.let { Text(it, fontSize = 11.5.sp, color = GREY, modifier = Modifier.padding(horizontal = 14.dp)) }
-
-            // Stops of the day.
-            LazyColumn(
-                Modifier.fillMaxWidth().weight(0.58f),
-                state = listState,
-                contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 6.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                items(rows, key = { r -> if (r is ListRow.Item) "s${r.stop.n}" else "b${(r as ListRow.Block).block}${r.stops.first().n}" }) { r ->
-                    when (r) {
-                        is ListRow.Block -> BlockHeader(r, done)
-                        is ListRow.Item -> StopCard(
-                            r.stop,
-                            doneAt = done[r.stop.n],
-                            selected = selected == r.stop.n,
-                            onShow = {
-                                selected = r.stop.n
-                                if (r.stop.hasPlace) holder.flyTo(r.stop.lat!!, r.stop.lon!!)
-                            },
-                            onDone = {
-                                done = Store.setDone(ctx, t.id, r.stop.n, if (r.stop.n in done) null else System.currentTimeMillis())
-                            },
-                        )
-                    }
-                }
+            routeMsg?.let {
+                Text(it, fontSize = 11.sp, color = GREY, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 4.dp))
             }
             }
         }
@@ -486,34 +490,16 @@ private fun Legend(c: Color, label: String) {
     }
 }
 
-@Composable
-private fun BlockHeader(b: ListRow.Block, done: Map<Int, Long>) {
-    val ctx = LocalContext.current
-    val left = b.stops.filter { it.n !in done }
-    Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(10.dp).clip(CircleShape).background(blockColor(b.block)))
-        Spacer(Modifier.width(6.dp))
-        Text(blockLabel(b.block), fontWeight = FontWeight.Bold, fontSize = 14.sp, modifier = Modifier.weight(1f))
-        if (left.isEmpty()) {
-            Text("Bloc terminé", fontSize = 12.5.sp, color = GREEN, fontWeight = FontWeight.SemiBold)
-        } else {
-            TextButton(onClick = { Handoff.googleBlock(ctx, left) }, contentPadding = PaddingValues(horizontal = 6.dp)) {
-                Text("Itinéraire du bloc · ${left.size} arrêt${if (left.size > 1) "s" else ""}", fontSize = 12.5.sp)
-            }
-        }
-    }
-}
-
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun StopCard(s: Stop, doneAt: Long?, selected: Boolean, onShow: () -> Unit, onDone: () -> Unit) {
+private fun StopCard(s: Stop, doneAt: Long?, onShow: () -> Unit, onDone: () -> Unit) {
     val ctx = LocalContext.current
     val isDone = doneAt != null
     val shape = RoundedCornerShape(13.dp)
     Column(
-        Modifier.fillMaxWidth().clip(shape)
+        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(shape)
             .background(if (isDone) GREEN_SOFT else Color.White)
-            .border(if (selected) 2.dp else 1.dp, if (isDone) GREEN else if (selected) Color(0xFF15171A) else LINE, shape)
+            .border(1.dp, if (isDone) GREEN else LINE, shape)
             .padding(11.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -542,28 +528,34 @@ private fun StopCard(s: Stop, doneAt: Long?, selected: Boolean, onShow: () -> Un
                 .padding(horizontal = 10.dp, vertical = 8.dp),
         ) {
             if (s.street != null) {
-                Text(s.street, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(s.city.orEmpty() + if (s.approx) " · position approximative" else "", fontSize = 13.sp, color = GREY)
-                Text("Toucher : voir sur la carte · appui long : copier", fontSize = 11.sp, color = Color(0xFF1557B0))
+                Text(s.street, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    s.city.orEmpty() + (if (s.approx) " · position approximative" else "") + "  ·  appui long : copier",
+                    fontSize = 12.sp, color = GREY, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
             } else {
                 Text("Adresse non disponible" + (s.city?.let { " · $it" } ?: ""), fontSize = 14.sp, color = AMBER)
             }
         }
         s.note?.let {
             Text(
-                "Consignes  $it", fontSize = 13.sp,
+                "Consignes  $it", fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFFF6F7F4)).padding(8.dp),
             )
         }
         s.check?.let { c ->
-            c.split(" | ").forEach { w ->
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(8.dp)).background(AMBER_SOFT).padding(8.dp),
-                ) {
-                    Icon(Icons.Default.Warning, null, tint = AMBER, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(w, fontSize = 12.5.sp, color = AMBER)
-                }
+            // Things to check: short by default so the map stays on screen; tap to read it all.
+            var open by remember(s.n) { mutableStateOf(false) }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(8.dp)).background(AMBER_SOFT)
+                    .clickable { open = !open }.padding(8.dp),
+            ) {
+                Icon(Icons.Default.Warning, null, tint = AMBER, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    c.split(" | ").joinToString("\n"), fontSize = 12.5.sp, color = AMBER,
+                    maxLines = if (open) Int.MAX_VALUE else 2, overflow = TextOverflow.Ellipsis,
+                )
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 9.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
