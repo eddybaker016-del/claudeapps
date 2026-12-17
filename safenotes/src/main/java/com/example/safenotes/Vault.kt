@@ -239,23 +239,7 @@ class Vault(ctx: Context) {
 
     fun newId(): String = UUID.randomUUID().toString()
 
-    // ---- single-note files (.snote): one note, locked with a password you pick for that file ----
-
-    /**
-     * Makes a stand-alone encrypted file of one note, to keep on the phone, in Google Drive or
-     * anywhere else. It has its own Argon2id salt and AES-256-GCM encryption, so it opens with
-     * the file password on any phone that has Safe Notes.
-     */
-    fun exportNoteFile(n: Note, filePassword: CharArray): ByteArray {
-        val kdf = KdfParams.fresh()
-        val k = Crypto.deriveKey(filePassword, kdf)
-        val data = Crypto.seal(k, encode(n), NOTE_FILE_AAD)
-        k.fill(0)
-        return JSONObject()
-            .put("type", "safenotes-note").put("v", 1)
-            .put("kdf", kdf.toJson()).put("data", b64(data))
-            .toString().toByteArray()
-    }
+    // ---- single-note files (.snote) from the short-lived per-note export: still open them ----
 
     /** True if [bytes] look like a single-note file rather than a full backup. */
     fun isNoteFile(bytes: ByteArray): Boolean =
@@ -283,6 +267,11 @@ class Vault(ctx: Context) {
 
     // ---- backup: the same encrypted files bundled into one file. Still locked by the password. ----
 
+    /**
+     * All notes in one file, locked with the app password (no extra password to remember).
+     * The notes stay exactly as encrypted on the phone, bundled with the password-wrapped key.
+     * The fingerprint copy is never included, so the file only opens with the password.
+     */
     fun exportBackup(): ByteArray {
         val h = header()
         val notes = JSONArray()

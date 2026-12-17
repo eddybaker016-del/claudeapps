@@ -13,15 +13,11 @@ An offline notes app where every note is encrypted. Unlock with your fingerprint
 - **Nothing leaves the phone:** no cloud, no Google backup. Internet is only used to check for app updates.
 - Wrong passwords get slower each time.
 
-## Encrypted note files (phone storage or cloud)
+## Backup: all notes in one encrypted file
 
-In a note, ⋮ > **Save as encrypted file** saves that one note as a `.snote` file. The picker lets you put it in phone storage, Google Drive, or any other cloud app on the phone. **Send encrypted** hands the file to the share sheet instead (Drive, email, a chat...).
+In the notes list, ⋮ > **Save all notes to encrypted file** puts every note into one `.snb` file, encrypted with your app password (AES-256-GCM, password through Argon2id). No extra password to type. The save screen lets you put it in phone storage, Google Drive or any other cloud app on the phone. **Send all notes encrypted** hands the same file to the share sheet (Drive, email...). The fingerprint is never in the file, so it only opens with the password.
 
-Each file gets its own password (Argon2id + AES-256-GCM), so you can give a note to someone without giving them your Safe Notes password. To open one, tap it in Files or Drive and choose Safe Notes, or use ⋮ > **Open encrypted file** in the notes list. It's added as a new note.
-
-## Backups
-
-⋮ > **Save encrypted backup** writes one `.snb` file (still encrypted; it opens with the password you had when you made it). **Send encrypted backup** sends the same file to Drive, email and so on. **Open encrypted file / restore backup** merges notes back in, and on a new phone the first screen offers to restore.
+To restore, tap the file in Files or Drive and choose Safe Notes, or use ⋮ > **Restore from encrypted file**, and enter your app password (the one you had when the file was saved). Notes are merged in (the newer copy of a note wins). On a new phone, the first screen offers to restore; that password stays the app password there.
 
 If you forget the password and fingerprint stops working, the notes can't be recovered by anyone.
 
