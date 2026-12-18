@@ -470,6 +470,43 @@ private fun Legend(c: Color, label: String) {
     }
 }
 
+/** Long-press window: every phone number on the receipt; tap one to call. */
+@Composable
+private fun PhonesDialog(s: Stop, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Client ${s.client}") },
+        text = {
+            Column {
+                if (s.phones.isEmpty()) Text("Aucun numéro sur le bon pour ce client.", color = GREY)
+                s.phones.forEach { p ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, LINE, RoundedCornerShape(10.dp))
+                            .clickable {
+                                try {
+                                    ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + p.number.filter { it.isDigit() })))
+                                } catch (e: Exception) {
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(p.number, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            p.label?.let { Text(it, fontSize = 12.sp, color = GREY) }
+                        }
+                        Text("Appeler", color = GREEN, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Fermer") } },
+    )
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 /** The client card: stop and client n°, time block, ← →, Livré, TomTom GO and Google Maps. Nothing else. */
 @Composable
 private fun StopCard(
@@ -484,10 +521,14 @@ private fun StopCard(
     val ctx = LocalContext.current
     val isDone = doneAt != null
     val shape = RoundedCornerShape(12.dp)
+    var phones by remember(s.n) { mutableStateOf(false) }
+    if (phones) PhonesDialog(s) { phones = false }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(shape)
             .background(if (isDone) GREEN_SOFT else Color.White)
             .border(1.dp, if (isDone) GREEN else LINE, shape)
+            // Long-press the card: the client's phone numbers (the card stays small for the map).
+            .combinedClickable(onClick = {}, onLongClick = { phones = true })
             .padding(horizontal = 6.dp, vertical = 6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

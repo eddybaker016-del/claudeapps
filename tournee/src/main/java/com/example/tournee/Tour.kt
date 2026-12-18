@@ -23,6 +23,8 @@ data class Tour(
 
 data class Day(val key: String, val label: String)
 
+data class Phone(val number: String, val label: String?)
+
 data class Stop(
     val n: Int,
     val day: String,
@@ -33,6 +35,8 @@ data class Stop(
     val city: String?,
     /** Postal code from the receipt, e.g. "G8P 1A2". */
     val postal: String?,
+    /** Phone numbers from the receipt, as printed, each with its label (maison, cellulaire...). */
+    val phones: List<Phone>,
     val lat: Double?,
     val lon: Double?,
     val s: String?,
@@ -78,6 +82,9 @@ object TourParser {
                 street = s.str("street"),
                 city = s.str("city"),
                 postal = s.str("postal"),
+                phones = s.optJSONArray("phones")?.objects()?.mapNotNull { p ->
+                    p.str("number")?.let { Phone(it, p.str("label")) }
+                }.orEmpty(),
                 lat = s.num("lat"),
                 lon = s.num("lon"),
                 s = s.str("s"),
