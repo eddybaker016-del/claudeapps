@@ -30,4 +30,14 @@ class RoadsTest {
         val d = distanceMeters(45.5, -73.6, 45.5, -73.6 + 0.0001)
         assertEquals(7.8, d, 0.1)
     }
+
+    @Test
+    fun aBigJumpGetsABoxAroundIt() {
+        val pts = listOf(doubleArrayOf(45.55, -73.60), doubleArrayOf(45.50, -73.62), doubleArrayOf(45.4998, -73.6201))
+        val boxes = Roads.jumpBoxes(pts)
+        assertEquals(1, boxes.size)
+        val b = boxes[0]
+        assertTrue(b[0] < 45.50 && b[2] > 45.55 && b[1] < -73.62 && b[3] > -73.60)
+        assertTrue(Roads.jumpBoxes(line(500)).isEmpty()) // ~8 m steps: no jumps
+    }
 }

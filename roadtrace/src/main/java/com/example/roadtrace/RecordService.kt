@@ -49,7 +49,10 @@ object Recorder {
     /** Recording runs all the time unless Eddy pauses it from the menu. */
     fun enabled(ctx: Context) = prefs(ctx).getBoolean("always_on", true)
     fun setEnabled(ctx: Context, on: Boolean) {
-        prefs(ctx).edit().putBoolean("always_on", on).putLong("resume_at", 0L).apply()
+        val e = prefs(ctx).edit().putBoolean("always_on", on).putLong("resume_at", 0L)
+        // After a pause the car may have gone anywhere: don't draw a line from the old parking spot.
+        if (on) e.remove("park_lat").remove("park_lon")
+        e.apply()
         if (on) {
             androidx.work.WorkManager.getInstance(ctx).cancelUniqueWork("resume")
             start(ctx)
@@ -177,10 +180,13 @@ class RecordService : Service(), LocationListener {
     private val parkedListener = object : LocationListener {
         override fun onLocationChanged(loc: Location) {
             val p = parkSpot() ?: return
-            if (loc.hasAccuracy() && loc.accuracy > 300f) return
+            // In the countryside cell-tower fixes are rough (often 500 m to 2 km): accept them,
+            // but only count a move bigger than how rough the fix is.
+            val acc = if (loc.hasAccuracy()) loc.accuracy else 0f
+            if (acc > 3000f) return
             val d = FloatArray(1)
             Location.distanceBetween(p[0], p[1], loc.latitude, loc.longitude, d)
-            if (d[0] > 400f) startDrive()
+            if (d[0] > maxOf(400f, acc + 300f)) startDrive()
         }
         @Deprecated("Deprecated in Java")
         override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
@@ -310,7 +316,8 @@ class RecordService : Service(), LocationListener {
             if (p != null) {
                 val d = FloatArray(1)
                 Location.distanceBetween(p[0], p[1], loc.latitude, loc.longitude, d)
-                if (d[0] in 15f..2000f) {
+                // Up to 30 km: the phone sometimes notices the car moving only a few km after it left.
+                if (d[0] in 15f..MAX_JOIN_M) {
                     write(w, JSONObject().put("t", minOf(wokeAt, loc.time - 1000)).put("lat", p[0]).put("lon", p[1]).put("park", true))
                     synchronized(Recorder.line) { Recorder.line.add(doubleArrayOf(p[0], p[1])) }
                 }
@@ -490,6 +497,7 @@ class RecordService : Service(), LocationListener {
         private const val FALSE_START_MS = 4 * 60_000L
         private const val TAIL_MS = 90_000L
         private const val MIN_TRIP_M = 150f
+        private const val MAX_JOIN_M = 30_000f
         private const val DRIVING_SPEED = 4.5f // m/s, about 16 km/h: faster than walking or running
     }
 }
