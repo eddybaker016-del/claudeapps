@@ -584,6 +584,7 @@ private fun SettingsScreen(onClose: () -> Unit, onSaved: (String, Truck) -> Unit
     var weight by remember { mutableStateOf(f(t0.weight)) }
     var axleWeight by remember { mutableStateOf(f(t0.axleWeight)) }
     var axles by remember { mutableStateOf(t0.axles?.toString() ?: "") }
+    var maxSpeed by remember { mutableStateOf(t0.maxSpeed?.toString() ?: "") }
     fun num(s: String) = s.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -603,6 +604,10 @@ private fun SettingsScreen(onClose: () -> Unit, onSaved: (String, Truck) -> Unit
                 NumField("Poids par essieu (kg)", axleWeight, Modifier.weight(1f)) { axleWeight = it }
                 NumField("Essieux", axles, Modifier.weight(1f)) { axles = it }
             }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                NumField("Vitesse max (km/h)", maxSpeed, Modifier.weight(1f)) { maxSpeed = it }
+                Spacer(Modifier.weight(1f))
+            }
 
             Section("Clé TomTom")
             Text(
@@ -619,7 +624,7 @@ private fun SettingsScreen(onClose: () -> Unit, onSaved: (String, Truck) -> Unit
                 OutlinedButton(onClick = onClose, modifier = Modifier.weight(1f)) { Text("Annuler") }
                 Button(
                     onClick = {
-                        val tr = Truck(num(height), num(width), num(length), num(weight), num(axleWeight), axles.trim().toIntOrNull()?.takeIf { it > 0 })
+                        val tr = Truck(num(height), num(width), num(length), num(weight), num(axleWeight), axles.trim().toIntOrNull()?.takeIf { it > 0 }, maxSpeed.trim().toIntOrNull()?.takeIf { it > 0 })
                         Store.setTruck(ctx, tr)
                         Store.setTomtomKey(ctx, key)
                         onSaved(key.trim(), tr)

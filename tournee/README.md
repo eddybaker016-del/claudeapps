@@ -7,7 +7,7 @@ Eddy's L'Épicier delivery tours on a map. It installs as its own app.
 - **The card** is small: stop n°, client n°, time block, ← →, Livré (stamps the time, turns it green; Annuler undoes it), TomTom GO and Google. Long-press the card for a window with all the client's phone numbers (tap one to call). The address, notes and warnings stay in the tour file and the navigation apps.
 - **Driving**: the receipt's address (with postal code) is sent, so the navigation app finds the house itself; the pin is only a guide. TomTom GO sends the stop to TomTom GO (or asks which app if it isn't installed), Google sends it to Google Maps.
 - **Update button**: the ⤓ button at the top (or ⋮ > Mettre à jour l'app) checks for a new version and installs it. The app also offers new versions by itself when it opens.
-- **Truck route**: with a free TomTom key and the truck's measurements in Réglages, the map switches to TomTom and draws the TomTom truck route for the day (respects height, width, length, weight and axles), with km and driving time. Without a key it shows a dashed line in stop order.
+- **Truck route**: Eddy's truck (9.15 × 2.60 × 3.60 m, 8.85 t, 6.68 t per axle, 100 km/h) is filled in by default; with a free TomTom key in Réglages, the map switches to TomTom and draws the TomTom truck route for the day (respects height, width, length, weight and axles), with km and driving time. Without a key it shows a dashed line in stop order.
 
 The tour and the TomTom key stay on the phone only.
 

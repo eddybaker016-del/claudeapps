@@ -11,8 +11,15 @@ data class Truck(
     val weight: Double? = null,
     val axleWeight: Double? = null,
     val axles: Int? = null,
+    /** km/h. */
+    val maxSpeed: Int? = null,
 ) {
-    val isEmpty get() = listOf(height, width, length, weight, axleWeight, axles).all { it == null }
+    val isEmpty get() = listOf(height, width, length, weight, axleWeight, axles, maxSpeed).all { it == null }
+
+    companion object {
+        /** Eddy's truck, as set in his TomTom GO (2026-12-17): 9.15 × 2.60 × 3.60 m, 8.85 t, 6.68 t per axle, 100 km/h. */
+        val EDDY = Truck(height = 3.60, width = 2.60, length = 9.15, weight = 8850.0, axleWeight = 6680.0, maxSpeed = 100)
+    }
 }
 
 /** Everything the app keeps on the phone. The keys stay here, never in the code. */
@@ -43,10 +50,15 @@ object Store {
     fun tomtomKey(ctx: Context): String = p(ctx).getString("tomtomKey", "") ?: ""
     fun setTomtomKey(ctx: Context, k: String) = p(ctx).edit().putString("tomtomKey", k.trim()).apply()
 
+    /** Eddy's truck until the measurements are changed in Réglages. */
     fun truck(ctx: Context): Truck {
         val s = p(ctx)
+        if (!s.getBoolean("truckSaved", false)) return Truck.EDDY
         fun d(k: String) = s.getString(k, null)?.toDoubleOrNull()
-        return Truck(d("tHeight"), d("tWidth"), d("tLength"), d("tWeight"), d("tAxleWeight"), s.getString("tAxles", null)?.toIntOrNull())
+        return Truck(
+            d("tHeight"), d("tWidth"), d("tLength"), d("tWeight"), d("tAxleWeight"),
+            s.getString("tAxles", null)?.toIntOrNull(), s.getString("tMaxSpeed", null)?.toIntOrNull(),
+        )
     }
 
     fun setTruck(ctx: Context, t: Truck) {
@@ -57,6 +69,8 @@ object Store {
             .putString("tWeight", t.weight?.toString())
             .putString("tAxleWeight", t.axleWeight?.toString())
             .putString("tAxles", t.axles?.toString())
+            .putString("tMaxSpeed", t.maxSpeed?.toString())
+            .putBoolean("truckSaved", true)
             .apply()
     }
 }

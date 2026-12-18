@@ -32,6 +32,7 @@ object Routing {
         truck.weight?.let { q.append("&vehicleWeight=${it.toInt()}") }
         truck.axleWeight?.let { q.append("&vehicleAxleWeight=${it.toInt()}") }
         truck.axles?.let { q.append("&vehicleNumberOfAxles=$it") }
+        truck.maxSpeed?.let { q.append("&vehicleMaxSpeed=$it") }
         val conn = URL("https://api.tomtom.com/routing/1/calculateRoute/$locs/json?$q").openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 15000
