@@ -1,0 +1,45 @@
+name: Weekly cleanup
+
+# Keeps GitHub tidy so old things don't pile up:
+#  - deletes branches whose pull request was merged and that got nothing new since
+#    (never main, never a branch with an open PR)
+#  - deletes releases older than the newest KEEP_RELEASES, except any release an app still
+#    downloads its update from (its *-version.json points there). Git tags are kept.
+#  - deletes build logs (workflow runs) older than KEEP_LOG_DAYS days
+# Run it by hand from Actions > Weekly cleanup; tick "dry run" to only list what it would delete.
+on:
+  schedule:
+    - cron: "0 9 * * 1" # Mondays
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only list what would be deleted"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: release # never at the same time as a release build
+  cancel-in-progress: false
+
+env:
+  KEEP_RELEASES: 5 # 0 = never delete releases
+  KEEP_LOG_DAYS: 30
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Clean up
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+        run: python3 .github/scripts/cleanup.py
