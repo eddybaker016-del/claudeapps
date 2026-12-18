@@ -17,6 +17,7 @@ Six separate Android apps, each in its own folder. Each one installs on its own,
 - Each app has its own version file in the release (`version.json` for Photos, `dashcam-version.json`, `approw-version.json`, `roadtrace-version.json`, `tournee-version.json`, `safenotes-version.json`). An app only gets a new version when its own folder changed, so it doesn't offer an update that is just another app's change.
 - To give every app a fresh version, run **Actions > Build APK > Run workflow** with "all apps" ticked.
 - Every pull request is built first (debug APKs, plus RoadTrace's tests) by **Build check**.
+- Every Monday, **Weekly cleanup** deletes merged branches, releases older than the newest 5 (never one an app still updates from; tags stay) and build logs older than 30 days. Run it by hand with "dry run" ticked to see what it would delete.
 
 Needs:
 - the repo to be **public**, so phones can download updates without a password
