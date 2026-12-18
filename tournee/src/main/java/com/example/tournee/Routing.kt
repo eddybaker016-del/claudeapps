@@ -14,6 +14,8 @@ data class TruckRoute(
     val legs: List<List<DoubleArray>>,
     val meters: Int,
     val seconds: Int,
+    /** Driving time of each leg (stop to next stop), in seconds. */
+    val legSeconds: List<Int>,
 )
 
 /**
@@ -53,7 +55,10 @@ object Routing {
                     doubleArrayOf(p.getDouble("latitude"), p.getDouble("longitude"))
                 }
             }
-            TruckRoute(legs, sum.optInt("lengthInMeters"), sum.optInt("travelTimeInSeconds"))
+            val legSeconds = (0 until legsJ.length()).map { i ->
+                legsJ.getJSONObject(i).optJSONObject("summary")?.optInt("travelTimeInSeconds") ?: 0
+            }
+            TruckRoute(legs, sum.optInt("lengthInMeters"), sum.optInt("travelTimeInSeconds"), legSeconds)
         } finally {
             conn.disconnect()
         }

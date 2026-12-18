@@ -39,7 +39,16 @@ import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 
 /** A stop's pin on the map: its number in a circle of the block's colour (green once delivered). */
-data class MapPin(val n: Int, val lat: Double, val lon: Double, val color: Int, val approx: Boolean, val selected: Boolean)
+data class MapPin(
+    val n: Int,
+    val lat: Double,
+    val lon: Double,
+    val color: Int,
+    val approx: Boolean,
+    val selected: Boolean,
+    /** Number shown in the pin: 1, 2, 3… within its time block. */
+    val label: String = n.toString(),
+)
 
 /**
  * The map. Without a TomTom key it uses OpenFreeMap (free, no key). Once a key is entered
@@ -143,8 +152,8 @@ class MapHolder(ctx: Context) {
     private fun draw() {
         val s = style ?: return
         val features = pins.map { p ->
-            val key = "pin-${p.n}-${Integer.toHexString(p.color)}-${p.approx}-${p.selected}"
-            if (images.add(key)) s.addImage(key, pinBitmap(p.n.toString(), p.color, p.approx, p.selected))
+            val key = "pin-${p.label}-${Integer.toHexString(p.color)}-${p.approx}-${p.selected}"
+            if (images.add(key)) s.addImage(key, pinBitmap(p.label, p.color, p.approx, p.selected))
             Feature.fromGeometry(Point.fromLngLat(p.lon, p.lat)).apply {
                 addStringProperty("icon", key)
                 addNumberProperty("n", p.n)

@@ -40,6 +40,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
@@ -79,6 +80,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -264,6 +266,14 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
     LaunchedEffect(tomtomKey) { holder.setTomtomKey(tomtomKey) }
     val current = dayStops.firstOrNull { it.n == cur } ?: dayStops.firstOrNull { it.n !in done } ?: dayStops.firstOrNull()
     val pos = dayStops.indexOf(current)
+    // Estimated arrival at each stop and each block's start / end, from the truck route + 16 min per client.
+    val arr = remember(dayStops, done, route) { arrivals(dayStops, done, route?.legSeconds) }
+    // Numbers on the map and the card restart at 1 in each time block.
+    val inBlock = remember(dayStops) {
+        dayStops.groupBy { it.block }.values.flatMap { ss -> ss.mapIndexed { i, s -> s.n to i + 1 } }.toMap()
+    }
+    val blocks = remember(dayStops, arr) { blockTimes(dayStops, arr) }
+
     fun go(s: Stop) {
         cur = s.n
         if (s.hasPlace) holder.panTo(s.lat!!, s.lon!!)
@@ -272,7 +282,10 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
     LaunchedEffect(dayStops, done, route, current?.n) {
         holder.show(
             dayStops.filter { it.hasPlace }.map {
-                MapPin(it.n, it.lat!!, it.lon!!, (if (it.n in done) GREEN else blockColor(it.block)).argb(), it.approx, it.n == current?.n)
+                MapPin(
+                    it.n, it.lat!!, it.lon!!, (if (it.n in done) GREEN else blockColor(it.block)).argb(), it.approx,
+                    it.n == current?.n, (inBlock[it.n] ?: it.n).toString(),
+                )
             },
             route?.legs,
         )
@@ -296,7 +309,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
             route = r
             val h = r.seconds / 3600
             val min = (r.seconds % 3600) / 60
-            "Trajet camion : ${r.meters / 1000} km · ${if (h > 0) "$h h " else ""}$min min de route" +
+            "Trajet camion : ${r.meters / 1000} km · ${if (h > 0) "$h h " else ""}$min min de route + $SERVICE_MIN min par client" +
                 if (truck.isEmpty) " (ajoutez les mesures du camion dans les réglages)" else ""
         } catch (e: CancellationException) {
             throw e
@@ -387,6 +400,8 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
             } else {
                 StopCard(
                     current,
+                    arrival = arr[current.n],
+                    number = inBlock[current.n] ?: current.n,
                     pos = pos,
                     count = dayStops.size,
                     doneAt = done[current.n],
@@ -405,19 +420,33 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
             ) {
                 AndroidView(factory = { holder.map }, modifier = Modifier.fillMaxSize())
             }
-            Row(
-                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Legend(BLUE, "8–13")
-                Legend(ORANGE, "13–17")
-                Legend(PURPLE, "17–21")
-                Legend(GREEN, "Livré")
-            }
-            routeMsg?.let {
-                Text(it, fontSize = 11.sp, color = GREY, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 4.dp))
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 4.dp)) {
+                if (blocks.isEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Legend(BLUE, "8–13")
+                        Legend(ORANGE, "13–17")
+                        Legend(PURPLE, "17–21")
+                        Legend(GREEN, "Livré")
+                    }
+                } else {
+                    // Each block of the day: from its first arrival to the end of its last delivery.
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        dayStops.map { it.block }.distinct().forEach { b ->
+                            blocks[b]?.let { (from, to) ->
+                                Column {
+                                    Legend(blockColor(b), blockLabel(b))
+                                    Text(
+                                        "${clock(from)}–${clock(to)} · ${duration(to - from)}",
+                                        fontSize = 11.sp, color = Color(0xFF15171A), fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                routeMsg?.let {
+                    Text(it, fontSize = 11.sp, color = GREY, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+                }
             }
             }
         }
@@ -472,38 +501,55 @@ private fun Legend(c: Color, label: String) {
 
 /** Long-press window: every phone number on the receipt; tap one to call. */
 @Composable
-private fun PhonesDialog(s: Stop, onClose: () -> Unit) {
+private fun PhonesDialog(s: Stop, number: Int, isDone: Boolean, onClose: () -> Unit) {
     val ctx = LocalContext.current
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text("Client ${s.client}") },
-        text = {
-            Column {
-                if (s.phones.isEmpty()) Text("Aucun numéro sur le bon pour ce client.", color = GREY)
+    Dialog(onDismissRequest = onClose) {
+        Surface(shape = RoundedCornerShape(22.dp), color = Color.White, shadowElevation = 8.dp) {
+            Column(Modifier.fillMaxWidth().padding(18.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape).background(if (isDone) GREEN else blockColor(s.block)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(if (isDone) "✓" else number.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Client ${s.client}", fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Color(0xFF15171A))
+                        Text(blockLabel(s.block), fontSize = 13.sp, color = GREY)
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                if (s.phones.isEmpty()) {
+                    Text("Aucun numéro sur le bon pour ce client.", color = GREY, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp))
+                }
                 s.phones.forEach { p ->
                     Row(
-                        Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, LINE, RoundedCornerShape(10.dp))
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFF4F5F3))
                             .clickable {
                                 try {
                                     ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + p.number.filter { it.isDigit() })))
                                 } catch (e: Exception) {
                                 }
                             }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text(p.number, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                            p.label?.let { Text(it, fontSize = 12.sp, color = GREY) }
+                            Text(p.number, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF15171A))
+                            p.label?.let { Text(it.replaceFirstChar { c -> c.uppercase() }, fontSize = 12.5.sp, color = GREY) }
                         }
-                        Text("Appeler", color = GREEN, fontWeight = FontWeight.Bold)
+                        Box(Modifier.size(42.dp).clip(CircleShape).background(GREEN), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Default.Phone, "Appeler", tint = Color.White, modifier = Modifier.size(22.dp))
+                        }
                     }
                 }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth().height(44.dp)) { Text("Fermer") }
             }
-        },
-        confirmButton = { TextButton(onClick = onClose) { Text("Fermer") } },
-    )
+        }
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -511,6 +557,8 @@ private fun PhonesDialog(s: Stop, onClose: () -> Unit) {
 @Composable
 private fun StopCard(
     s: Stop,
+    arrival: Int?,
+    number: Int,
     pos: Int,
     count: Int,
     doneAt: Long?,
@@ -522,7 +570,7 @@ private fun StopCard(
     val isDone = doneAt != null
     val shape = RoundedCornerShape(12.dp)
     var phones by remember(s.n) { mutableStateOf(false) }
-    if (phones) PhonesDialog(s) { phones = false }
+    if (phones) PhonesDialog(s, number, isDone) { phones = false }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(shape)
             .background(if (isDone) GREEN_SOFT else Color.White)
@@ -539,14 +587,15 @@ private fun StopCard(
                 Modifier.size(28.dp).clip(CircleShape).background(if (isDone) GREEN else blockColor(s.block)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(if (isDone) "✓" else s.n.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text(if (isDone) "✓" else number.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
                 Text("Client ${s.client}", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = if (isDone) GREEN else Color(0xFF15171A))
                 Text(
                     blockLabel(s.block) + "  ·  ${pos + 1} / $count" +
-                        (doneAt?.let { "  ·  livré " + SimpleDateFormat("HH:mm", Locale.CANADA_FRENCH).format(Date(it)) } ?: ""),
+                        (doneAt?.let { "  ·  livré " + SimpleDateFormat("HH:mm", Locale.CANADA_FRENCH).format(Date(it)) }
+                            ?: arrival?.let { "  ·  arrivée ~${clock(it)}" } ?: ""),
                     fontSize = 12.sp, color = GREY, maxLines = 1,
                 )
             }
