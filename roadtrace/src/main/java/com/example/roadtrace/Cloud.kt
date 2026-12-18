@@ -181,6 +181,26 @@ object Roads {
         return out
     }
 
+    /**
+     * Boxes (south, west, north, east) around big jumps between two points, such as a drive
+     * joined to a parking spot kilometres back: a winding road there can stray far outside
+     * the 400 m corridor around the straight line, so the whole area is fetched instead.
+     */
+    fun jumpBoxes(points: List<DoubleArray>, minJump: Double = 800.0, maxJump: Double = 30_000.0): List<DoubleArray> {
+        val out = ArrayList<DoubleArray>()
+        for (k in 1 until points.size) {
+            val a = points[k - 1]
+            val b = points[k]
+            val d = distanceMeters(a[0], a[1], b[0], b[1])
+            if (d < minJump || d > maxJump) continue
+            val pad = maxOf(1000.0, 0.3 * d)
+            val dLat = pad / 111_320.0
+            val dLon = pad / (Math.cos(Math.toRadians((a[0] + b[0]) / 2)) * 111_320.0)
+            out.add(doubleArrayOf(minOf(a[0], b[0]) - dLat, minOf(a[1], b[1]) - dLon, maxOf(a[0], b[0]) + dLat, maxOf(a[1], b[1]) + dLon))
+        }
+        return out
+    }
+
     /** Splits the outline into overlapping pieces so each request stays small. */
     fun pieces(outline: List<DoubleArray>, size: Int = 80): List<List<DoubleArray>> {
         if (outline.size <= size) return listOf(outline)
@@ -195,10 +215,16 @@ object Roads {
 
     private fun query(piece: List<DoubleArray>): String {
         val coords = piece.joinToString(",") { "%.5f,%.5f".format(java.util.Locale.US, it[0], it[1]) }
-        return "[out:json][timeout:180];" +
-            "way[\"highway\"~\"^($HIGHWAYS)$\"][\"area\"!=\"yes\"][\"service\"!~\"^(parking_aisle|drive-through)$\"]" +
-            "(around:400,$coords)->.w;.w out body qt;node(w.w);out skel qt;"
+        return query("around:400,$coords")
     }
+
+    private fun boxQuery(b: DoubleArray): String =
+        query("%.5f,%.5f,%.5f,%.5f".format(java.util.Locale.US, b[0], b[1], b[2], b[3]))
+
+    private fun query(filter: String): String =
+        "[out:json][timeout:180];" +
+            "way[\"highway\"~\"^($HIGHWAYS)$\"][\"area\"!=\"yes\"][\"service\"!~\"^(parking_aisle|drive-through)$\"]" +
+            "($filter)->.w;.w out body qt;node(w.w);out skel qt;"
 
     /** The free servers were busy or timed out (504, 429, ...); trying again later usually works. */
     class Busy(val code: String) : Exception(code)
@@ -252,15 +278,19 @@ object Roads {
 
     /** Downloads the roads (with their one-way tags) along the drive and writes them as one gzipped Overpass JSON file. */
     fun fetch(points: List<DoubleArray>, out: File, partsDir: File, progress: (Int, Int) -> Unit) {
-        val parts = pieces(outline(points))
+        val pieces = pieces(outline(points))
+        val boxes = jumpBoxes(points)
+        val parts: List<Pair<String, () -> List<JSONArray>>> =
+            pieces.mapIndexed { i, piece -> "$i" to { fetchPiece(piece) } } +
+                boxes.mapIndexed { j, box -> "box$j" to { listOf(JSONObject(post(boxQuery(box))).optJSONArray("elements") ?: JSONArray()) } }
         // Each finished piece is kept, so a retry after an error picks up where it stopped.
         partsDir.mkdirs()
-        val answers = parts.mapIndexed { i, piece ->
+        val answers = parts.mapIndexed { i, (name, get) ->
             progress(i + 1, parts.size)
-            val f = File(partsDir, "$i.json")
+            val f = File(partsDir, "$name.json")
             if (!f.exists()) {
                 val got = try {
-                    fetchPiece(piece)
+                    get()
                 } catch (e: Busy) {
                     throw SyncError(
                         "OpenStreetMap's free road servers are busy right now (${e.code}). " +
@@ -269,7 +299,7 @@ object Roads {
                 }
                 val merged = JSONArray()
                 got.forEach { a -> for (k in 0 until a.length()) merged.put(a.get(k)) }
-                File(partsDir, "$i.tmp").also { it.writeText(merged.toString()); it.renameTo(f) }
+                File(partsDir, "$name.tmp").also { it.writeText(merged.toString()); it.renameTo(f) }
             }
             f
         }
