@@ -268,6 +268,10 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
     val pos = dayStops.indexOf(current)
     // Estimated arrival at each stop and each block's start / end, from the truck route + 16 min per client.
     val arr = remember(dayStops, done, route) { arrivals(dayStops, done, route?.legSeconds) }
+    // Numbers on the map and the card restart at 1 in each time block.
+    val inBlock = remember(dayStops) {
+        dayStops.groupBy { it.block }.values.flatMap { ss -> ss.mapIndexed { i, s -> s.n to i + 1 } }.toMap()
+    }
     val blocks = remember(dayStops, arr) { blockTimes(dayStops, arr) }
 
     fun go(s: Stop) {
@@ -278,7 +282,10 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
     LaunchedEffect(dayStops, done, route, current?.n) {
         holder.show(
             dayStops.filter { it.hasPlace }.map {
-                MapPin(it.n, it.lat!!, it.lon!!, (if (it.n in done) GREEN else blockColor(it.block)).argb(), it.approx, it.n == current?.n)
+                MapPin(
+                    it.n, it.lat!!, it.lon!!, (if (it.n in done) GREEN else blockColor(it.block)).argb(), it.approx,
+                    it.n == current?.n, (inBlock[it.n] ?: it.n).toString(),
+                )
             },
             route?.legs,
         )
@@ -394,6 +401,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
                 StopCard(
                     current,
                     arrival = arr[current.n],
+                    number = inBlock[current.n] ?: current.n,
                     pos = pos,
                     count = dayStops.size,
                     doneAt = done[current.n],
@@ -493,7 +501,7 @@ private fun Legend(c: Color, label: String) {
 
 /** Long-press window: every phone number on the receipt; tap one to call. */
 @Composable
-private fun PhonesDialog(s: Stop, isDone: Boolean, onClose: () -> Unit) {
+private fun PhonesDialog(s: Stop, number: Int, isDone: Boolean, onClose: () -> Unit) {
     val ctx = LocalContext.current
     Dialog(onDismissRequest = onClose) {
         Surface(shape = RoundedCornerShape(22.dp), color = Color.White, shadowElevation = 8.dp) {
@@ -503,7 +511,7 @@ private fun PhonesDialog(s: Stop, isDone: Boolean, onClose: () -> Unit) {
                         Modifier.size(36.dp).clip(CircleShape).background(if (isDone) GREEN else blockColor(s.block)),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(if (isDone) "✓" else s.n.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(if (isDone) "✓" else number.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -550,6 +558,7 @@ private fun PhonesDialog(s: Stop, isDone: Boolean, onClose: () -> Unit) {
 private fun StopCard(
     s: Stop,
     arrival: Int?,
+    number: Int,
     pos: Int,
     count: Int,
     doneAt: Long?,
@@ -561,7 +570,7 @@ private fun StopCard(
     val isDone = doneAt != null
     val shape = RoundedCornerShape(12.dp)
     var phones by remember(s.n) { mutableStateOf(false) }
-    if (phones) PhonesDialog(s, isDone) { phones = false }
+    if (phones) PhonesDialog(s, number, isDone) { phones = false }
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(shape)
             .background(if (isDone) GREEN_SOFT else Color.White)
@@ -578,7 +587,7 @@ private fun StopCard(
                 Modifier.size(28.dp).clip(CircleShape).background(if (isDone) GREEN else blockColor(s.block)),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(if (isDone) "✓" else s.n.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text(if (isDone) "✓" else number.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f)) {
