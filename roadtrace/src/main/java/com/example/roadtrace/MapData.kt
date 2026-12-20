@@ -60,12 +60,19 @@ fun loadMapData(ctx: Context): MapData {
     }
     fun asPath(line: List<DoubleArray>, tag: String) = listOf(Piece(tag, 0.0, line))
 
+    // Where the previous drive's red line stopped (its last road segment and point).
+    var prevEnd: Piece? = null
     for (d in Storage.drives(ctx).sortedBy { it.id }) {
         val m = Storage.matched(ctx, d.id)
         if (m == null) {
             waiting.add(Storage.rawPoints(ctx, d.id).map { GeoPoint(it[0], it[1]) })
+            prevEnd = null
             continue
         }
+        val first = m.paths.firstOrNull { it.isNotEmpty() }?.first()
+        val bridge = parkingBridge(prevEnd, first)
+        if (bridge != null && bridge.key !in unlocked) addPath(listOf(bridge), d.start)
+        prevEnd = m.paths.lastOrNull { it.isNotEmpty() }?.last()
         if (m.paths.isNotEmpty()) m.paths.forEach { addPath(it, d.start) }
         else m.lines.forEachIndexed { i, l -> addPath(asPath(l, "${d.id}/$i"), d.start) }
         m.gaps.forEachIndexed { i, gap ->
@@ -83,3 +90,24 @@ fun loadMapData(ctx: Context): MapData {
     return MapData(red, waiting, unsure, pins, meters / 1000)
 }
 
+
+/**
+ * Closes the little hole where one drive ends and the next begins.
+ *
+ * When the car parks, the drive's line stops at the last spot the phone recorded on the
+ * road, and the next drive's line starts where the phone noticed the car moving again,
+ * usually a few metres further on (the app wakes up a moment after the car starts, and
+ * the parking spot is never exactly on the road). The stretch in between was driven but
+ * belongs to neither drive, so it showed as a gap in the red line.
+ *
+ * If the next drive starts on the same road segment where the last one stopped, and
+ * close by, this returns the short piece joining the two; otherwise null.
+ */
+fun parkingBridge(prevEnd: Piece?, nextStart: Piece?, maxMeters: Double = 80.0): Piece? {
+    if (prevEnd == null || nextStart == null || prevEnd.key != nextStart.key) return null
+    val a = prevEnd.geo.lastOrNull() ?: return null
+    val b = nextStart.geo.firstOrNull() ?: return null
+    val d = distanceMeters(a[0], a[1], b[0], b[1])
+    if (d < 1.0 || d > maxMeters) return null
+    return Piece(prevEnd.key, 0.0, listOf(a, b))
+}
