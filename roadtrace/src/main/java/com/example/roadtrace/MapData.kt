@@ -19,6 +19,9 @@ class PinMark(val pin: Pin, val thumb: android.graphics.Bitmap?)
 class UnsureGap(val key: String, val seconds: Int, val options: List<List<GeoPoint>>)
 
 
+/** Within one drive, a jump between road pieces up to this long is drawn through, not left as a gap. */
+const val MAX_PIECE_JUMP_METERS = 25.0
+
 fun loadMapData(ctx: Context): MapData {
     val thumbPx = (46 * ctx.resources.displayMetrics.density).toInt()
     val pins = Pins.all(ctx).map { PinMark(it, Pins.thumbnail(ctx, it, thumbPx) ?: Pins.badge(ctx, it, thumbPx)) }
@@ -45,10 +48,14 @@ fun loadMapData(ctx: Context): MapData {
             }
             val pts = pc.geo.map { GeoPoint(it[0], it[1]) }
             if (pts.size < 2) continue
-            val joins = run.isNotEmpty() &&
-                distanceMeters(run.last().latitude, run.last().longitude, pts[0].latitude, pts[0].longitude) < 1.0
-            if (!joins) end()
-            run.addAll(if (joins) pts.drop(1) else pts)
+            val gap = if (run.isEmpty()) Double.MAX_VALUE
+                else distanceMeters(run.last().latitude, run.last().longitude, pts[0].latitude, pts[0].longitude)
+            // Pieces of one drive follow each other, but where the map has two road points a
+            // metre or two apart instead of one shared point (a divided boulevard meeting a side
+            // street, say), the next piece starts a little away from where the last one ended.
+            // Keep the line going across that little jump instead of breaking it.
+            if (gap > MAX_PIECE_JUMP_METERS) end()
+            run.addAll(if (gap < 1.0) pts.drop(1) else pts)
             for (i in 1 until pts.size) {
                 meters += distanceMeters(pts[i - 1].latitude, pts[i - 1].longitude, pts[i].latitude, pts[i].longitude)
             }
