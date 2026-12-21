@@ -73,7 +73,7 @@ object TourParser {
         val j = JSONObject(text)
         val format = j.optInt("format", 0)
         require(format == 1) { "Ce fichier de tournée est d'un format inconnu ($format). Mettez l'app à jour." }
-        val stops = j.getJSONArray("stops").objects().map { s ->
+        val raw = j.getJSONArray("stops").objects().map { s ->
             Stop(
                 n = s.getInt("n"),
                 day = s.getString("day"),
@@ -93,9 +93,18 @@ object TourParser {
                 check = s.str("check"),
                 approx = s.optBoolean("approx", false),
             )
-        }.sortedBy { it.n }
+        }
         val days = j.optJSONArray("days")?.objects()?.map { Day(it.getString("key"), it.str("label") ?: it.getString("key")) }
-            ?: stops.map { it.day }.distinct().map { Day(it, it) }
+            ?: raw.map { it.day }.distinct().map { Day(it, it) }
+        // The card, the arrows and Livré find a stop by its n°, so each n° must be unique in the tour.
+        // A file that restarts the n° (per day or per time block) is renumbered in day, block, file order.
+        val unique = raw.map { it.n }.toSet().size == raw.size
+        val stops = if (unique) raw.sortedBy { it.n } else {
+            val dayRank = days.mapIndexed { i, d -> d.key to i }.toMap()
+            raw.withIndex()
+                .sortedWith(compareBy({ dayRank[it.value.day] ?: Int.MAX_VALUE }, { it.value.day }, { blockRank(it.value.block) }, { it.value.n }, { it.index }))
+                .mapIndexed { i, s -> s.value.copy(n = i + 1) }
+        }
         val id = j.str("id") ?: "?"
         return Tour(id, j.str("title") ?: "Tournée $id", j.str("dates") ?: "", days, stops)
     }

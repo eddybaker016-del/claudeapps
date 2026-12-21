@@ -19,3 +19,5 @@ Download `Tournee.apk` from the newest release. It updates itself (from `tournee
 `id`, `title`, `dates`, `days` (`key` YYYY-MM-DD, `label`), and `stops` with `n`, `day`,
 `block` ("8-13", "13-17" or "17-21"), `client`, `street`, `city`, `postal`, `phones` (list of `number` + `label`), `lat`, `lon`, `s`, `e`,
 `note`, `check` (things to verify, joined with " | "), `approx` (pin only roughly placed).
+
+`n` must be unique across the whole tour (1, 2, 3… in day and block order); the card numbers restart per block on their own. A file that repeats `n` is renumbered by the app in day, block, file order, so ← → and Livré still work.
