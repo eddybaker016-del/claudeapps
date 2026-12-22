@@ -156,6 +156,15 @@ object Storage {
         }
     }
 
+    /** The same readings with their times. */
+    fun fixes(ctx: Context, id: String): List<Fix> = try {
+        val text = GZIPInputStream(driveFile(ctx, id).inputStream()).bufferedReader().use { it.readText() }
+        val arr = JSONObject(text).getJSONArray("points")
+        List(arr.length()) { i -> arr.getJSONObject(i).let { Fix(it.getLong("t"), it.getDouble("lat"), it.getDouble("lon")) } }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
     fun delete(ctx: Context, id: String) {
         driveFile(ctx, id).delete()
         infoFile(ctx, id).delete()

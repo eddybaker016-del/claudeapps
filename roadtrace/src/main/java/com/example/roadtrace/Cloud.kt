@@ -230,7 +230,7 @@ object Roads {
     class Busy(val code: String) : Exception(code)
 
     /** Asks each server once, with a short pause between, and returns the first good answer. */
-    private fun post(q: String): String {
+    fun post(q: String): String {
         var lastError = "no answer"
         for ((attempt, server) in servers.withIndex()) {
             try {
@@ -391,11 +391,19 @@ object Sync {
             Settings.setMatchedSha(ctx, name, sha)
             fresh++
         }
+        // City borders come last: a busy border server must never hold up the red lines.
+        Events.changed()
+        val cities = try {
+            if (Cities.update(ctx, status)) " City borders updated." else ""
+        } catch (e: Exception) {
+            " City borders aren't all here yet; the next sync carries on."
+        }
         val waiting = Settings.uploaded(ctx).count { !Storage.matchedFile(ctx, it).exists() }
         return buildString {
             append(if (todo.isEmpty()) "Nothing new to upload." else "Uploaded ${todo.size} drive(s).")
             if (fresh > 0) append(" $fresh drive(s) now on the map.")
             if (waiting > 0) append(" $waiting being matched, usually ready in 1 to 2 minutes.")
+            append(cities)
         }
     }
 }
