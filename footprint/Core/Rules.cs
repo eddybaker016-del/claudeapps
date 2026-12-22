@@ -41,7 +41,7 @@ public static partial class Rules
     static readonly string[] noise = [@"\$Recycle.Bin\", @"\System Volume Information\", @"\Windows\Prefetch\", @"\Windows\Logs\", @"\Windows\SoftwareDistribution\",
         @"\Windows\System32\config\", @"\Windows\System32\LogFiles\", @"\Windows\System32\sru\", @"\Windows\System32\winevt\", @"\Windows\appcompat\",
         @"\Windows\ServiceState\", @"\Microsoft\Windows\Recent\", @"\Microsoft\Windows\WER\", @"\Microsoft\Windows\INetCache\", @"\ProgramData\Microsoft\Windows Defender\",
-        @"\ProgramData\USOShared\", @"\CrashDumps\", @"\Windows\System32\Tasks\"];
+        @"\ProgramData\USOShared\", @"\CrashDumps\", @"\AppData\Local\Microsoft\Windows\", @"\Windows\System32\Tasks\"];
     public static bool IsNoise(string path) => noise.Any(n => WinPath.Has(path, n)) || WinPath.Ext(path) == ".etl" || WinPath.Name(path).StartsWith("ntuser.dat", StringComparison.OrdinalIgnoreCase);
 
     static readonly string[] libs = [".dll", ".ocx", ".sys", ".cpl", ".ax", ".drv"];

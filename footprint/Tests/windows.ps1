@@ -37,7 +37,7 @@ Check 'msi files'   ((& $Exe show 'Pandoc') -match 'pandoc\.exe')
 Check 'msi kept'    (Test-Path "C:\Installers\$($msi.Name)")
 
 'mine' | Set-Content 'C:\Program Files\Notepad++\mine.txt'
-Check 'file added by hand' (Until 30 { (& $Exe find mine.txt) -match 'Notepad\+\+: .*\[You' })
+Check 'file added by hand' (Until 30 { (& $Exe find mine.txt) -match 'Notepad\+\+.*mine\.txt.*\[You' })
 
 & $Exe uninstall 'Notepad++' --silent --yes
 Check 'own uninstaller ran' (-not (Test-Path 'C:\Program Files\Notepad++\notepad++.exe'))
@@ -54,7 +54,7 @@ Copy-Item C:\Windows\System32\version.dll 'C:\Program Files\DemoApp\sub\demo.dll
 New-Item HKLM:\Software\DemoApp\Deep -Force | Out-Null
 Set-ItemProperty HKLM:\Software\DemoApp\Deep Answer 42
 sc.exe create DemoSvc binPath= 'C:\Program Files\DemoApp\demo.exe' start= demand
-Set-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run DemoApp 'C:\Program Files\DemoApp\demo.exe'
+reg.exe add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v DemoApp /d 'C:\Program Files\DemoApp\demo.exe' /f
 schtasks.exe /Create /TN DemoTask /TR 'C:\Program Files\DemoApp\demo.exe' /SC DAILY /F
 '@ | Set-Content "$dl\demo.ps1"
 Start-Process $setup "-NoProfile -ExecutionPolicy Bypass -File `"$dl\demo.ps1`"" -Wait
@@ -63,7 +63,7 @@ $name = ((& $Exe find 'sub\demo.dll') -split ': ')[0]
 $show = & $Exe show $name; $show
 foreach ($k in 'File', 'Dll', 'Registry', 'Service', 'Startup', 'Task') { Check "found $k" ($show -match "^$k ") }
 function There() { @((Test-Path 'C:\Program Files\DemoApp\sub\demo.dll'), (Test-Path HKLM:\Software\DemoApp\Deep), (Test-Path HKLM:\SYSTEM\CurrentControlSet\Services\DemoSvc),
-    [bool](Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run).DemoApp, (Test-Path C:\Windows\System32\Tasks\DemoTask)) }
+    [bool](Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -ErrorAction SilentlyContinue).DemoApp, (Test-Path C:\Windows\System32\Tasks\DemoTask)) }
 Check 'all there before' ((There) -notcontains $false)
 $out = & $Exe uninstall $name --leftovers-only --yes; $out
 Check 'all gone'         ((There) -notcontains $true)

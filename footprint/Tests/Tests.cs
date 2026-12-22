@@ -185,6 +185,7 @@ public class EngineTests
 
 public class RuleTests
 {
+    [Fact] public void Windows_own_app_data_is_noise() => Assert.True(Rules.IsNoise(@"C:\Users\E\AppData\Local\Microsoft\Windows\PowerShell\StartupProfileData-NonInteractive"));
     static string? P(string path, ItemKind k = ItemKind.File, int owners = 1) => Rules.Protect(new(k, path, "", DateTime.UtcNow), owners);
     [Theory]
     [InlineData(@"C:\Windows\System32\msvcp140.dll")] [InlineData(@"C:\Users\E\Documents\book.docx")] [InlineData(@"C:\Users\E\AppData\Roaming\StardewValley\Saves\me")]
