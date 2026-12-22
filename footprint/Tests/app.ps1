@@ -8,6 +8,12 @@ Start-Process $Setup '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
 $app = 'C:\Program Files\Footprint\Footprint.exe'
 Check 'installed' (Test-Path $app)
 Check 'starts with Windows' ((schtasks.exe /Query /TN Footprint /XML) -match 'HighestAvailable')
+Check 'and never times out' ((schtasks.exe /Query /TN Footprint /XML) -match 'PT0S')
+schtasks.exe /Run /TN Footprint | Out-Null
+Start-Sleep 12
+Check 'runs from its startup task' ([bool](Get-Process Footprint -ErrorAction SilentlyContinue))
+Get-Process Footprint -ErrorAction SilentlyContinue | Stop-Process -Force
+Start-Sleep 2
 $pics = "$env:RUNNER_TEMP\pages"
 $p = Start-Process $app '--smoke', $pics -PassThru
 if (-not $p.WaitForExit(120000)) { $p.Kill(); Check 'finished in time' $false }

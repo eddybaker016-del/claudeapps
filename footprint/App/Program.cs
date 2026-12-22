@@ -13,7 +13,7 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
-        if (args.Contains("--register")) return Tasks("/Create", "/TN", Task, "/SC", "ONLOGON", "/RL", "HIGHEST", "/TR", $"\"{Environment.ProcessPath}\" --tray", "/F");
+        if (args.Contains("--register")) return Register();
         if (args.Contains("--unregister")) return Tasks("/Delete", "/TN", Task, "/F");
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, "Footprint-Show", out var first);
         if (!first) { show.Set(); return 0; } // already running: bring that one to the front
@@ -23,6 +23,30 @@ static class Program
         new Thread(() => { while (true) { show.WaitOne(); w.BeginInvoke(w.Open); } }) { IsBackground = true }.Start();
         Application.Run(w);
         return w.Failed ? 1 : 0;
+    }
+
+    /// Starts with Windows, for whoever signs in, as administrator. Written out in full because the
+    /// default for a task is to stop after three days and not to run on battery.
+    static int Register()
+    {
+        var exe = System.Security.SecurityElement.Escape(Environment.ProcessPath);
+        var f = Path.GetTempFileName();
+        File.WriteAllText(f, $"""
+            <?xml version="1.0" encoding="UTF-16"?>
+            <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+              <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
+              <Principals><Principal id="Author"><GroupId>S-1-5-32-544</GroupId><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
+              <Settings>
+                <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+                <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+                <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+                <ExecutionTimeLimit>PT0S</ExecutionTimeLimit>
+                <Priority>5</Priority>
+              </Settings>
+              <Actions Context="Author"><Exec><Command>{exe}</Command><Arguments>--tray</Arguments></Exec></Actions>
+            </Task>
+            """, System.Text.Encoding.Unicode);
+        try { return Tasks("/Create", "/TN", Task, "/XML", f, "/F"); } finally { File.Delete(f); }
     }
 
     static int Tasks(params string[] args)
