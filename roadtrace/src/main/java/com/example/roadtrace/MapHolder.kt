@@ -12,6 +12,7 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.geometry.LatLngBounds
 import org.maplibre.android.location.LocationComponentActivationOptions
 import org.maplibre.android.location.modes.CameraMode
 import org.maplibre.android.location.modes.RenderMode
@@ -35,6 +36,14 @@ import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
 import org.maplibre.android.style.layers.PropertyFactory.symbolPlacement
 import org.maplibre.android.style.layers.PropertyFactory.symbolSpacing
+import org.maplibre.android.style.layers.PropertyFactory.textAnchor
+import org.maplibre.android.style.layers.PropertyFactory.textColor
+import org.maplibre.android.style.layers.PropertyFactory.textField
+import org.maplibre.android.style.layers.PropertyFactory.textFont
+import org.maplibre.android.style.layers.PropertyFactory.textHaloColor
+import org.maplibre.android.style.layers.PropertyFactory.textHaloWidth
+import org.maplibre.android.style.layers.PropertyFactory.textMaxWidth
+import org.maplibre.android.style.layers.PropertyFactory.textSize
 import org.maplibre.android.style.layers.SymbolLayer
 import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
@@ -45,6 +54,15 @@ import org.maplibre.geojson.Point
 val OPTION_COLORS = intArrayOf(0xFFFF9800.toInt(), 0xFF9C27B0.toInt(), 0xFF00ACC1.toInt())
 val OPTION_NAMES = listOf("Orange", "Purple", "Blue")
 private const val RED = "#E53935"
+
+private class CityLook(val fromZoom: Float, val small: Float, val big: Float)
+
+/** Sizes and zoom levels of the map's own names, so a red name takes the place of the black one exactly. */
+private val CITY_LOOKS = mapOf(
+    "city" to CityLook(3f, 13f, 18f),
+    "town" to CityLook(6f, 12f, 14f),
+    "village" to CityLook(9f, 10f, 12f),
+)
 
 /**
  * The map: OpenFreeMap's "Positron" style (free, no account, no key, no limits),
@@ -67,6 +85,10 @@ class MapHolder(ctx: Context) {
     var onPinTapped: (String) -> Unit = {}
     var onLongPress: (GeoPoint) -> Unit = {}
     var onPinLongPressed: (String) -> Unit = {}
+    /** A red city name was tapped (its OpenStreetMap id). */
+    var onCityTapped: (Long) -> Unit = {}
+    /** Any other city, town or village name on the map was tapped. */
+    var onPlaceTapped: (name: String, at: GeoPoint) -> Unit = { _, _ -> }
     /** A tap on the map that hit nothing (closes the pin card). */
     var onEmptyTap: () -> Unit = {}
     /** The camera moved, so anything pinned to a map spot must move too. */
@@ -111,9 +133,16 @@ class MapHolder(ctx: Context) {
         style = s
         s.addImage("arrow", arrowBitmap((14 * dp).toInt()))
         s.addImage("pin-plain", plainPinBitmap((26 * dp).toInt()))
-        for (id in listOf("waiting", "red", "gaps", "live", "pins")) {
+        // The map's own name layers, to know when one of those names is tapped.
+        placeLayers = s.layers.filterIsInstance<SymbolLayer>().filter { it.sourceLayer == "place" }.map { it.id }.toTypedArray()
+        for (id in listOf("city-edge", "waiting", "red", "gaps", "live", "cities", "pins")) {
             s.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList())))
         }
+        // The border of the tapped city, under the streets.
+        s.addLayer(LineLayer("city-edge", "city-edge").withProperties(
+            lineColor("#8E1B1B"), lineWidth(2.5f), lineDasharray(arrayOf(2.5f, 1.5f)),
+            lineJoin(Property.LINE_JOIN_ROUND),
+        ))
         s.addLayer(LineLayer("waiting", "waiting").withProperties(
             lineColor("#7A8A99"), lineWidth(2f), lineOpacity(0.7f),
             lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
@@ -140,6 +169,25 @@ class MapHolder(ctx: Context) {
             lineColor("#2979FF"), lineWidth(4f),
             lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
         ))
+        // Visited cities: the same name in red, on top of the map's black one. The map places
+        // names from the top layer down and hides any that would overlap, so the black one goes.
+        for ((kind, look) in CITY_LOOKS) {
+            s.addLayer(SymbolLayer("cities-$kind", "cities").withProperties(
+                textField(Expression.get("name")),
+                textFont(arrayOf("Noto Sans Bold")),
+                textSize(
+                    Expression.interpolate(
+                        Expression.linear(), Expression.zoom(),
+                        Expression.stop(7, look.small), Expression.stop(11, look.big),
+                    ),
+                ),
+                textMaxWidth(8f),
+                textAnchor(Property.TEXT_ANCHOR_BOTTOM),
+                textColor("#D50000"),
+                textHaloColor("#FFFFFF"),
+                textHaloWidth(1.5f),
+            ).withFilter(Expression.eq(Expression.get("kind"), kind)).apply { minZoom = look.fromZoom })
+        }
         s.addLayer(SymbolLayer("pins", "pins").withProperties(
             iconImage(Expression.get("icon")),
             iconAllowOverlap(true),
@@ -155,6 +203,8 @@ class MapHolder(ctx: Context) {
         ))
         pending?.let { show(it) }
         pendingLive?.let { showLive(it) }
+        showCities(cities)
+        showEdge(edge)
         if (wantLocation) startLocation()
     }
 
@@ -178,6 +228,20 @@ class MapHolder(ctx: Context) {
         m.queryRenderedFeatures(box, "gaps").firstOrNull()?.getStringProperty("key")?.let { key ->
             gapsByKey[key]?.let {
                 onGapTapped(it)
+                return true
+            }
+        }
+        val cityLayers = CITY_LOOKS.keys.map { "cities-$it" }.toTypedArray()
+        m.queryRenderedFeatures(box, *cityLayers).firstOrNull()?.getStringProperty("id")?.toLongOrNull()?.let {
+            onCityTapped(it)
+            return true
+        }
+        if (placeLayers.isNotEmpty()) {
+            m.queryRenderedFeatures(box, *placeLayers).firstOrNull {
+                it.hasProperty("name") && it.hasProperty("class") && it.getStringProperty("class") in CityBorders.KINDS
+            }?.let { f ->
+                val at = f.geometry() as? Point ?: return@let
+                onPlaceTapped(f.getStringProperty("name"), GeoPoint(at.latitude(), at.longitude()))
                 return true
             }
         }
@@ -232,6 +296,42 @@ class MapHolder(ctx: Context) {
                 }
             },
         ))
+    }
+
+    private var cities: List<City> = emptyList()
+    private var edge: City? = null
+    private var placeLayers: Array<String> = emptyArray()
+
+    /** Writes the names of the visited cities in red. */
+    fun showCities(visited: List<City>) {
+        cities = visited
+        source("cities")?.setGeoJson(FeatureCollection.fromFeatures(
+            visited.map { c ->
+                Feature.fromGeometry(Point.fromLngLat(c.lon, c.lat)).apply {
+                    addStringProperty("id", c.id.toString())
+                    addStringProperty("name", c.name)
+                    addStringProperty("kind", c.kind)
+                }
+            },
+        ))
+    }
+
+    /** Draws one city's border, or none. */
+    fun showEdge(city: City?) {
+        edge = city
+        source("city-edge")?.setGeoJson(FeatureCollection.fromFeatures(
+            city?.border.orEmpty().map { b ->
+                Feature.fromGeometry(LineString.fromLngLats((0 until b.size / 2).map { Point.fromLngLat(b[2 * it + 1], b[2 * it]) }))
+            },
+        ))
+    }
+
+    /** Zooms so the whole city fits on the screen. */
+    fun fit(city: City) {
+        follow(false)
+        val b = LatLngBounds.from(city.box.north, city.box.east, city.box.south, city.box.west)
+        val side = (32 * dp).toInt()
+        mapLibre?.animateCamera(CameraUpdateFactory.newLatLngBounds(b, side, (96 * dp).toInt(), side, (260 * dp).toInt()))
     }
 
     fun showLive(points: List<DoubleArray>) {

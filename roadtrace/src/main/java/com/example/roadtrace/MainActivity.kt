@@ -42,6 +42,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.AddLocationAlt
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -116,6 +117,8 @@ class MainActivity : ComponentActivity() {
             Events.changed()
         }.start()
         SyncWorker.hourly(app)
+        // First start with the city feature: get the borders for the drives already on the phone.
+        if (!Cities.started(app) && Settings.token(app).isNotBlank()) SyncWorker.soon(app)
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFFFF5252))) {
                 Screen(holder)
@@ -192,7 +195,35 @@ private fun Screen(holder: MapHolder) {
     var viewPhotos by remember { mutableStateOf<Pair<List<java.io.File>, Int>?>(null) }
     holder.onPinTapped = { viewPin = it }
     holder.onPinLongPressed = { viewPin = null; openPin = it }
-    holder.onEmptyTap = { viewPin = null }
+    var visited by remember { mutableStateOf<List<VisitedCity>>(emptyList()) }
+    var cityCard by remember { mutableStateOf<CityCard?>(null) }
+    fun openCity(city: City) { cityCard = CityCard(city.name, city) }
+    holder.onCityTapped = { id ->
+        viewPin = null
+        visited.firstOrNull { it.city.id == id }?.let { openCity(it.city) }
+    }
+    holder.onPlaceTapped = { name, at ->
+        viewPin = null
+        val asked = CityCard(name, null, "Looking up the border…")
+        cityCard = asked
+        scope.launch {
+            val answer = try {
+                val city = withContext(Dispatchers.IO) { Cities.find(ctx, name, at.latitude, at.longitude) }
+                when {
+                    city == null -> CityCard(name, null, "The map has no border for this place.")
+                    city.name == name -> CityCard(name, city)
+                    else -> CityCard(city.name, city, "$name is part of ${city.name}.")
+                }
+            } catch (e: Cities.NoInternet) {
+                CityCard(name, null, "Can't get the border right now. It comes by itself when the connection is back.")
+            } catch (e: Exception) {
+                CityCard(name, null, "Couldn't read the border: ${e.message ?: "unknown error"}")
+            }
+            if (cityCard === asked) cityCard = answer // unless something else was tapped meanwhile
+        }
+    }
+    holder.onEmptyTap = { viewPin = null; cityCard = null }
+    LaunchedEffect(cityCard) { holder.showEdge(cityCard?.city) }
     holder.onCameraMove = { cameraTick++ }
     holder.onLongPress = { p -> viewPin = null; openPin = Pins.add(ctx, p.latitude, p.longitude).id }
 
@@ -200,6 +231,8 @@ private fun Screen(holder: MapHolder) {
         val d = withContext(Dispatchers.IO) { loadMapData(ctx) }
         data = d
         holder.show(d)
+        visited = withContext(Dispatchers.IO) { Cities.visited(ctx) }
+        holder.showCities(visited.map { it.city })
     }
     LaunchedEffect(live?.revision) {
         val copy = synchronized(Recorder.line) { ArrayList(Recorder.line) }
@@ -348,6 +381,9 @@ private fun Screen(holder: MapHolder) {
                     )
                 }
             }
+            cityCard?.let { c ->
+                CityPanel(c, visited.firstOrNull { it.city.id == c.city?.id }?.visits.orEmpty(), onWhole = { holder.fit(it) }) { cityCard = null }
+            }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
@@ -439,6 +475,54 @@ private fun Screen(holder: MapHolder) {
 
 private val Glass = Color(0xCC1E2226)
 
+/** What the panel at the bottom shows after a tap on a city's name. */
+private class CityCard(val name: String, val city: City?, val note: String? = null)
+
+/** The tapped city: when Eddy was there, newest first. */
+@Composable
+private fun CityPanel(card: CityCard, visits: List<Visit>, onWhole: (City) -> Unit, onClose: () -> Unit) {
+    val ctx = LocalContext.current
+    Surface(shape = RoundedCornerShape(16.dp), color = Color(0xF01E2226), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    card.name, Modifier.weight(1f),
+                    color = if (visits.isEmpty()) Color.White else Color(0xFFFF8A80),
+                    fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium,
+                )
+                card.city?.let { c -> TextButton({ onWhole(c) }) { Text("Whole city") } }
+                IconButton(onClose) { Icon(Icons.Outlined.Close, "Close", tint = Color.White) }
+            }
+            card.note?.let { Text(it, Modifier.padding(end = 12.dp), color = Color.White, style = MaterialTheme.typography.bodySmall) }
+            if (card.city != null) {
+                Text(
+                    when (visits.size) {
+                        0 -> "Not visited yet"
+                        1 -> "1 visit"
+                        else -> "${visits.size} visits"
+                    },
+                    color = Color(0xFFB0BEC5), style = MaterialTheme.typography.bodySmall,
+                )
+                LazyColumn(Modifier.heightIn(max = 132.dp).padding(top = 4.dp, end = 12.dp)) {
+                    items(visits) { v ->
+                        Text(visitText(ctx, v), Modifier.padding(vertical = 3.dp), color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** "Dec 22, 2026, 11:20 AM to 11:34 AM", with the second date only when it's another day. */
+private fun visitText(ctx: Context, v: Visit): String {
+    val day = DateFormat.getMediumDateFormat(ctx)
+    val time = DateFormat.getTimeFormat(ctx)
+    val from = Date(v.from)
+    val start = "${day.format(from)}, ${time.format(from)}"
+    val to = v.to?.let { Date(it) } ?: return "$start, still there"
+    return if (day.format(from) == day.format(to)) "$start to ${time.format(to)}" else "$start to ${day.format(to)}, ${time.format(to)}"
+}
+
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 private fun RoundButton(
@@ -484,6 +568,7 @@ private fun SyncDialog(running: Boolean, step: String?, onSync: () -> Unit, onCl
                             "2. Uploads the drive and its streets to your private GitHub.\n" +
                             "3. GitHub matches the drive to the streets in 1 to 2 minutes.\n" +
                             "4. Downloads the red lines and draws them.\n" +
+                            "5. Gets the borders of new cities from OpenStreetMap.\n" +
                             "It runs by itself after each drive and every hour, and tries again by itself after an error.",
                         style = MaterialTheme.typography.bodySmall,
                     )

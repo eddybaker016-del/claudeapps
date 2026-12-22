@@ -89,6 +89,7 @@ dependencies {
     implementation("androidx.exifinterface:exifinterface:1.3.7")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // Android's own version is only a stub in tests
 
 
 }
