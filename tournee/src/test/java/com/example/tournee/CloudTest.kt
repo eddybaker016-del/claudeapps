@@ -72,6 +72,12 @@ class CloudTest {
     }
 
     @Test
+    fun theNewestVersionOfTheNewestTourIsFirst() {
+        val names = listOf("E(36141)(14-Dec-26).pdf", "E(36141)(14-Dec-26)-v10.pdf", "E(36141)(14-Dec-26)-v2.pdf", "E(36160)(21-Dec-26).pdf")
+        assertEquals(listOf(names[3], names[1], names[2], names[0]), Cloud.sortReports(names.map { Report(it, "x") }).map { it.name })
+    }
+
+    @Test
     fun spacesPickedUpWhenPastingTheKeyAreDropped() {
         assertEquals("github_pat_Ab1", Cloud.cleanKey(" github_pat_Ab1\n"))
     }
