@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/Core/">
+    <Project Path="Core/Footprint.Core.csproj" />
+  </Folder>
+  <Folder Name="/Tests/">
+    <Project Path="Tests/Footprint.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Tracker/">
+    <Project Path="Tracker/Footprint.Tracker.csproj" />
+  </Folder>
+</Solution>
