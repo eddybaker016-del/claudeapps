@@ -219,6 +219,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
     var waiting by remember { mutableStateOf<String?>(null) }
     // "Faire ma comptabilité": the albums to choose from, the reports to open, and a report that just arrived.
     var receiptAlbums by remember { mutableStateOf<List<Album>?>(null) }
+    var weekTours by remember { mutableStateOf(emptyList<String>()) }
     var reports by remember { mutableStateOf<List<Report>?>(null) }
     var reportReady by remember { mutableStateOf<String?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
@@ -309,18 +310,21 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
 
     fun showReceiptAlbums() {
         if (waiting != null) status = "Claude travaille déjà sur une demande."
-        else online("Vérification des photos…") { receiptAlbums = Cloud.albums(githubKey) }
+        else online("Vérification des photos…") {
+            weekTours = Cloud.weekTours(Cloud.list(githubKey), tour?.id, today())
+            receiptAlbums = Cloud.albums(githubKey)
+        }
     }
 
     fun showReports() = online("Recherche des rapports…") { reports = Cloud.reports(githubKey) }
 
     fun stamp() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
 
-    /** "Faire ma comptabilité": asks Claude for the expense report of a tour. */
-    fun requestReport(tourId: String, folders: List<String>) {
+    /** "Faire ma comptabilité": asks Claude for the week's expense report. */
+    fun requestReport(tourIds: List<String>, folders: List<String>) {
         receiptAlbums = null
         online("Demande envoyée à Claude…") {
-            Store.setRequest(ctx, Cloud.requestReport(githubKey, tourId, folders, stamp()))
+            Store.setRequest(ctx, Cloud.requestReport(githubKey, tourIds, folders, stamp()))
             waiting = "Demande envoyée. Le rapport arrivera ici."
         }
     }
@@ -382,7 +386,8 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
             try {
                 val online = Cloud.list(githubKey).filter { it.id !in Store.removed(ctx) }
                 offer = null
-                when (val step = Cloud.next(online, tour, tourName, done.keys, today())) {
+                val finished = online.map { it.id }.filter { Store.isFinished(ctx, it) }.toSet()
+                when (val step = Cloud.next(online, tour, tourName, done.keys, today(), finished)) {
                     is CloudStep.Open -> openCloud(step.tour, if (step.corrected) "${step.tour.title} : corrections reçues." else "${step.tour.title} reçue.")
                     is CloudStep.Offer -> if (step.tour !in later) offer = step.tour
                     null -> {}
@@ -593,7 +598,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
                 Banner("Nouvelle version ${u.versionName} disponible.", "Installer") { install(u) }
             }
             offer?.let { o ->
-                Banner("${o.title} est prête en ligne.", "Ouvrir", onLater = { later = later + o; offer = null }) { openCloudNow(o) }
+                Banner("${o.title} (${o.dates}) est prête en ligne.", "Ouvrir", onLater = { later = later + o; offer = null }) { openCloudNow(o) }
             }
             waiting?.let { Banner(it, "Arrêter d'attendre") { Store.setRequest(ctx, null); waiting = null } }
             reportReady?.let { Banner(it, "Voir", onLater = { reportReady = null }) { reportReady = null; showReports() } }
@@ -697,7 +702,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
         )
     }
     albums?.let { l -> AlbumsDialog(l, onPick = { requestTour(it) }) { albums = null } }
-    receiptAlbums?.let { l -> ReportDialog(l, tour?.id ?: "", onMake = { id, folders -> requestReport(id, folders) }) { receiptAlbums = null } }
+    receiptAlbums?.let { l -> ReportDialog(l, weekTours, onMake = { ids, folders -> requestReport(ids, folders) }) { receiptAlbums = null } }
     reports?.let { l -> ReportsDialog(l, onOpen = { r, share -> openReport(r, share) }) { reports = null } }
     cloudList?.let { l -> CloudDialog(l, tour?.id, onOpen = { openCloudNow(it) }) { cloudList = null } }
 
@@ -775,12 +780,12 @@ private fun AlbumsDialog(albums: List<Album>, onPick: (Album) -> Unit, onClose: 
 }
 
 private val RECEIPT_ALBUM = Regex("re[cç]u|receipt|d[ée]pense|pump|pompe|gas|essence", RegexOption.IGNORE_CASE)
-private val TOUR_NUMBER = Regex("[0-9A-Za-z-]{1,40}")
 
-/** "Faire ma comptabilité": the tour number and the albums with the receipts and the pump photos. */
+/** "Faire ma comptabilité": the week's tour numbers and the albums with the receipts and the pump photos. */
 @Composable
-private fun ReportDialog(albums: List<Album>, openTour: String, onMake: (String, List<String>) -> Unit, onClose: () -> Unit) {
-    var id by remember { mutableStateOf(openTour) }
+private fun ReportDialog(albums: List<Album>, weekTours: List<String>, onMake: (List<String>, List<String>) -> Unit, onClose: () -> Unit) {
+    var typed by remember { mutableStateOf(weekTours.joinToString(", ")) }
+    val ids = Cloud.tourNumbers(typed)
     var picked by remember {
         mutableStateOf(albums.filter { it.complete && RECEIPT_ALBUM.containsMatchIn(it.name) }.map { it.folder }.toSet())
     }
@@ -792,7 +797,8 @@ private fun ReportDialog(albums: List<Album>, openTour: String, onMake: (String,
                 if (albums.isEmpty()) {
                     Text("Aucune photo en ligne. Partagez d'abord l'album des reçus avec Claude dans la galerie.", fontSize = 13.sp, color = GREY)
                 } else {
-                    OutlinedTextField(id, { id = it.trim() }, label = { Text("N° de tournée") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(typed, { typed = it }, label = { Text("Tournées de la semaine") }, modifier = Modifier.fillMaxWidth())
+                    Text("Un seul rapport pour la semaine. Séparez les numéros par des virgules.", fontSize = 12.5.sp, color = GREY)
                     Spacer(Modifier.height(10.dp))
                     Text("Cochez les albums des reçus et des pompes. Vérifiez que toutes les photos y sont.", fontSize = 13.sp, color = GREY)
                     albums.forEach { a ->
@@ -813,8 +819,8 @@ private fun ReportDialog(albums: List<Album>, openTour: String, onMake: (String,
         },
         confirmButton = {
             TextButton(
-                onClick = { onMake(id, albums.map { it.folder }.filter { it in picked }) },
-                enabled = picked.isNotEmpty() && TOUR_NUMBER.matches(id),
+                onClick = { ids?.let { n -> onMake(n, albums.map { it.folder }.filter { it in picked }) } },
+                enabled = picked.isNotEmpty() && ids != null,
             ) { Text("Faire le rapport") }
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Fermer") } },

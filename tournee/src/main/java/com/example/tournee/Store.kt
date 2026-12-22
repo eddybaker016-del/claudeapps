@@ -51,6 +51,12 @@ object Store {
         return j.keys().asSequence().mapNotNull { k -> k.toIntOrNull()?.let { it to j.getLong(k) } }.toMap()
     }
 
+    /** Every stop of this tour was delivered, as it was when last opened here. */
+    fun isFinished(ctx: Context, tourId: String): Boolean {
+        val stops = stopKeys(ctx, tourId)?.keys ?: return false
+        return stops.isNotEmpty() && done(ctx, tourId).keys.containsAll(stops)
+    }
+
     fun setDone(ctx: Context, tourId: String, n: Int, at: Long?): Map<Int, Long> {
         val m = done(ctx, tourId).toMutableMap()
         if (at == null) m.remove(n) else m[n] = at
