@@ -4,8 +4,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 /** A tour online, known from its file name. [version] changes each time it is corrected; [first] / [last] are YYYY-MM-DD. */
 data class CloudTour(val id: String, val first: String, val last: String, val path: String, val version: String) {
@@ -18,7 +21,10 @@ data class Album(val folder: String, val name: String, val uploaded: Int, val ex
     val complete get() = uploaded >= expected
 }
 
-/** Claude's answer to a "Faire ma tournée" request. */
+/** An expense report (PDF) made by Claude. */
+data class Report(val name: String, val version: String)
+
+/** Claude's answer to a "Faire ma tournée" or "Faire ma comptabilité" request. */
 data class RequestStatus(val request: String, val state: String, val message: String)
 
 /** The GitHub key is missing, wrong, or can't do this. */
@@ -34,12 +40,17 @@ sealed interface CloudStep {
 
 /**
  * Eddy's tours in his private GitHub repo (Claude-apps, folder tournees/), with the same key as the gallery.
- * The app reads tours; the only thing it writes is a "Faire ma tournée" request, as a release: that starts Claude.
+ * and the expense reports in tournees/comptabilite/. The app only reads them; the one thing it writes is a
+ * "Faire ma tournée" or "Faire ma comptabilité" request, as a release: that starts Claude.
  */
 object Cloud {
     const val API = "https://api.github.com/repos/eddybaker016-del/Claude-apps"
-    const val REQUEST_PREFIX = "tournee-demande-"
+    const val TOUR_REQUEST = "tournee-demande-"
+    const val REPORT_REQUEST = "compta-demande-"
+    private const val REPORTS = "tournees/comptabilite"
     private const val PREFIX = "nuage:"
+    private const val JSON = "application/vnd.github+json"
+    private const val RAW = "application/vnd.github.raw+json"
     private val TOUR_FILE = Regex("""(\d{4}-\d\d-\d\d)_(\d{4}-\d\d-\d\d)_([0-9A-Za-z-]{1,40})\.json""")
     private val FOLDER = Regex("[0-9A-Za-z_-]+")
 
@@ -55,16 +66,42 @@ object Cloud {
     /** The tour file's text. */
     suspend fun fetch(key: String, tour: CloudTour, api: String = API): String = raw(key, tour.path, api)
 
-    /** Claude's last answer, or null when there is none yet. */
-    suspend fun status(key: String, api: String = API): RequestStatus? {
-        if (files(key, "tournees", api).none { it.first == "status.json" }) return null
-        val j = JSONObject(raw(key, "tournees/status.json", api))
-        return RequestStatus(j.getString("request"), j.getString("state"), j.getString("message"))
+    /** Claude's answer to the request [tag], or null when there is none yet. */
+    suspend fun status(key: String, tag: String, api: String = API): RequestStatus? {
+        val folder = if (tag.startsWith(REPORT_REQUEST)) REPORTS else "tournees"
+        if (files(key, folder, api).none { it.first == "status.json" }) return null
+        val j = JSONObject(raw(key, "$folder/status.json", api))
+        return RequestStatus(j.getString("request"), j.getString("state"), j.getString("message")).takeIf { it.request == tag }
+    }
+
+    /** The expense reports, newest tour and newest version first. */
+    suspend fun reports(key: String, api: String = API): List<Report> = sortReports(
+        files(key, REPORTS, api).filter { it.first.endsWith(".pdf") }.map { (name, sha) -> Report(name, sha) },
+    )
+
+    fun sortReports(all: List<Report>): List<Report> {
+        val version = Regex("""-v(\d+)\.pdf$""")
+        return all.sortedWith(
+            compareByDescending<Report> { it.name.replace(version, "").removeSuffix(".pdf") }
+                .thenByDescending { version.find(it.name)?.groupValues?.get(1)?.toIntOrNull() ?: 1 },
+        )
+    }
+
+    /** Downloads a report into [folder], in its own subfolder per version, and returns the file. */
+    suspend fun download(key: String, r: Report, folder: File, api: String = API): File {
+        val file = File(File(folder, r.version), r.name)
+        if (file.exists()) return file
+        val name = URLEncoder.encode(r.name, "UTF-8").replace("+", "%20")
+        file.parentFile?.mkdirs()
+        val part = File(file.path + ".part")
+        call(key, "GET", "$api/contents/$REPORTS/$name", accept = RAW) { input -> part.outputStream().use { input.copyTo(it) } }
+        check(part.renameTo(file)) { "Le rapport n'a pas pu être enregistré." }
+        return file
     }
 
     /** The albums shared from the gallery that hold photos. */
     suspend fun albums(key: String, api: String = API): List<Album> {
-        val folders = JSONArray(call(key, "GET", "$api/contents/photos")).objects()
+        val folders = JSONArray(text(key, "$api/contents/photos")).objects()
             .filter { it.getString("type") == "dir" }.map { it.getString("name") }.filter { FOLDER.matches(it) }
         return folders.mapNotNull { folder ->
             val names = files(key, "photos/$folder", api).map { it.first }
@@ -77,25 +114,36 @@ object Cloud {
     }
 
     /** Asks Claude to make a tour from an album; returns the request's tag. [stamp] is the time, yyyyMMdd-HHmmss. */
-    suspend fun request(key: String, folder: String, stamp: String, api: String = API): String {
-        val tag = REQUEST_PREFIX + stamp
-        val body = JSONObject().put("tag_name", tag).put("name", "Faire ma tournée").put("body", "album: photos/$folder")
-        call(key, "POST", "$api/releases", body = body.toString())
+    suspend fun requestTour(key: String, folder: String, stamp: String, api: String = API): String =
+        request(key, TOUR_REQUEST + stamp, "Faire ma tournée", "album: photos/$folder", api)
+
+    /** Asks Claude to make a tour's expense report from the receipt and pump albums; returns the request's tag. */
+    suspend fun requestReport(key: String, tourId: String, folders: List<String>, stamp: String, api: String = API): String =
+        request(
+            key, REPORT_REQUEST + stamp, "Faire ma comptabilité",
+            "tour: $tourId\nalbums: " + folders.joinToString(", ") { "photos/$it" }, api,
+        )
+
+    private suspend fun request(key: String, tag: String, name: String, text: String, api: String): String {
+        call(key, "POST", "$api/releases", body = JSONObject().put("tag_name", tag).put("name", name).put("body", text).toString()) { }
         return tag
     }
 
     private suspend fun files(key: String, folder: String, api: String): List<Pair<String, String>> =
-        JSONArray(call(key, "GET", "$api/contents/$folder")).objects()
+        JSONArray(text(key, "$api/contents/$folder")).objects()
             .filter { it.getString("type") == "file" }.map { it.getString("name") to it.getString("sha") }
 
     private suspend fun raw(key: String, path: String, api: String) =
-        call(key, "GET", "$api/contents/$path", accept = "application/vnd.github.raw+json")
+        text(key, "$api/contents/$path", RAW)
+
+    private suspend fun text(key: String, url: String, accept: String = JSON): String =
+        call(key, "GET", url, accept) { it.bufferedReader().readText() }
 
     private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 
-    private suspend fun call(
-        key: String, method: String, url: String, accept: String = "application/vnd.github+json", body: String? = null,
-    ): String = withContext(Dispatchers.IO) {
+    private suspend fun <T> call(
+        key: String, method: String, url: String, accept: String = JSON, body: String? = null, read: (InputStream) -> T,
+    ): T = withContext(Dispatchers.IO) {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.requestMethod = method
@@ -113,7 +161,7 @@ object Cloud {
                 conn.outputStream.use { it.write(body.toByteArray()) }
             }
             when (val status = conn.responseCode) {
-                200, 201 -> conn.inputStream.bufferedReader().use { it.readText() }
+                200, 201 -> conn.inputStream.use(read)
                 401 -> throw BadKey("Clé GitHub refusée (expirée ou mal collée) : vérifiez-la dans les réglages.")
                 403 -> throw BadKey("GitHub a refusé (403) : la clé doit avoir « Contents : Read and write », ou réessayez plus tard.")
                 404 -> throw BadKey("La clé GitHub ne voit pas le dépôt Claude-apps : prenez la même que la galerie.")

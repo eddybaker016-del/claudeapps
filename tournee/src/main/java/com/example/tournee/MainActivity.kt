@@ -1,5 +1,7 @@
 package com.example.tournee
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -42,15 +44,19 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Phone
+import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -86,11 +92,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -209,6 +217,10 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
     // "Faire ma tournée": the albums to choose from, and what Claude is doing with the last request.
     var albums by remember { mutableStateOf<List<Album>?>(null) }
     var waiting by remember { mutableStateOf<String?>(null) }
+    // "Faire ma comptabilité": the albums to choose from, the reports to open, and a report that just arrived.
+    var receiptAlbums by remember { mutableStateOf<List<Album>?>(null) }
+    var reports by remember { mutableStateOf<List<Report>?>(null) }
+    var reportReady by remember { mutableStateOf<String?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
     // A tour found online while another is in progress, and the ones put off with "Plus tard".
     var offer by remember { mutableStateOf<CloudTour?>(null) }
@@ -291,16 +303,54 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
     fun showCloudList() = online("Recherche des tournées…") { cloudList = Cloud.list(githubKey) }
 
     fun showAlbums() {
-        if (waiting != null) status = "Claude prépare déjà une tournée."
+        if (waiting != null) status = "Claude travaille déjà sur une demande."
         else online("Vérification des photos…") { albums = Cloud.albums(githubKey) }
+    }
+
+    fun showReceiptAlbums() {
+        if (waiting != null) status = "Claude travaille déjà sur une demande."
+        else online("Vérification des photos…") { receiptAlbums = Cloud.albums(githubKey) }
+    }
+
+    fun showReports() = online("Recherche des rapports…") { reports = Cloud.reports(githubKey) }
+
+    fun stamp() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+
+    /** "Faire ma comptabilité": asks Claude for the expense report of a tour. */
+    fun requestReport(tourId: String, folders: List<String>) {
+        receiptAlbums = null
+        online("Demande envoyée à Claude…") {
+            Store.setRequest(ctx, Cloud.requestReport(githubKey, tourId, folders, stamp()))
+            waiting = "Demande envoyée. Le rapport arrivera ici."
+        }
+    }
+
+    /** Opens a report in the phone's PDF app, or shares it (e-mail to accounting...). */
+    fun openReport(r: Report, share: Boolean) {
+        reports = null
+        online("Téléchargement du rapport…") {
+            val file = Cloud.download(githubKey, r, File(ctx.cacheDir, "rapports"))
+            val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+            val intent = if (share) {
+                val send = Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, uri)
+                send.clipData = ClipData.newRawUri(r.name, uri)
+                Intent.createChooser(send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), r.name)
+            } else {
+                Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/pdf").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            try {
+                ctx.startActivity(intent)
+            } catch (e: ActivityNotFoundException) {
+                error("Aucune app pour ouvrir les PDF sur ce téléphone.")
+            }
+        }
     }
 
     /** "Faire ma tournée": asks Claude to make the tour from an album. */
     fun requestTour(a: Album) {
         albums = null
         online("Demande envoyée à Claude…") {
-            val tag = Cloud.request(githubKey, a.folder, SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()))
-            Store.setRequest(ctx, tag)
+            Store.setRequest(ctx, Cloud.requestTour(githubKey, a.folder, stamp()))
             waiting = "Demande envoyée. La tournée arrivera ici."
         }
     }
@@ -308,19 +358,20 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
     /** Claude's answer to the request, if there is one waiting. */
     suspend fun checkRequest() {
         val (tag, at) = Store.request(ctx) ?: return
-        val s = Cloud.status(githubKey)?.takeIf { it.request == tag }
+        val report = tag.startsWith(Cloud.REPORT_REQUEST)
+        val s = Cloud.status(githubKey, tag)
         when {
             s != null && s.state != "working" -> {
                 Store.setRequest(ctx, null)
                 waiting = null
-                status = s.message
+                if (report && s.state == "ready") reportReady = s.message else status = s.message
             }
             System.currentTimeMillis() - at > REQUEST_LIMIT_MS -> {
                 Store.setRequest(ctx, null)
                 waiting = null
-                status = "Claude n'a pas répondu. Réessayez, ou demandez la tournée dans le chat."
+                status = "Claude n'a pas répondu. Réessayez, ou demandez dans le chat."
             }
-            else -> waiting = s?.message ?: "Demande envoyée. La tournée arrivera ici."
+            else -> waiting = s?.message ?: if (report) "Demande envoyée. Le rapport arrivera ici." else "Demande envoyée. La tournée arrivera ici."
         }
     }
 
@@ -495,6 +546,16 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
                             onClick = { menu = false; showAlbums() },
                         )
                         DropdownMenuItem(
+                            text = { Text("Faire ma comptabilité") },
+                            leadingIcon = { Icon(Icons.Default.Receipt, null) },
+                            onClick = { menu = false; showReceiptAlbums() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Mes rapports") },
+                            leadingIcon = { Icon(Icons.Default.Description, null) },
+                            onClick = { menu = false; showReports() },
+                        )
+                        DropdownMenuItem(
                             text = { Text("Ouvrir un fichier") },
                             leadingIcon = { Icon(Icons.Default.FolderOpen, null) },
                             onClick = { menu = false; onOpenFile() },
@@ -535,6 +596,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
                 Banner("${o.title} est prête en ligne.", "Ouvrir", onLater = { later = later + o; offer = null }) { openCloudNow(o) }
             }
             waiting?.let { Banner(it, "Arrêter d'attendre") { Store.setRequest(ctx, null); waiting = null } }
+            reportReady?.let { Banner(it, "Voir", onLater = { reportReady = null }) { reportReady = null; showReports() } }
             status?.let { Banner(it, "OK") { status = null } }
 
             if (t == null) {
@@ -635,6 +697,8 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
         )
     }
     albums?.let { l -> AlbumsDialog(l, onPick = { requestTour(it) }) { albums = null } }
+    receiptAlbums?.let { l -> ReportDialog(l, tour?.id ?: "", onMake = { id, folders -> requestReport(id, folders) }) { receiptAlbums = null } }
+    reports?.let { l -> ReportsDialog(l, onOpen = { r, share -> openReport(r, share) }) { reports = null } }
     cloudList?.let { l -> CloudDialog(l, tour?.id, onOpen = { openCloudNow(it) }) { cloudList = null } }
 
     if (showSettings) {
@@ -697,8 +761,7 @@ private fun AlbumsDialog(albums: List<Album>, onPick: (Album) -> Unit, onClose: 
                         Column(Modifier.fillMaxWidth().clickable(enabled = a.complete) { onPick(a) }.padding(vertical = 10.dp)) {
                             Text(a.name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = if (a.complete) Color(0xFF15171A) else GREY)
                             Text(
-                                if (a.complete) "${a.uploaded} photo${if (a.uploaded > 1) "s" else ""}"
-                                else "Envoi en cours : ${a.uploaded} photo${if (a.uploaded > 1) "s" else ""} pour le moment. Réessayez dans un instant.",
+                                photoCount(a),
                                 fontSize = 13.sp, color = if (a.complete) GREY else AMBER,
                             )
                         }
@@ -709,6 +772,80 @@ private fun AlbumsDialog(albums: List<Album>, onPick: (Album) -> Unit, onClose: 
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Fermer") } },
     )
+}
+
+private val RECEIPT_ALBUM = Regex("re[cç]u|receipt|d[ée]pense|pump|pompe|gas|essence", RegexOption.IGNORE_CASE)
+private val TOUR_NUMBER = Regex("[0-9A-Za-z-]{1,40}")
+
+/** "Faire ma comptabilité": the tour number and the albums with the receipts and the pump photos. */
+@Composable
+private fun ReportDialog(albums: List<Album>, openTour: String, onMake: (String, List<String>) -> Unit, onClose: () -> Unit) {
+    var id by remember { mutableStateOf(openTour) }
+    var picked by remember {
+        mutableStateOf(albums.filter { it.complete && RECEIPT_ALBUM.containsMatchIn(it.name) }.map { it.folder }.toSet())
+    }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Faire ma comptabilité") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (albums.isEmpty()) {
+                    Text("Aucune photo en ligne. Partagez d'abord l'album des reçus avec Claude dans la galerie.", fontSize = 13.sp, color = GREY)
+                } else {
+                    OutlinedTextField(id, { id = it.trim() }, label = { Text("N° de tournée") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(10.dp))
+                    Text("Cochez les albums des reçus et des pompes. Vérifiez que toutes les photos y sont.", fontSize = 13.sp, color = GREY)
+                    albums.forEach { a ->
+                        val on = a.folder in picked
+                        Row(
+                            Modifier.fillMaxWidth().clickable(enabled = a.complete) { picked = if (on) picked - a.folder else picked + a.folder },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Checkbox(checked = on, onCheckedChange = null, enabled = a.complete, modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp))
+                            Column(Modifier.padding(start = 6.dp)) {
+                                Text(a.name, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                                Text(photoCount(a), fontSize = 12.5.sp, color = if (a.complete) GREY else AMBER)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onMake(id, albums.map { it.folder }.filter { it in picked }) },
+                enabled = picked.isNotEmpty() && TOUR_NUMBER.matches(id),
+            ) { Text("Faire le rapport") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Fermer") } },
+    )
+}
+
+/** The expense reports: tap one to open the PDF, or share it. */
+@Composable
+private fun ReportsDialog(reports: List<Report>, onOpen: (Report, Boolean) -> Unit, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Mes rapports") },
+        text = {
+            if (reports.isEmpty()) Text("Aucun rapport pour le moment.")
+            LazyColumn {
+                items(reports) { r ->
+                    Row(Modifier.fillMaxWidth().clickable { onOpen(r, false) }, verticalAlignment = Alignment.CenterVertically) {
+                        Text(r.name.removeSuffix(".pdf"), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f).padding(vertical = 12.dp))
+                        IconButton(onClick = { onOpen(r, true) }) { Icon(Icons.Default.Share, "Partager", tint = GREEN) }
+                    }
+                    HorizontalDivider(color = LINE)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Fermer") } },
+    )
+}
+
+private fun photoCount(a: Album): String {
+    val n = "${a.uploaded} photo${if (a.uploaded > 1) "s" else ""}"
+    return if (a.complete) n else "Envoi en cours : $n pour le moment. Réessayez dans un instant."
 }
 
 /** The tours online, newest day first; tap one to open it. */

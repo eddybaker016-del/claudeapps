@@ -89,7 +89,7 @@ object Store {
     fun githubKey(ctx: Context): String = p(ctx).getString("githubKey", "") ?: ""
     fun setGithubKey(ctx: Context, k: String) = p(ctx).edit().putString("githubKey", Cloud.cleanKey(k)).apply()
 
-    /** The "Faire ma tournée" request Claude hasn't answered yet: its tag and when it was sent. */
+    /** The tour or expense report request Claude hasn't answered yet: its tag and when it was sent. */
     fun request(ctx: Context): Pair<String, Long>? =
         p(ctx).getString("request", null)?.let { it to p(ctx).getLong("requestAt", 0) }
     fun setRequest(ctx: Context, tag: String?) =
