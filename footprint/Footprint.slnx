@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/App/">
+    <Project Path="App/Footprint.App.csproj" />
+  </Folder>
   <Folder Name="/Core/">
     <Project Path="Core/Footprint.Core.csproj" />
   </Folder>
@@ -7,5 +10,8 @@
   </Folder>
   <Folder Name="/Tracker/">
     <Project Path="Tracker/Footprint.Tracker.csproj" />
+  </Folder>
+  <Folder Name="/Windows/">
+    <Project Path="Windows/Footprint.Windows.csproj" />
   </Folder>
 </Solution>

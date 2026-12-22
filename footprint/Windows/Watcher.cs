@@ -5,10 +5,10 @@ using Footprint.Core;
 using Microsoft.Diagnostics.Tracing;
 using Microsoft.Diagnostics.Tracing.Session;
 
-namespace Footprint.Tracker;
+namespace Footprint.Windows;
 
 /// Listens to Windows' own event log of file and process activity (ETW) and feeds the engine.
-sealed class Watcher(Store store, string installers) : IDisposable
+public sealed class Watcher(Store store, Func<string?> installers) : IDisposable
 {
     const string FileProvider = "Microsoft-Windows-Kernel-File", ProcessProvider = "Microsoft-Windows-Kernel-Process";
     const ulong CreateNewFile = 0x1000, DeletePath = 0x400, RenamePath = 0x800, Processes = 0x10;
@@ -16,14 +16,15 @@ sealed class Watcher(Store store, string installers) : IDisposable
 
     readonly BlockingCollection<Action<Engine>> queue = [];
     readonly List<(string Device, string Drive)> drives = Drives();
-    readonly TraceEventSession session = new("Footprint") { BufferSizeMB = 256, StopOnDispose = true };
+    readonly TraceEventSession session = new("Footprint-Files") { BufferSizeMB = 256, StopOnDispose = true };
     public static bool Verbose { get; set; }
+    public event Action<string>? Notice;
 
     public void Run(CancellationToken stop)
     {
         var probe = new WindowsProbe(installers);
-        var engine = new Engine(store, probe) { SteamManifests = WindowsProbe.SteamManifests };
-        engine.Notice += m => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {m}");
+        var engine = new Engine(store, probe) { SteamManifests = WindowsProbe.SteamManifests, Installers = installers };
+        engine.Notice += m => Notice?.Invoke(m);
         probe.Rebase();
         session.Source.Dynamic.All += Handle;
         session.EnableProvider(FileProvider, TraceEventLevel.Informational, CreateNewFile | DeletePath | RenamePath);
@@ -31,16 +32,18 @@ sealed class Watcher(Store store, string installers) : IDisposable
         foreach (var (pid, parent, exe) in Running()) engine.Seed(pid, parent, exe);
         var reader = new Thread(() => session.Source.Process()) { IsBackground = true, Name = "events" };
         reader.Start();
-        Console.WriteLine("Watching");
+        Notice?.Invoke("Watching");
+        using var net = new NetWatcher(store);
         var (lost, based, ticked) = (0, DateTime.UtcNow, DateTime.UtcNow);
         while (!stop.IsCancellationRequested)
         {
             if (queue.TryTake(out var a, 500)) a(engine);
             if (DateTime.UtcNow - ticked < TimeSpan.FromSeconds(1)) continue;
             ticked = DateTime.UtcNow;
-            if (session.EventsLost > lost) { lost = session.EventsLost; engine.EventsLost(); Console.Error.WriteLine($"Windows dropped {lost} events"); }
+            if (session.EventsLost > lost) { lost = session.EventsLost; engine.EventsLost(); Notice?.Invoke($"Windows dropped {lost} events"); }
             // An event is worked on before time moves on, so a busy moment can't close an install early.
             if (queue.Count == 0) engine.Tick(ticked);
+            net.Save(ticked);
             // Running programs add keys too. A regular new baseline keeps those out of the next install.
             if (!engine.Busy && ticked - based > TimeSpan.FromMinutes(30)) { probe.Rebase(); based = ticked; }
         }
@@ -84,7 +87,7 @@ sealed class Watcher(Store store, string installers) : IDisposable
     }
 
     /// Asks Windows directly. Only works while the process is still running.
-    static string? Ask(int pid)
+    internal static string? Ask(int pid)
     {
         const int limitedInformation = 0x1000;
         var h = OpenProcess(limitedInformation, false, pid);

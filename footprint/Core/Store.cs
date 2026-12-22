@@ -20,6 +20,11 @@ public sealed class Store : IDisposable
             CREATE TABLE IF NOT EXISTS item(program INTEGER NOT NULL REFERENCES program(id) ON DELETE CASCADE, kind INT NOT NULL,
               path TEXT NOT NULL COLLATE NOCASE, addedBy TEXT NOT NULL, at TEXT NOT NULL, replaced INT NOT NULL, PRIMARY KEY(program, path)) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS item_path ON item(path);
+            CREATE TABLE IF NOT EXISTS used(program INTEGER PRIMARY KEY REFERENCES program(id) ON DELETE CASCADE, at TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS alert(id INTEGER PRIMARY KEY, program INTEGER NOT NULL REFERENCES program(id) ON DELETE CASCADE, kind INT NOT NULL, path TEXT NOT NULL, at TEXT NOT NULL, seen INT NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS net(exe TEXT NOT NULL COLLATE NOCASE, month TEXT NOT NULL, bytes INT NOT NULL, PRIMARY KEY(exe, month)) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS download(path TEXT PRIMARY KEY COLLATE NOCASE, url TEXT NOT NULL, at TEXT NOT NULL, bytes INT NOT NULL) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS history(at TEXT NOT NULL, program TEXT NOT NULL, what TEXT NOT NULL);
             """);
     }
@@ -113,6 +118,24 @@ public sealed class Store : IDisposable
         return Query($"SELECT {ItemCols},program FROM item WHERE path LIKE $q ESCAPE '!' ORDER BY path LIMIT 500", r => (ReadItem(r), r.GetInt64(5)), ("$q", like))
             .Select(x => (Get(x.Item2)!, x.Item1)).ToList();
     }
+
+    public void Used(long program, DateTime at) => Run("INSERT INTO used VALUES($p,$t) ON CONFLICT(program) DO UPDATE SET at=$t", ("$p", program), ("$t", T(at)));
+    public Dictionary<long, DateTime> LastUsed() => Query("SELECT program,at FROM used", r => (r.GetInt64(0), T(r.GetString(1)))).ToDictionary(x => x.Item1, x => x.Item2);
+
+    public void Alert(long program, ItemKind kind, string path, DateTime at) => Run("INSERT INTO alert(program,kind,path,at) VALUES($p,$k,$a,$t)", ("$p", program), ("$k", (int)kind), ("$a", path), ("$t", T(at)));
+    public List<(long Id, long Program, ItemKind Kind, string Path, DateTime At)> Alerts() =>
+        Query("SELECT id,program,kind,path,at FROM alert WHERE seen=0 ORDER BY id DESC", r => (r.GetInt64(0), r.GetInt64(1), (ItemKind)r.GetInt32(2), r.GetString(3), T(r.GetString(4))));
+    public void AlertSeen(long id) => Run("UPDATE alert SET seen=1 WHERE id=$i", ("$i", id));
+
+    public void AddTraffic(string exe, DateTime at, long bytes) =>
+        Run("INSERT INTO net VALUES($e,$m,$b) ON CONFLICT(exe,month) DO UPDATE SET bytes=bytes+$b", ("$e", exe), ("$m", at.ToString("yyyy-MM")), ("$b", bytes));
+    public List<(string Exe, long Bytes)> Traffic(DateTime month) => Query("SELECT exe,bytes FROM net WHERE month=$m", r => (r.GetString(0), r.GetInt64(1)), ("$m", month.ToString("yyyy-MM")));
+
+    public void Download(string path, string url, DateTime at, long bytes) => Run("INSERT OR IGNORE INTO download VALUES($p,$u,$t,$b)", ("$p", path), ("$u", url), ("$t", T(at)), ("$b", bytes));
+    public List<(string Path, string Url, DateTime At, long Bytes)> Downloads() => Query("SELECT * FROM download ORDER BY at DESC LIMIT 500", r => (r.GetString(0), r.GetString(1), T(r.GetString(2)), r.GetInt64(3)));
+
+    public string? Setting(string name) => Query("SELECT value FROM setting WHERE name=$n", r => r.GetString(0), ("$n", name)).FirstOrDefault();
+    public void Set(string name, string value) => Run("INSERT INTO setting VALUES($n,$v) ON CONFLICT(name) DO UPDATE SET value=$v", ("$n", name), ("$v", value));
 
     public void Log(DateTime at, string program, string what) => Run("INSERT INTO history VALUES($t,$p,$w)", ("$t", T(at)), ("$p", program), ("$w", what));
     public List<(DateTime At, string Program, string What)> History(int max = 200) =>

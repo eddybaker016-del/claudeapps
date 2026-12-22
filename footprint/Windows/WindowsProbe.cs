@@ -3,10 +3,10 @@ using System.Management;
 using Footprint.Core;
 using Microsoft.Win32;
 
-namespace Footprint.Tracker;
+namespace Footprint.Windows;
 
 /// Reads the real PC for the engine.
-sealed class WindowsProbe(string installers) : ISystemProbe
+public sealed class WindowsProbe(Func<string?> folder) : ISystemProbe
 {
     const string Uninstall = @"Microsoft\Windows\CurrentVersion\Uninstall";
     static readonly string tasks = Path.Combine(Environment.SystemDirectory, "Tasks");
@@ -120,6 +120,7 @@ sealed class WindowsProbe(string installers) : ISystemProbe
 
     public string? KeepInstaller(string exe, int pid)
     {
+        if (folder() is not { } installers) return null;
         try
         {
             if (WinPath.Name(exe).Equals("msiexec.exe", StringComparison.OrdinalIgnoreCase))
@@ -140,7 +141,7 @@ sealed class WindowsProbe(string installers) : ISystemProbe
             src.CopyTo(to);
             return to;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ManagementException) { Console.Error.WriteLine($"Could not keep the installer: {e.Message}"); return null; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ManagementException) { return null; }
     }
 
     static string? MsiFile(int pid)

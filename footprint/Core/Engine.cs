@@ -22,6 +22,8 @@ public sealed class Engine(Store store, ISystemProbe sys)
     const string Msi = "msiexec.exe";
 
     public event Action<string>? Notice;
+    /// Folder with saved setup files. Anything started from it is a setup, whatever its name.
+    public Func<string?> Installers { get; set; } = () => null;
     public bool Busy => sessions.Count > 0;
 
     /// Processes that were already running when we started.
@@ -39,7 +41,7 @@ public sealed class Engine(Store store, ISystemProbe sys)
             if (!up.Files.ContainsKey(exe) || Rules.IsInstaller(exe) || WinPath.Has(exe, @"\Temp\")) s = up;
         }
         else if (IsMsi(exe) && sessions.LastOrDefault() is { } running) s = running; // the Windows Installer service working for a setup
-        else if (Rules.IsInstaller(exe) && !IsMsiService(exe, parent))
+        else if ((Rules.IsInstaller(exe) || (Installers() is { } kept && WinPath.IsUnder(exe, kept))) && !IsMsiService(exe, parent))
         {
             s = new Session { Installer = exe, Start = t, Last = t };
             sessions.Add(s);
@@ -48,6 +50,7 @@ public sealed class Engine(Store store, ISystemProbe sys)
         }
         if (s != null) { s.Live.Add(pid); s.Last = t; s.Msi |= IsMsi(exe); }
         procs[pid] = new(parent, exe, s);
+        if (s == null && store.OwnerOfExe(exe) is { } p) store.Used(p.Id, t);
     }
 
     static bool IsMsi(string exe) => WinPath.Name(exe).Equals(Msi, StringComparison.OrdinalIgnoreCase);
@@ -142,6 +145,8 @@ public sealed class Engine(Store store, ISystemProbe sys)
         foreach (var x in files) if (!Place(x)) plain.Add(x);
         plain.AddRange(extra.Select(x => new Item(x.Kind, x.Path, WinPath.Name(s.Installer), s.Start)));
         store.Add(p.Id, plain);
+        // The first install's service or startup entry is worth a look, and so is one that an update sneaks in.
+        foreach (var x in extra.Where(x => x.Kind is ItemKind.Service or ItemKind.Startup or ItemKind.Task)) store.Alert(p.Id, x.Kind, x.Path, now);
         store.Log(now, p.Name, $"{(update ? "Updated" : "Installed")}, {plain.Count} things added");
         Notice?.Invoke($"{(update ? "Updated" : "Installed")}: {p.Name}, {plain.Count} things added");
     }
