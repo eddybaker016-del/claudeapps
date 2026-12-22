@@ -140,7 +140,6 @@ object Cloud {
         val upcoming = online.filter { it.id != open?.id && it.last >= today }.minByOrNull { it.first }
         return when {
             upcoming != null -> if (busy) CloudStep.Offer(upcoming) else CloudStep.Open(upcoming, corrected = false)
-            open == null -> online.maxByOrNull { it.last }?.let { CloudStep.Open(it, corrected = false) }
             same != null && version == null && busy -> CloudStep.Offer(same)
             else -> null
         }

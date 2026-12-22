@@ -38,10 +38,10 @@ class CloudTest {
     }
 
     @Test
-    fun oldToursNeverPushOutTheOpenOne() {
+    fun oldToursNeverOpenByThemselves() {
         val old = online("Z", "2026-12-01")
         assertNull(Cloud.next(listOf(old), open, Cloud.nameFor("1"), setOf(1, 2), today))
-        assertEquals(CloudStep.Open(old, false), Cloud.next(listOf(old), null, null, emptySet(), today))
+        assertNull(Cloud.next(listOf(old), null, null, emptySet(), today))
         assertNull(Cloud.next(emptyList(), null, null, emptySet(), today))
     }
 
