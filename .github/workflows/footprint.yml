@@ -1,7 +1,7 @@
 name: Footprint (Windows)
 
-# Builds the Windows app and tries it on a real, throwaway Windows machine.
-# It does not publish a release: the Android apps update from the newest release, so that must stay theirs.
+# Builds the Windows app, tries it on a real, throwaway Windows machine and, on main, updates its download.
+# Its download has one fixed release, "footprint", never marked as the latest: the Android apps update from the latest.
 on:
   pull_request:
     paths: ["footprint/**", ".github/workflows/footprint.yml"]
@@ -16,7 +16,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: footprint
@@ -26,20 +26,45 @@ jobs:
         with:
           persist-credentials: false
       - name: Tests
-        run: |
-          dotnet --version
-          dotnet test Tests
+        run: dotnet test Tests
       - name: Build
-        run: dotnet publish Tracker -c Release -r win-x64 --self-contained -o out
-      - name: Try it with real installs
+        run: |
+          dotnet publish Tracker -c Release -r win-x64 --self-contained -o cli
+          dotnet publish App -c Release -r win-x64 --self-contained -o out "-p:Version=0.1.$env:GITHUB_RUN_NUMBER"
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=0.1.$env:GITHUB_RUN_NUMBER" setup.iss
+          Get-Item FootprintSetup.exe
+      - name: Try the engine with real installs
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./Tests/windows.ps1 -Exe "$PWD\out\footprint.exe"
+        run: ./Tests/windows.ps1 -Exe "$PWD\cli\footprint-cli.exe"
+      - name: Install the app and open every page
+        run: ./Tests/app.ps1 -Setup "$PWD\FootprintSetup.exe"
       - name: Show the event log if it failed
         if: failure()
         run: Get-Content "$env:RUNNER_TEMP\watch.log" -TotalCount 3000 -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: footprint-windows
-          path: footprint/out
+          name: FootprintSetup
+          path: footprint/FootprintSetup.exe
           retention-days: 7
+
+  publish:
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Put the new setup on the footprint release
+        run: |
+          gh run download "$GITHUB_RUN_ID" -n FootprintSetup
+          NOTES="Footprint for Windows 10 and 11, version 0.1.$GITHUB_RUN_NUMBER. Download FootprintSetup.exe and run it."
+          gh release view footprint >/dev/null 2>&1 || gh release create footprint --title Footprint --notes "$NOTES" --target "$GITHUB_SHA" --latest=false
+          gh release upload footprint FootprintSetup.exe --clobber
+          gh release edit footprint --notes "$NOTES" --latest=false

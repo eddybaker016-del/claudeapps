@@ -1,13 +1,10 @@
-using System.Diagnostics;
-using System.Security.AccessControl;
-using System.Security.Principal;
 using Footprint.Core;
-using Footprint.Tracker;
+using Footprint.Windows;
 
 // Command line for the tracking engine. The app's screens will use the same parts.
 var data = Environment.GetEnvironmentVariable("FOOTPRINT_DATA") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Footprint");
 var installers = Environment.GetEnvironmentVariable("FOOTPRINT_INSTALLERS") ?? (Directory.Exists(@"D:\") && new DriveInfo("D").DriveType == DriveType.Fixed ? @"D:\Installers" : @"C:\Installers");
-SafeFolder(data);
+SafeFolder.Make(data);
 using var store = new Store(Path.Combine(data, "footprint.db"));
 var remover = new Remover(store, new WindowsItems(), Path.Combine(data, "Backups"));
 var words = args.Where(a => !a.StartsWith("--")).ToArray();
@@ -18,8 +15,9 @@ switch (words.FirstOrDefault())
     case "watch":
         Watcher.Verbose = args.Contains("--verbose");
         using (var stop = new CancellationTokenSource())
-        using (var w = new Watcher(store, installers))
+        using (var w = new Watcher(store, () => installers))
         {
+            w.Notice += m => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {m}");
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
             w.Run(stop.Token);
         }
@@ -39,7 +37,7 @@ switch (words.FirstOrDefault())
     case "uninstall":
     {
         var p = Named(rest);
-        if (!args.Contains("--leftovers-only") && p.UninstallCommand != "") RunOwnUninstaller(p);
+        if (!args.Contains("--leftovers-only") && !OwnUninstaller.Run(p, args.Contains("--silent"))) { Console.Error.WriteLine("Its uninstaller did not finish, so nothing was deleted."); return 3; }
         var plan = remover.Plan(p.Id);
         string? Keep(PlanLine l) => l.Keep ?? (l.Item.AddedBy == "You" ? "Added by you" : null);
         foreach (var l in plan) Console.WriteLine($"{(Keep(l) == null ? "delete" : "keep  ")} {l.Item.Kind,-9} {l.Item.Path}{(Keep(l) is { } why ? $"  ({why})" : "")}");
@@ -75,32 +73,4 @@ TrackedProgram Named(string name)
     Console.Error.WriteLine(hit.Count == 0 ? $"No program called {name}" : "Which one? " + string.Join(", ", hit.Select(h => h.Name)));
     Environment.Exit(1);
     return null!;
-}
-
-void RunOwnUninstaller(TrackedProgram p)
-{
-    var (exe, a) = Rules.SplitCommand(Environment.ExpandEnvironmentVariables(p.UninstallCommand), File.Exists);
-    var key = new Item(ItemKind.Registry, p.UninstallKey, "", DateTime.UtcNow);
-    var sys = new WindowsItems();
-    if (!sys.Exists(key)) return; // already uninstalled
-    if (args.Contains("--silent")) a += WinPath.Name(exe).StartsWith("msiexec", StringComparison.OrdinalIgnoreCase) ? " /qn" : " /S";
-    Console.WriteLine($"Running its own uninstaller: {exe} {a}");
-    using (var u = Process.Start(new ProcessStartInfo(exe, a) { UseShellExecute = true })) u?.WaitForExit();
-    // Many uninstallers hand over to a copy of themselves and exit at once.
-    for (var i = 0; i < 60 && sys.Exists(key); i++) Thread.Sleep(1000);
-    if (sys.Exists(key)) { Console.Error.WriteLine("Its uninstaller did not finish, so nothing was deleted."); Environment.Exit(3); }
-    Thread.Sleep(3000);
-}
-
-// Only administrators may change this folder: a planted backup could otherwise put files anywhere.
-static void SafeFolder(string dir)
-{
-    var s = new DirectorySecurity();
-    s.SetAccessRuleProtection(true, false);
-    const InheritanceFlags all = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-    foreach (var (who, what) in new[] { (WellKnownSidType.BuiltinAdministratorsSid, FileSystemRights.FullControl), (WellKnownSidType.LocalSystemSid, FileSystemRights.FullControl), (WellKnownSidType.BuiltinUsersSid, FileSystemRights.ReadAndExecute) })
-        s.AddAccessRule(new(new SecurityIdentifier(who, null), what, all, PropagationFlags.None, AccessControlType.Allow));
-    s.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null));
-    var d = new DirectoryInfo(dir);
-    if (d.Exists) d.SetAccessControl(s); else s.CreateDirectory(dir);
 }

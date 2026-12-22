@@ -4,10 +4,10 @@ using System.Text.Json;
 using Footprint.Core;
 using Microsoft.Win32;
 
-namespace Footprint.Tracker;
+namespace Footprint.Windows;
 
 /// Saves, deletes and restores registry keys, services, startup entries and scheduled tasks.
-sealed class WindowsItems : ISystemItems
+public sealed class WindowsItems : ISystemItems
 {
     const string Services = @"SYSTEM\CurrentControlSet\Services\";
     sealed record Value(RegistryValueKind Kind, string Text);
@@ -79,6 +79,10 @@ sealed class WindowsItems : ISystemItems
         }
         finally { File.Delete(f); }
     }
+
+    /// The service only runs when its program asks for it.
+    public static void SetServiceManual(string name) => Run("sc.exe", "config", name, "start=", "demand");
+    public static void DisableTask(string name) => Run("schtasks.exe", "/Change", "/TN", name, "/DISABLE");
 
     static void Run(string exe, params string[] args)
     {

@@ -56,7 +56,8 @@ for b in list(pages(f"repos/{REPO}/branches")):
         delete(f"branch {name}", f"repos/{REPO}/git/refs/heads/{name}")
 
 # 2. Old releases. Keep the newest few and every release an app still updates from.
-releases = sorted(pages(f"repos/{REPO}/releases"), key=lambda r: r["created_at"], reverse=True)
+# The "footprint" release is the Windows app's fixed download: never counted, never deleted.
+releases = sorted((r for r in pages(f"repos/{REPO}/releases") if r["tag_name"] != "footprint"), key=lambda r: r["created_at"], reverse=True)
 if releases and KEEP_RELEASES > 0:
     keep = {r["tag_name"] for r in releases[:KEEP_RELEASES]}
     newest = releases[0]["tag_name"]

@@ -80,5 +80,5 @@ Stop-Process $w -Force -ErrorAction SilentlyContinue
 (Log) -split "`n" | Where-Object { $_ -notmatch '^  ' }
 Get-Content "$log.err"
 if ($fail) { "$fail failed"; exit 1 }
-'All good'
+'Engine good'
 exit 0
