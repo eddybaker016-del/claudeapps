@@ -54,8 +54,8 @@ sealed class Watcher(Store store, string installers) : IDisposable
             if ((int)e.ID == Started)
             {
                 int id = Convert.ToInt32(e.PayloadByName("ProcessID")), parent = Convert.ToInt32(e.PayloadByName("ParentProcessID"));
-                var exe = Dos(e.PayloadByName("ImageName") as string);
-                if (Verbose) Console.WriteLine($"  start {id} <- {parent} {exe}");
+                var exe = Dos(e.PayloadByName("ImageName") as string) ?? Dos(DevicePath(e.EventData())) ?? Ask(id);
+                if (Verbose) Console.WriteLine($"  start {id} <- {parent} {exe ?? $"no path: v{e.Version} {string.Join(',', e.PayloadNames)} {Convert.ToHexString(e.EventData())}"}");
                 if (exe != null) queue.Add(x => x.Started(id, parent, exe, t));
             }
             else if ((int)e.ID == Stopped) { var id = Convert.ToInt32(e.PayloadByName("ProcessID")); queue.Add(x => x.Stopped(id, t)); }
@@ -72,6 +72,31 @@ sealed class Watcher(Store store, string installers) : IDisposable
             case Deleted: queue.Add(x => x.Deleted(path)); break;
         }
     }
+
+    /// The program path sits after a variable-length security label, which the event library misreads. So look for it in the raw bytes.
+    static string? DevicePath(byte[] data)
+    {
+        var at = data.AsSpan().IndexOf(System.Text.Encoding.Unicode.GetBytes(@"\Device\"));
+        if (at < 0) return null;
+        var end = at;
+        while (end + 1 < data.Length && (data[end] | data[end + 1]) != 0) end += 2;
+        return System.Text.Encoding.Unicode.GetString(data, at, end - at);
+    }
+
+    /// Asks Windows directly. Only works while the process is still running.
+    static string? Ask(int pid)
+    {
+        const int limitedInformation = 0x1000;
+        var h = OpenProcess(limitedInformation, false, pid);
+        if (h == 0) return null;
+        try { var b = new char[32768]; var n = b.Length; return QueryFullProcessImageName(h, 0, b, ref n) ? new string(b, 0, n) : null; }
+        finally { CloseHandle(h); }
+    }
+
+    [DllImport("kernel32.dll")] static extern nint OpenProcess(int access, bool inherit, int pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(nint h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW")]
+    static extern bool QueryFullProcessImageName(nint h, int flags, [Out] char[] name, ref int size);
 
     /// \Device\HarddiskVolume3\x to C:\x
     string? Dos(string? p)
