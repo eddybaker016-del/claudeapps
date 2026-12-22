@@ -1,0 +1,45 @@
+name: Footprint (Windows)
+
+# Builds the Windows app and tries it on a real, throwaway Windows machine.
+# It does not publish a release: the Android apps update from the newest release, so that must stay theirs.
+on:
+  pull_request:
+    paths: ["footprint/**", ".github/workflows/footprint.yml"]
+  push:
+    branches: [main]
+    paths: ["footprint/**", ".github/workflows/footprint.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: footprint
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Tests
+        run: |
+          dotnet --version
+          dotnet test Tests
+      - name: Build
+        run: dotnet publish Tracker -c Release -r win-x64 --self-contained -o out
+      - name: Try it with real installs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./Tests/windows.ps1 -Exe "$PWD\out\footprint.exe"
+      - name: Show the event log if it failed
+        if: failure()
+        run: Get-Content "$env:RUNNER_TEMP\watch.log" -TotalCount 3000 -ErrorAction SilentlyContinue
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: footprint-windows
+          path: footprint/out
+          retention-days: 7
