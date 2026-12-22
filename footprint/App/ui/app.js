@@ -122,7 +122,7 @@ async function load(top) {
 async function refresh() { D = await call('state'); if (!['cleanup', 'search'].includes(S.pg)) await load(); else frame(); }
 function go(pg, id) { Object.assign(S, { pg, id: id ?? null, k: 'all', f: '', max: 200, data: null }); return load(true); }
 function toast(h, ms = 6000) { clearTimeout(tm); $('toast').innerHTML = h; $('toast').classList.add('on'); tm = setTimeout(() => $('toast').classList.remove('on'), ms); }
-function fail(e) { toast(`<b>That didn’t work</b><br>${esc(e.message)}`, 10000); }
+function fail(e) { window.lastError = e.message; toast(`<b>That didn’t work</b><br>${esc(e.message)}`, 10000); }
 let soon; function notice(t) { if (/^(Installed|Updated|Install started|.*could not)/.test(t)) toast(`<b>${esc(t)}</b>`, 8000); clearTimeout(soon); soon = setTimeout(() => refresh().catch(fail), 1200); }
 
 // ---- complete uninstall

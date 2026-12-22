@@ -63,7 +63,7 @@ sealed class Api(Store store, Remover remover, string backups, Func<Func<string?
                 var items = store.Items(p.Id);
                 return new { p.Id, p.ParentId, kind = p.Kind.ToString(), p.Name, p.Folder, p.AddedBy, at = p.InstalledAt, p.Complete, count = items.Count, dlls = items.Count(i => i.Kind == ItemKind.Dll), bytes = Bytes(p.Id, items, now), used = used.TryGetValue(p.Id, out var u) ? u : (DateTime?)null };
             }).ToList(),
-            alerts = store.Alerts().Select(x => new { x.Id, program = store.Get(x.Program)?.Name, x.Program, kind = x.Kind.ToString(), name = WinPath.Name(x.Path), x.At }),
+            alerts = store.Alerts().Select(x => new { x.Id, program = store.Get(x.Program)?.Name, programId = x.Program, kind = x.Kind.ToString(), name = WinPath.Name(x.Path), x.At }),
             history = store.History(30).Select(h => new { h.At, h.Program, h.What })
         };
     }

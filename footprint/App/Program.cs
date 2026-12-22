@@ -176,11 +176,11 @@ sealed class MainWindow : Form
         {
             Directory.CreateDirectory(smoke!);
             await System.Threading.Tasks.Task.Delay(6000);
-            foreach (var p in new[] { "home", "programs", "search", "cleanup", "installers", "startup", "downloads", "space", "compare", "alerts", "unused", "internet", "backups" })
+            foreach (var p in new[] { "home", "programs", "search", "cleanup", "installers", "startup", "downloads", "space", "compare", "alerts", "unused", "internet", "backups", "program" })
             {
-                await c.ExecuteScriptAsync($"go('{p}')");
+                await c.ExecuteScriptAsync(p == "program" ? "go('program', D.programs[0].id)" : $"go('{p}')");
                 await System.Threading.Tasks.Task.Delay(1500);
-                var t = await c.ExecuteScriptAsync("document.querySelector('h1').textContent + ' | ' + (window.lastError || 'ok') + ' | ' + document.getElementById('m').innerText.length");
+                var t = await c.ExecuteScriptAsync("document.querySelector('h1').textContent + ' | ' + (window.lastError || 'ok') + ' | ' + document.getElementById('m').innerText.length + ' | ' + D.programs.length + ' programs, ' + D.alerts.length + ' alerts, ' + (S.data ? S.data.length : '-') + ' rows'");
                 File.AppendAllText(Path.Combine(smoke!, "pages.txt"), $"{p}: {t}\n");
                 if (!t.Contains("| ok |")) Failed = true;
                 using var f = File.Create(Path.Combine(smoke!, p + ".png"));
