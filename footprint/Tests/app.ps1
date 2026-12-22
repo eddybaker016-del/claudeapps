@@ -12,6 +12,16 @@ Check 'and never times out' ((schtasks.exe /Query /TN Footprint /XML) -match 'PT
 schtasks.exe /Run /TN Footprint | Out-Null
 Start-Sleep 12
 Check 'runs from its startup task' ([bool](Get-Process Footprint -ErrorAction SilentlyContinue))
+# Install something while the app itself is watching from the tray.
+@'
+New-Item -ItemType Directory 'C:\Program Files\DemoTwo' | Out-Null
+Copy-Item C:\Windows\System32\where.exe 'C:\Program Files\DemoTwo\two.exe'
+reg.exe add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v DemoTwo /d 'C:\Program Files\DemoTwo\two.exe' /f
+'@ | Set-Content "$env:USERPROFILE\Downloads\two.ps1"
+Start-Process "$env:USERPROFILE\Downloads\demo-setup.exe" "-NoProfile -ExecutionPolicy Bypass -File `"$env:USERPROFILE\Downloads\two.ps1`"" -Wait
+$seen = $false
+for ($i = 0; $i -lt 60 -and -not $seen; $i++) { Start-Sleep 1; $seen = [bool]((& "$PWD\cli\footprint-cli.exe" find 'Run\DemoTwo') -match 'DemoTwo') }
+Check 'the app sees an install by itself' $seen
 Get-Process Footprint -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep 2
 $pics = "$env:RUNNER_TEMP\pages"
