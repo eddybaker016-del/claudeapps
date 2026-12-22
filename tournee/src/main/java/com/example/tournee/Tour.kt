@@ -4,8 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * One tournée, as Claude writes it to the private repo's `tournees/` folder
- * (one file per tour, named `<first day>_<tour n°>.json`). No client names, ever.
+ * One tournée, as Claude writes it: put online for the app to fetch (see Cloud.kt),
+ * or sent as a file (`tournee-<n°>.json`). No client names, ever.
  *
  * {"format":1, "id":"36141", "title":"Tournée 36141", "dates":"15 – 18 déc. 2026",
  *  "days":[{"key":"2026-12-15","label":"mar. 15 déc."}, ...],
