@@ -1,6 +1,7 @@
 package com.example.tournee
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** The truck, for TomTom's truck route. Metres and kilograms; blank = not given. */
@@ -46,6 +47,35 @@ object Store {
         p(ctx).edit().putString("done_$tourId", j.toString()).apply()
         return m
     }
+
+    /** Replaces all the Livré times of a tour (after a correction moved its stop numbers). */
+    fun setAllDone(ctx: Context, tourId: String, done: Map<Int, Long>) {
+        val j = JSONObject()
+        done.forEach { (k, v) -> j.put(k.toString(), v) }
+        p(ctx).edit().putString("done_$tourId", j.toString()).apply()
+    }
+
+    /** Which client each stop n° was when the tour was last opened, to carry Livré over to a corrected version. */
+    fun stopKeys(ctx: Context, tourId: String): Map<Int, StopKey>? = try {
+        p(ctx).getString("stops_$tourId", null)?.let { JSONObject(it) }?.let { j ->
+            j.keys().asSequence().associate { n ->
+                val a = j.getJSONArray(n)
+                n.toInt() to StopKey(a.getString(0), if (a.isNull(1)) null else a.getString(1), a.getString(2))
+            }
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    fun saveStopKeys(ctx: Context, tourId: String, keys: Map<Int, StopKey>) {
+        val j = JSONObject()
+        keys.forEach { (n, k) -> j.put(n.toString(), JSONArray().put(k.client).put(k.street ?: JSONObject.NULL).put(k.day)) }
+        p(ctx).edit().putString("stops_$tourId", j.toString()).apply()
+    }
+
+    /** The private code for the tours online. */
+    fun cloudCode(ctx: Context): String = p(ctx).getString("cloudCode", "") ?: ""
+    fun setCloudCode(ctx: Context, c: String) = p(ctx).edit().putString("cloudCode", Cloud.cleanCode(c)).apply()
 
     fun tomtomKey(ctx: Context): String = p(ctx).getString("tomtomKey", "") ?: ""
     fun setTomtomKey(ctx: Context, k: String) = p(ctx).edit().putString("tomtomKey", k.trim()).apply()

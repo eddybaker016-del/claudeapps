@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Phone
@@ -64,6 +65,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -113,6 +115,8 @@ private fun Color.argb(): Int =
 class MainActivity : ComponentActivity() {
     private lateinit var holder: MapHolder
     private val imported = mutableStateOf<Uri?>(null)
+    /** Goes up each time the app comes to the front, to look for new tours. */
+    private val opened = mutableIntStateOf(0)
     private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> imported.value = uri }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -129,7 +133,7 @@ class MainActivity : ComponentActivity() {
                     surface = Color.White,
                 ),
             ) {
-                App(holder, imported) { openFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+                App(holder, imported, opened.intValue) { openFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
             }
         }
     }
@@ -154,7 +158,7 @@ class MainActivity : ComponentActivity() {
         if (uri != null) imported.value = uri
     }
 
-    override fun onStart() { super.onStart(); holder.onStart() }
+    override fun onStart() { super.onStart(); holder.onStart(); opened.intValue++ }
     override fun onResume() { super.onResume(); holder.onResume() }
     override fun onPause() { holder.onPause(); super.onPause() }
     override fun onStop() { holder.onStop(); super.onStop() }
@@ -166,15 +170,17 @@ class MainActivity : ComponentActivity() {
 private fun loadSaved(ctx: android.content.Context): Tour? =
     Store.tourText(ctx)?.let { try { TourParser.parse(it) } catch (e: Exception) { null } }
 
+private fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
 /** Today's day if the tour has it, else the first day with something left to deliver. */
 private fun startDay(t: Tour, done: Map<Int, Long>): String {
-    val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    val today = today()
     if (t.days.any { it.key == today }) return today
     return t.days.firstOrNull { d -> t.stops.any { it.day == d.key && it.n !in done } }?.key ?: t.days.firstOrNull()?.key ?: ""
 }
 
 @Composable
-fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit) {
+fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -192,14 +198,89 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
     var route by remember { mutableStateOf<TruckRoute?>(null) }
     var routeMsg by remember { mutableStateOf<String?>(null) }
     var update by remember { mutableStateOf<UpdateInfo?>(null) }
+    var cloudCode by remember { mutableStateOf(Store.cloudCode(ctx)) }
+    // A tour found online while another is in progress, and the ones put off with "Plus tard".
+    var offer by remember { mutableStateOf<CloudTour?>(null) }
+    var later by remember { mutableStateOf(emptySet<CloudTour>()) }
+    var cloudList by remember { mutableStateOf<List<CloudTour>?>(null) }
 
     fun use(name: String, text: String, t: Tour) {
+        // A corrected tour can have other stop numbers: the green stops follow their client.
+        val before = tour?.takeIf { it.id == t.id }
+        val keys = Store.stopKeys(ctx, t.id) ?: before?.let { stopKeys(it) }
+        if (keys != null) Store.setAllDone(ctx, t.id, moveDone(keys, t, Store.done(ctx, t.id)))
+        Store.saveStopKeys(ctx, t.id, stopKeys(t))
         Store.saveTour(ctx, name, text)
         tour = t
         tourName = name
         done = Store.done(ctx, t.id)
-        day = startDay(t, done)
+        // Stay on the day being looked at when it's the same tour.
+        if (before == null || t.days.none { it.key == day }) day = startDay(t, done)
         cur = null
+        offer = null
+    }
+
+    /** Downloads a tour and opens it, unless another one was opened in the meantime. */
+    suspend fun openCloud(c: CloudTour, message: String) {
+        val before = tour
+        val (text, version) = Cloud.fetch(cloudCode, c.id)
+        val t = TourParser.parse(text)
+        if (tour !== before || imported.value != null) return
+        use(Cloud.nameFor(version), text, t)
+        status = message
+    }
+
+    fun openCloudNow(c: CloudTour) {
+        cloudList = null
+        scope.launch {
+            try {
+                openCloud(c, "${c.title} ouverte.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                status = "Tournée non téléchargée : ${e.message}"
+            }
+        }
+    }
+
+    /** The list of tours online, to open any of them by hand. */
+    fun showCloudList() {
+        if (cloudCode.isBlank()) {
+            status = "Collez d'abord le code des tournées dans les réglages."
+            showSettings = true
+            return
+        }
+        scope.launch {
+            status = "Recherche des tournées…"
+            try {
+                cloudList = Cloud.list(cloudCode)
+                status = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                status = "Tournées en ligne indisponibles : ${e.message}"
+            }
+        }
+    }
+
+    // Each time the app comes to the front (or the code changes): get new and corrected tours.
+    LaunchedEffect(opened, cloudCode) {
+        if (cloudCode.isBlank() || imported.value != null) return@LaunchedEffect
+        try {
+            val online = Cloud.list(cloudCode)
+            offer = null
+            when (val step = Cloud.next(online, tour, tourName, done.keys, today())) {
+                is CloudStep.Open -> openCloud(step.tour, if (step.corrected) "${step.tour.title} : corrections reçues." else "${step.tour.title} reçue.")
+                is CloudStep.Offer -> if (step.tour !in later) offer = step.tour
+                null -> {}
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: BadCode) {
+            status = e.message
+        } catch (e: Exception) {
+            // No network: keep working with the tour already on the phone.
+        }
     }
 
     fun install(u: UpdateInfo) {
@@ -337,7 +418,12 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(
-                            text = { Text("Ouvrir une tournée") },
+                            text = { Text("Tournées en ligne") },
+                            leadingIcon = { Icon(Icons.Default.CloudDownload, null) },
+                            onClick = { menu = false; showCloudList() },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Ouvrir un fichier") },
                             leadingIcon = { Icon(Icons.Default.FolderOpen, null) },
                             onClick = { menu = false; onOpenFile() },
                         )
@@ -366,10 +452,13 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
             update?.let { u ->
                 Banner("Nouvelle version ${u.versionName} disponible.", "Installer") { install(u) }
             }
+            offer?.let { o ->
+                Banner("${o.title} est prête en ligne.", "Ouvrir", onLater = { later = later + o; offer = null }) { openCloudNow(o) }
+            }
             status?.let { Banner(it, "OK") { status = null } }
 
             if (t == null) {
-                EmptyState(onOpenFile)
+                EmptyState({ showCloudList() }, onOpenFile)
             } else {
 
             // Day chips.
@@ -452,12 +541,15 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
         }
     }
 
+    cloudList?.let { l -> CloudDialog(l, tour?.id, onOpen = { openCloudNow(it) }) { cloudList = null } }
+
     if (showSettings) {
         SettingsScreen(
             onClose = { showSettings = false },
             onSaved = { key, tr ->
                 tomtomKey = key
                 truck = tr
+                cloudCode = Store.cloudCode(ctx)
                 showSettings = false
             },
         )
@@ -465,29 +557,53 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, onOpenFile: () -> Unit)
 }
 
 @Composable
-private fun Banner(text: String, action: String, onAction: () -> Unit) {
+private fun Banner(text: String, action: String, onLater: (() -> Unit)? = null, onAction: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 3.dp).clip(RoundedCornerShape(10.dp))
             .background(Color(0xFF15171A)).padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+        onLater?.let { TextButton(onClick = it) { Text("Plus tard", color = Color(0xFFCCCCCC)) } }
         TextButton(onClick = onAction) { Text(action, color = Color(0xFF9FDCB5)) }
     }
 }
 
 @Composable
-private fun EmptyState(onOpenFile: () -> Unit) {
+private fun EmptyState(onCloud: () -> Unit, onOpenFile: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text("Aucune tournée ouverte", fontWeight = FontWeight.Bold, fontSize = 18.sp)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Touchez le fichier de tournée reçu (par exemple tournee-36141.json) et choisissez Tournée, ou ouvrez-le ici.",
+            "Les tournées arrivent toutes seules une fois le code collé dans les réglages. Vous pouvez aussi ouvrir un fichier de tournée.",
             color = GREY, fontSize = 14.sp,
         )
         Spacer(Modifier.height(16.dp))
-        Button(onClick = onOpenFile) { Text("Ouvrir une tournée") }
+        Button(onClick = onCloud) { Text("Tournées en ligne") }
+        OutlinedButton(onClick = onOpenFile) { Text("Ouvrir un fichier") }
     }
+}
+
+/** The tours online, newest day first; tap one to open it. */
+@Composable
+private fun CloudDialog(tours: List<CloudTour>, openId: String?, onOpen: (CloudTour) -> Unit, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Tournées en ligne") },
+        text = {
+            if (tours.isEmpty()) Text("Aucune tournée en ligne pour le moment.")
+            LazyColumn {
+                items(tours.sortedByDescending { it.first }) { c ->
+                    Column(Modifier.fillMaxWidth().clickable { onOpen(c) }.padding(vertical = 10.dp)) {
+                        Text(c.title + if (c.id == openId) " (ouverte)" else "", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                        Text("${c.dates} · ${c.stops} arrêts", fontSize = 13.sp, color = GREY)
+                    }
+                    HorizontalDivider(color = LINE)
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Fermer") } },
+    )
 }
 
 @Composable
@@ -627,6 +743,7 @@ private fun SettingsScreen(onClose: () -> Unit, onSaved: (String, Truck) -> Unit
     val t0 = remember { Store.truck(ctx) }
     fun f(d: Double?) = d?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: ""
     var key by remember { mutableStateOf(Store.tomtomKey(ctx)) }
+    var code by remember { mutableStateOf(Store.cloudCode(ctx)) }
     var height by remember { mutableStateOf(f(t0.height)) }
     var width by remember { mutableStateOf(f(t0.width)) }
     var length by remember { mutableStateOf(f(t0.length)) }
@@ -639,6 +756,13 @@ private fun SettingsScreen(onClose: () -> Unit, onSaved: (String, Truck) -> Unit
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding().verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text("Réglages", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+
+            Section("Tournées en ligne")
+            Text("Collez votre code privé une seule fois : les nouvelles tournées et les corrections arrivent quand vous ouvrez l'app.", fontSize = 12.5.sp, color = GREY)
+            OutlinedTextField(
+                code, { code = it }, label = { Text("Code des tournées") }, singleLine = true,
+                visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+            )
 
             Section("Camion (pour le trajet TomTom)")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -676,6 +800,7 @@ private fun SettingsScreen(onClose: () -> Unit, onSaved: (String, Truck) -> Unit
                         val tr = Truck(num(height), num(width), num(length), num(weight), num(axleWeight), axles.trim().toIntOrNull()?.takeIf { it > 0 }, maxSpeed.trim().toIntOrNull()?.takeIf { it > 0 })
                         Store.setTruck(ctx, tr)
                         Store.setTomtomKey(ctx, key)
+                        Store.setCloudCode(ctx, code)
                         onSaved(key.trim(), tr)
                     },
                     modifier = Modifier.weight(1f),
