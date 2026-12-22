@@ -33,6 +33,18 @@ object Store {
         p(ctx).edit().putString("tour", text).putString("tourName", name).apply()
     }
 
+    /** Takes the open tour off the phone. Its Livré times stay, in case it is opened again. */
+    fun removeTour(ctx: Context) {
+        p(ctx).edit().remove("tour").remove("tourName").apply()
+    }
+
+    /** Tours removed by hand: they don't come back by themselves, only from "Tournées en ligne" or a file. */
+    fun removed(ctx: Context): Set<String> = p(ctx).getStringSet("removed", null)?.toSet() ?: emptySet()
+    fun setRemoved(ctx: Context, tourId: String, on: Boolean) {
+        val ids = removed(ctx)
+        p(ctx).edit().putStringSet("removed", if (on) ids + tourId else ids - tourId).apply()
+    }
+
     /** Delivered stops of a tour: stop n° -> time it was marked delivered. */
     fun done(ctx: Context, tourId: String): Map<Int, Long> {
         val j = try { JSONObject(p(ctx).getString("done_$tourId", "{}") ?: "{}") } catch (e: Exception) { JSONObject() }

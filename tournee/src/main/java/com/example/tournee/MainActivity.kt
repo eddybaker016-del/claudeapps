@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -40,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Phone
@@ -207,6 +209,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
     // "Faire ma tournée": the albums to choose from, and what Claude is doing with the last request.
     var albums by remember { mutableStateOf<List<Album>?>(null) }
     var waiting by remember { mutableStateOf<String?>(null) }
+    var confirmRemove by remember { mutableStateOf(false) }
     // A tour found online while another is in progress, and the ones put off with "Plus tard".
     var offer by remember { mutableStateOf<CloudTour?>(null) }
     var later by remember { mutableStateOf(emptySet<CloudTour>()) }
@@ -219,6 +222,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
         if (keys != null) Store.setAllDone(ctx, t.id, moveDone(keys, t, Store.done(ctx, t.id)))
         Store.saveStopKeys(ctx, t.id, stopKeys(t))
         Store.saveTour(ctx, name, text)
+        Store.setRemoved(ctx, t.id, false)
         tour = t
         tourName = name
         done = Store.done(ctx, t.id)
@@ -226,6 +230,18 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
         if (before == null || t.days.none { it.key == day }) day = startDay(t, done)
         cur = null
         offer = null
+    }
+
+    /** Takes the open tour off the phone; it can be opened again from the online list. */
+    fun removeTour(t: Tour) {
+        Store.setRemoved(ctx, t.id, true)
+        Store.removeTour(ctx)
+        tour = null
+        tourName = null
+        done = emptyMap()
+        day = ""
+        cur = null
+        status = "${t.title} retirée de l'app."
     }
 
     /** Downloads a tour and opens it, unless another one was opened in the meantime. */
@@ -313,7 +329,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
     LaunchedEffect(opened, githubKey, waiting != null) {
         while (githubKey.isNotBlank() && imported.value == null) {
             try {
-                val online = Cloud.list(githubKey)
+                val online = Cloud.list(githubKey).filter { it.id !in Store.removed(ctx) }
                 offer = null
                 when (val step = Cloud.next(online, tour, tourName, done.keys, today())) {
                     is CloudStep.Open -> openCloud(step.tour, if (step.corrected) "${step.tour.title} : corrections reçues." else "${step.tour.title} reçue.")
@@ -483,6 +499,13 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
                             leadingIcon = { Icon(Icons.Default.FolderOpen, null) },
                             onClick = { menu = false; onOpenFile() },
                         )
+                        if (t != null) {
+                            DropdownMenuItem(
+                                text = { Text("Retirer cette tournée") },
+                                leadingIcon = { Icon(Icons.Default.Delete, null) },
+                                onClick = { menu = false; confirmRemove = true },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Mettre à jour l'app") },
                             leadingIcon = { Icon(Icons.Default.SystemUpdate, null) },
@@ -564,7 +587,11 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
                 Modifier.fillMaxWidth().weight(1f).padding(start = 10.dp, end = 10.dp, top = 2.dp)
                     .clip(RoundedCornerShape(14.dp)).border(1.dp, LINE, RoundedCornerShape(14.dp)),
             ) {
-                AndroidView(factory = { holder.map }, modifier = Modifier.fillMaxSize())
+                AndroidView(
+                    // The same map comes back after a tour was removed: take it out of its old place first.
+                    factory = { holder.map.also { m -> (m.parent as? ViewGroup)?.removeView(m) } },
+                    modifier = Modifier.fillMaxSize(),
+                )
             }
             Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 4.dp)) {
                 if (blocks.isEmpty()) {
@@ -598,6 +625,15 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
         }
     }
 
+    if (confirmRemove && t != null) {
+        AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            title = { Text("Retirer ${t.title} ?") },
+            text = { Text("Elle disparaît de l'app. Si elle est en ligne, vous pourrez la rouvrir avec « Tournées en ligne ».") },
+            confirmButton = { TextButton(onClick = { confirmRemove = false; removeTour(t) }) { Text("Retirer") } },
+            dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Annuler") } },
+        )
+    }
     albums?.let { l -> AlbumsDialog(l, onPick = { requestTour(it) }) { albums = null } }
     cloudList?.let { l -> CloudDialog(l, tour?.id, onOpen = { openCloudNow(it) }) { cloudList = null } }
 
