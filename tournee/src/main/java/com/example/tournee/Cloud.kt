@@ -9,11 +9,24 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.time.DateTimeException
+import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
+import java.util.Locale
 
 /** A tour online, known from its file name. [version] changes each time it is corrected; [first] / [last] are YYYY-MM-DD. */
 data class CloudTour(val id: String, val first: String, val last: String, val path: String, val version: String) {
     val title get() = "Tournée $id"
-    val dates get() = if (first == last) first else "$first au $last"
+    /** "lun. 21 déc.", or "mar. 15 déc. au ven. 18 déc." */
+    val dates get() = if (first == last) dayLabel(first) else "${dayLabel(first)} au ${dayLabel(last)}"
+}
+
+private fun dayLabel(day: String): String = try {
+    LocalDate.parse(day).format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.CANADA_FRENCH))
+} catch (e: DateTimeException) {
+    day
 }
 
 /** An album shared from the gallery: [uploaded] of its [expected] photos are online. */
@@ -52,6 +65,7 @@ object Cloud {
     private const val JSON = "application/vnd.github+json"
     private const val RAW = "application/vnd.github.raw+json"
     private val TOUR_FILE = Regex("""(\d{4}-\d\d-\d\d)_(\d{4}-\d\d-\d\d)_([0-9A-Za-z-]{1,40})\.json""")
+    private val TOUR_NUMBER = Regex("[0-9A-Za-z-]{1,40}")
     private val FOLDER = Regex("[0-9A-Za-z_-]+")
 
     /** How a tour from GitHub is remembered on the phone, so a corrected version is recognised. */
@@ -117,11 +131,11 @@ object Cloud {
     suspend fun requestTour(key: String, folder: String, stamp: String, api: String = API): String =
         request(key, TOUR_REQUEST + stamp, "Faire ma tournée", "album: photos/$folder", api)
 
-    /** Asks Claude to make a tour's expense report from the receipt and pump albums; returns the request's tag. */
-    suspend fun requestReport(key: String, tourId: String, folders: List<String>, stamp: String, api: String = API): String =
+    /** Asks Claude for one expense report covering a week's tours, from the receipt and pump albums; returns the request's tag. */
+    suspend fun requestReport(key: String, tourIds: List<String>, folders: List<String>, stamp: String, api: String = API): String =
         request(
             key, REPORT_REQUEST + stamp, "Faire ma comptabilité",
-            "tour: $tourId\nalbums: " + folders.joinToString(", ") { "photos/$it" }, api,
+            "tours: ${tourIds.joinToString(", ")}\nalbums: " + folders.joinToString(", ") { "photos/$it" }, api,
         )
 
     private suspend fun request(key: String, tag: String, name: String, text: String, api: String): String {
@@ -172,20 +186,44 @@ object Cloud {
         }
     }
 
+    /**
+     * The tours an expense report most likely covers: every tour of one week, in day order. It is the open tour's week,
+     * else the week of the latest tour that has started.
+     */
+    fun weekTours(online: List<CloudTour>, openId: String?, today: String): List<String> {
+        val ref = online.firstOrNull { it.id == openId } ?: online.filter { it.first <= today }.maxByOrNull { it.first }
+        val week = ref?.let { monday(it.first) } ?: return listOfNotNull(openId)
+        return online.filter { monday(it.first) == week }.sortedWith(compareBy({ it.first }, { it.id })).map { it.id }
+    }
+
+    private fun monday(day: String): LocalDate? = try {
+        LocalDate.parse(day).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    } catch (e: DateTimeException) {
+        null
+    }
+
+    /** Tour numbers typed with commas, spaces or +; null if one has odd characters or there are none. */
+    fun tourNumbers(typed: String): List<String>? =
+        typed.split(',', ' ', '+', ';').filter { it.isNotEmpty() }.distinct()
+            .takeIf { ids -> ids.isNotEmpty() && ids.all { TOUR_NUMBER.matches(it) } }
+
     /** A key has no spaces: drop the ones picked up when pasting. */
     fun cleanKey(key: String) = key.filter { it in '!'..'~' }
 
     /**
      * Decides what to do when the app opens. [name] is how the open tour was saved: a correction
      * replaces a tour that came from GitHub by itself, but one opened from a file is only offered.
+     * [finished] are the tours delivered completely on this phone: with several tours in a week, or on the same
+     * day, the app goes on to the next one and never back to a finished one.
      */
-    fun next(online: List<CloudTour>, open: Tour?, name: String?, done: Set<Int>, today: String): CloudStep? {
+    fun next(online: List<CloudTour>, open: Tour?, name: String?, done: Set<Int>, today: String, finished: Set<String> = emptySet()): CloudStep? {
         val same = online.firstOrNull { it.id == open?.id }
         val version = versionOf(name)
         if (same != null && version != null && version != same.version) return CloudStep.Open(same, corrected = true)
 
         val busy = open != null && open.stops.any { it.n !in done } && open.stops.maxOf { it.day } >= today
-        val upcoming = online.filter { it.id != open?.id && it.last >= today }.minByOrNull { it.first }
+        val upcoming = online.filter { it.id != open?.id && it.id !in finished && it.last >= today }
+            .minWithOrNull(compareBy({ it.first }, { it.id }))
         return when {
             upcoming != null -> if (busy) CloudStep.Offer(upcoming) else CloudStep.Open(upcoming, corrected = false)
             same != null && version == null && busy -> CloudStep.Offer(same)
