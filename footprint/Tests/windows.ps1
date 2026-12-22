@@ -68,7 +68,7 @@ Check 'all there before' ((There) -notcontains $false)
 $out = & $Exe uninstall $name --leftovers-only --yes; $out
 Check 'all gone'         ((There) -notcontains $true)
 Check 'empty folder gone' (-not (Test-Path 'C:\Program Files\DemoApp'))
-if ($out -notmatch 'Backup: ') { 'No backup was made, stopping here'; Get-Content "$log.err"; exit 1 }
+if (-not ($out -match 'Backup: ')) { 'No backup was made, stopping here'; Get-Content "$log.err"; exit 1 }
 $backup = Split-Path (($out -match 'Backup: ') -replace '.*Backup: ', '')[0] -Leaf
 & $Exe restore $backup
 Check 'all put back'     ((There) -notcontains $false)
