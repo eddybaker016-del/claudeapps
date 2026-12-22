@@ -73,9 +73,15 @@ object Store {
         p(ctx).edit().putString("stops_$tourId", j.toString()).apply()
     }
 
-    /** The private code for the tours online. */
-    fun cloudCode(ctx: Context): String = p(ctx).getString("cloudCode", "") ?: ""
-    fun setCloudCode(ctx: Context, c: String) = p(ctx).edit().putString("cloudCode", Cloud.cleanCode(c)).apply()
+    /** The GitHub key (the same as the gallery's), to get tours and ask for one. */
+    fun githubKey(ctx: Context): String = p(ctx).getString("githubKey", "") ?: ""
+    fun setGithubKey(ctx: Context, k: String) = p(ctx).edit().putString("githubKey", Cloud.cleanKey(k)).apply()
+
+    /** The "Faire ma tournée" request Claude hasn't answered yet: its tag and when it was sent. */
+    fun request(ctx: Context): Pair<String, Long>? =
+        p(ctx).getString("request", null)?.let { it to p(ctx).getLong("requestAt", 0) }
+    fun setRequest(ctx: Context, tag: String?) =
+        p(ctx).edit().putString("request", tag).putLong("requestAt", System.currentTimeMillis()).apply()
 
     fun tomtomKey(ctx: Context): String = p(ctx).getString("tomtomKey", "") ?: ""
     fun setTomtomKey(ctx: Context, k: String) = p(ctx).edit().putString("tomtomKey", k.trim()).apply()

@@ -8,7 +8,7 @@ Six separate Android apps, each in its own folder. Each one installs on its own,
 | Dashcam | [`dashcam`](dashcam/README.md) | Road and face camera, loop recording in the background, home screen widget | `Dashcam.apk` |
 | App Row | [`approw`](approw/README.md) | Home screen widget with rows of your apps, icon size per row | `AppRow.apk` |
 | RoadTrace | [`roadtrace`](roadtrace/README.md) | Records drives by itself and paints the streets you've driven red | `RoadTrace.apk` |
-| Tournée | [`tournee`](tournee/README.md) | L'Épicier delivery tours, fetched from a private online space: every stop on a map by time block, Livré, hand-off to TomTom GO / Google Maps, TomTom truck route | `Tournee.apk` |
+| Tournée | [`tournee`](tournee/README.md) | L'Épicier delivery tours, fetched from a private repo: every stop on a map by time block, Livré, hand-off to TomTom GO / Google Maps, TomTom truck route | `Tournee.apk` |
 | Safe Notes | [`safenotes`](safenotes/README.md) | Encrypted notes (AES-256 + Argon2id), fingerprint unlock, locks when you leave | `SafeNotes.apk` |
 
 ## How releases work

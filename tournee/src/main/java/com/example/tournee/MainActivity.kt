@@ -38,6 +38,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
@@ -85,6 +86,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -170,6 +172,9 @@ class MainActivity : ComponentActivity() {
 private fun loadSaved(ctx: android.content.Context): Tour? =
     Store.tourText(ctx)?.let { try { TourParser.parse(it) } catch (e: Exception) { null } }
 
+/** After this long without an answer, stop waiting for a requested tour. */
+private const val REQUEST_LIMIT_MS = 60 * 60 * 1000L
+
 private fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
 /** Today's day if the tour has it, else the first day with something left to deliver. */
@@ -198,7 +203,10 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
     var route by remember { mutableStateOf<TruckRoute?>(null) }
     var routeMsg by remember { mutableStateOf<String?>(null) }
     var update by remember { mutableStateOf<UpdateInfo?>(null) }
-    var cloudCode by remember { mutableStateOf(Store.cloudCode(ctx)) }
+    var githubKey by remember { mutableStateOf(Store.githubKey(ctx)) }
+    // "Faire ma tournée": the albums to choose from, and what Claude is doing with the last request.
+    var albums by remember { mutableStateOf<List<Album>?>(null) }
+    var waiting by remember { mutableStateOf<String?>(null) }
     // A tour found online while another is in progress, and the ones put off with "Plus tard".
     var offer by remember { mutableStateOf<CloudTour?>(null) }
     var later by remember { mutableStateOf(emptySet<CloudTour>()) }
@@ -221,13 +229,13 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
     }
 
     /** Downloads a tour and opens it, unless another one was opened in the meantime. */
-    suspend fun openCloud(c: CloudTour, message: String) {
+    suspend fun openCloud(c: CloudTour, message: String?) {
         val before = tour
-        val (text, version) = Cloud.fetch(cloudCode, c.id)
+        val text = Cloud.fetch(githubKey, c)
         val t = TourParser.parse(text)
         if (tour !== before || imported.value != null) return
-        use(Cloud.nameFor(version), text, t)
-        status = message
+        use(Cloud.nameFor(c.version), text, t)
+        if (message != null) status = message
     }
 
     fun openCloudNow(c: CloudTour) {
@@ -243,43 +251,86 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
         }
     }
 
-    /** The list of tours online, to open any of them by hand. */
-    fun showCloudList() {
-        if (cloudCode.isBlank()) {
-            status = "Collez d'abord le code des tournées dans les réglages."
+    /** Runs something that needs the GitHub key, with a message while it works and if it fails. */
+    fun online(working: String, work: suspend () -> Unit) {
+        if (githubKey.isBlank()) {
+            status = "Collez d'abord la clé GitHub de la galerie dans les réglages."
             showSettings = true
             return
         }
         scope.launch {
-            status = "Recherche des tournées…"
+            status = working
             try {
-                cloudList = Cloud.list(cloudCode)
-                status = null
+                work()
+                if (status == working) status = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                status = "Tournées en ligne indisponibles : ${e.message}"
+                status = e.message ?: "GitHub ne répond pas."
             }
         }
     }
 
-    // Each time the app comes to the front (or the code changes): get new and corrected tours.
-    LaunchedEffect(opened, cloudCode) {
-        if (cloudCode.isBlank() || imported.value != null) return@LaunchedEffect
-        try {
-            val online = Cloud.list(cloudCode)
-            offer = null
-            when (val step = Cloud.next(online, tour, tourName, done.keys, today())) {
-                is CloudStep.Open -> openCloud(step.tour, if (step.corrected) "${step.tour.title} : corrections reçues." else "${step.tour.title} reçue.")
-                is CloudStep.Offer -> if (step.tour !in later) offer = step.tour
-                null -> {}
+    /** The list of tours online, to open any of them by hand. */
+    fun showCloudList() = online("Recherche des tournées…") { cloudList = Cloud.list(githubKey) }
+
+    fun showAlbums() {
+        if (waiting != null) status = "Claude prépare déjà une tournée."
+        else online("Vérification des photos…") { albums = Cloud.albums(githubKey) }
+    }
+
+    /** "Faire ma tournée": asks Claude to make the tour from an album. */
+    fun requestTour(a: Album) {
+        albums = null
+        online("Demande envoyée à Claude…") {
+            val tag = Cloud.request(githubKey, a.folder, SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()))
+            Store.setRequest(ctx, tag)
+            waiting = "Demande envoyée. La tournée arrivera ici."
+        }
+    }
+
+    /** Claude's answer to the request, if there is one waiting. */
+    suspend fun checkRequest() {
+        val (tag, at) = Store.request(ctx) ?: return
+        val s = Cloud.status(githubKey)?.takeIf { it.request == tag }
+        when {
+            s != null && s.state != "working" -> {
+                Store.setRequest(ctx, null)
+                waiting = null
+                status = s.message
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: BadCode) {
-            status = e.message
-        } catch (e: Exception) {
-            // No network: keep working with the tour already on the phone.
+            System.currentTimeMillis() - at > REQUEST_LIMIT_MS -> {
+                Store.setRequest(ctx, null)
+                waiting = null
+                status = "Claude n'a pas répondu. Réessayez, ou demandez la tournée dans le chat."
+            }
+            else -> waiting = s?.message ?: "Demande envoyée. La tournée arrivera ici."
+        }
+    }
+
+    // Each time the app comes to the front (or the key changes): get new and corrected tours.
+    // While Claude is making one, look again every 30 seconds.
+    LaunchedEffect(opened, githubKey, waiting != null) {
+        while (githubKey.isNotBlank() && imported.value == null) {
+            try {
+                val online = Cloud.list(githubKey)
+                offer = null
+                when (val step = Cloud.next(online, tour, tourName, done.keys, today())) {
+                    is CloudStep.Open -> openCloud(step.tour, if (step.corrected) "${step.tour.title} : corrections reçues." else "${step.tour.title} reçue.")
+                    is CloudStep.Offer -> if (step.tour !in later) offer = step.tour
+                    null -> {}
+                }
+                checkRequest()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: BadKey) {
+                status = e.message
+                break
+            } catch (e: Exception) {
+                // No network: keep working with the tour already on the phone.
+            }
+            if (Store.request(ctx) == null) break
+            delay(30_000)
         }
     }
 
@@ -423,6 +474,11 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
                             onClick = { menu = false; showCloudList() },
                         )
                         DropdownMenuItem(
+                            text = { Text("Faire ma tournée") },
+                            leadingIcon = { Icon(Icons.Default.AutoAwesome, null) },
+                            onClick = { menu = false; showAlbums() },
+                        )
+                        DropdownMenuItem(
                             text = { Text("Ouvrir un fichier") },
                             leadingIcon = { Icon(Icons.Default.FolderOpen, null) },
                             onClick = { menu = false; onOpenFile() },
@@ -455,10 +511,11 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
             offer?.let { o ->
                 Banner("${o.title} est prête en ligne.", "Ouvrir", onLater = { later = later + o; offer = null }) { openCloudNow(o) }
             }
+            waiting?.let { Banner(it, "Arrêter d'attendre") { Store.setRequest(ctx, null); waiting = null } }
             status?.let { Banner(it, "OK") { status = null } }
 
             if (t == null) {
-                EmptyState({ showCloudList() }, onOpenFile)
+                EmptyState({ showAlbums() }, { showCloudList() }, onOpenFile)
             } else {
 
             // Day chips.
@@ -541,6 +598,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
         }
     }
 
+    albums?.let { l -> AlbumsDialog(l, onPick = { requestTour(it) }) { albums = null } }
     cloudList?.let { l -> CloudDialog(l, tour?.id, onOpen = { openCloudNow(it) }) { cloudList = null } }
 
     if (showSettings) {
@@ -549,7 +607,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
             onSaved = { key, tr ->
                 tomtomKey = key
                 truck = tr
-                cloudCode = Store.cloudCode(ctx)
+                githubKey = Store.githubKey(ctx)
                 showSettings = false
             },
         )
@@ -570,18 +628,51 @@ private fun Banner(text: String, action: String, onLater: (() -> Unit)? = null, 
 }
 
 @Composable
-private fun EmptyState(onCloud: () -> Unit, onOpenFile: () -> Unit) {
+private fun EmptyState(onMake: () -> Unit, onCloud: () -> Unit, onOpenFile: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
         Text("Aucune tournée ouverte", fontWeight = FontWeight.Bold, fontSize = 18.sp)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Les tournées arrivent toutes seules une fois le code collé dans les réglages. Vous pouvez aussi ouvrir un fichier de tournée.",
+            "Les tournées arrivent toutes seules une fois la clé GitHub collée dans les réglages. Vous pouvez aussi ouvrir un fichier de tournée.",
             color = GREY, fontSize = 14.sp,
         )
         Spacer(Modifier.height(16.dp))
-        Button(onClick = onCloud) { Text("Tournées en ligne") }
+        Button(onClick = onMake) { Text("Faire ma tournée") }
+        OutlinedButton(onClick = onCloud) { Text("Tournées en ligne") }
         OutlinedButton(onClick = onOpenFile) { Text("Ouvrir un fichier") }
     }
+}
+
+/** "Faire ma tournée": the albums shared from the gallery, with how many photos have arrived. Tap one to start. */
+@Composable
+private fun AlbumsDialog(albums: List<Album>, onPick: (Album) -> Unit, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Faire ma tournée") },
+        text = {
+            Column {
+                Text(
+                    if (albums.isEmpty()) "Aucune photo en ligne. Partagez d'abord l'album des bons avec Claude dans la galerie."
+                    else "Choisissez l'album avec le Schedule et les bons. Vérifiez que toutes les photos y sont.",
+                    fontSize = 13.sp, color = GREY,
+                )
+                LazyColumn {
+                    items(albums) { a ->
+                        Column(Modifier.fillMaxWidth().clickable(enabled = a.complete) { onPick(a) }.padding(vertical = 10.dp)) {
+                            Text(a.name, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, color = if (a.complete) Color(0xFF15171A) else GREY)
+                            Text(
+                                if (a.complete) "${a.uploaded} photo${if (a.uploaded > 1) "s" else ""}"
+                                else "Envoi en cours : ${a.uploaded} photo${if (a.uploaded > 1) "s" else ""} pour le moment. Réessayez dans un instant.",
+                                fontSize = 13.sp, color = if (a.complete) GREY else AMBER,
+                            )
+                        }
+                        HorizontalDivider(color = LINE)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Fermer") } },
+    )
 }
 
 /** The tours online, newest day first; tap one to open it. */
@@ -596,7 +687,7 @@ private fun CloudDialog(tours: List<CloudTour>, openId: String?, onOpen: (CloudT
                 items(tours.sortedByDescending { it.first }) { c ->
                     Column(Modifier.fillMaxWidth().clickable { onOpen(c) }.padding(vertical = 10.dp)) {
                         Text(c.title + if (c.id == openId) " (ouverte)" else "", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                        Text("${c.dates} · ${c.stops} arrêts", fontSize = 13.sp, color = GREY)
+                        Text(c.dates, fontSize = 13.sp, color = GREY)
                     }
                     HorizontalDivider(color = LINE)
                 }
@@ -743,7 +834,7 @@ private fun SettingsScreen(onClose: () -> Unit, onSaved: (String, Truck) -> Unit
     val t0 = remember { Store.truck(ctx) }
     fun f(d: Double?) = d?.let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() } ?: ""
     var key by remember { mutableStateOf(Store.tomtomKey(ctx)) }
-    var code by remember { mutableStateOf(Store.cloudCode(ctx)) }
+    var github by remember { mutableStateOf(Store.githubKey(ctx)) }
     var height by remember { mutableStateOf(f(t0.height)) }
     var width by remember { mutableStateOf(f(t0.width)) }
     var length by remember { mutableStateOf(f(t0.length)) }
@@ -758,9 +849,9 @@ private fun SettingsScreen(onClose: () -> Unit, onSaved: (String, Truck) -> Unit
             Text("Réglages", fontWeight = FontWeight.Bold, fontSize = 20.sp)
 
             Section("Tournées en ligne")
-            Text("Collez votre code privé une seule fois : les nouvelles tournées et les corrections arrivent quand vous ouvrez l'app.", fontSize = 12.5.sp, color = GREY)
+            Text("Collez une seule fois la même clé GitHub que la galerie : les tournées et les corrections arrivent quand vous ouvrez l'app, et « Faire ma tournée » fonctionne.", fontSize = 12.5.sp, color = GREY)
             OutlinedTextField(
-                code, { code = it }, label = { Text("Code des tournées") }, singleLine = true,
+                github, { github = it }, label = { Text("Clé GitHub") }, singleLine = true,
                 visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
             )
 
@@ -800,7 +891,7 @@ private fun SettingsScreen(onClose: () -> Unit, onSaved: (String, Truck) -> Unit
                         val tr = Truck(num(height), num(width), num(length), num(weight), num(axleWeight), axles.trim().toIntOrNull()?.takeIf { it > 0 }, maxSpeed.trim().toIntOrNull()?.takeIf { it > 0 })
                         Store.setTruck(ctx, tr)
                         Store.setTomtomKey(ctx, key)
-                        Store.setCloudCode(ctx, code)
+                        Store.setGithubKey(ctx, github)
                         onSaved(key.trim(), tr)
                     },
                     modifier = Modifier.weight(1f),

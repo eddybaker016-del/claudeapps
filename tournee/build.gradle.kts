@@ -24,8 +24,6 @@ android {
             "UPDATE_URL",
             "\"https://github.com/eddybaker016-del/claudeapps/releases/latest/download/tournee-version.json\"",
         )
-        // Eddy's private tour space (tournee/cloud). Useless without the code typed in Réglages.
-        buildConfigField("String", "CLOUD_URL", "\"https://tournee.epicier-routes-eddy.workers.dev\"")
     }
 
     // Every release must be signed with the SAME key, or Android refuses the update.

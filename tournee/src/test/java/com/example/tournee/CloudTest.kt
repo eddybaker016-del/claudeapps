@@ -11,7 +11,7 @@ class CloudTest {
     private fun tour(id: String, vararg stops: Stop) =
         Tour(id, "Tournée $id", "", stops.map { it.day }.distinct().map { Day(it, it) }, stops.toList())
 
-    private fun online(id: String, day: String, version: String = "1") = CloudTour(id, "Tournée $id", "", day, day, 2, version)
+    private fun online(id: String, day: String, version: String = "1") = CloudTour(id, day, day, "tournees/${day}_${day}_$id.json", version)
 
     private val today = "2026-12-22"
     private val open = tour("A", stop(1, "100"), stop(2, "200"))
@@ -72,7 +72,7 @@ class CloudTest {
     }
 
     @Test
-    fun theCodeCanBePastedWithSpacesAndDashes() {
-        assertEquals("ABCD2345", Cloud.cleanCode(" abcd-2345\n"))
+    fun spacesPickedUpWhenPastingTheKeyAreDropped() {
+        assertEquals("github_pat_Ab1", Cloud.cleanKey(" github_pat_Ab1\n"))
     }
 }
