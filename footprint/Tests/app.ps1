@@ -4,19 +4,19 @@ $ErrorActionPreference = 'Stop'
 if (-not $env:GITHUB_ACTIONS) { throw 'Only for the throwaway test machine' }
 $fail = 0
 function Check($what, $ok) { if ($ok) { "ok    $what" } else { "FAIL  $what"; $script:fail++ } }
-# Records of version 0.1, which must come along for viewing.
+# Records of version 0.1, which must come along for viewing. The file exists, because what is gone from the PC is taken off the lists.
 New-Item -ItemType Directory -Force C:\ProgramData\Footprint | Out-Null
 Remove-Item C:\ProgramData\Footprint\records.db* -Force -ErrorAction SilentlyContinue
 @'
 import sqlite3
 c = sqlite3.connect(r'C:\ProgramData\Footprint\footprint.db')
-c.executescript('''
+c.executescript(r'''
 CREATE TABLE program(id INTEGER PRIMARY KEY, parent INTEGER, kind INT, name TEXT, folder TEXT, addedBy TEXT, at TEXT, installer TEXT, ukey TEXT, ucmd TEXT, complete INT);
 CREATE TABLE item(program INTEGER, kind INT, path TEXT, addedBy TEXT, at TEXT, replaced INT);
 CREATE TABLE history(at TEXT, program TEXT, what TEXT); CREATE TABLE setting(name TEXT, value TEXT);
 CREATE TABLE net(exe TEXT, month TEXT, bytes INT); CREATE TABLE download(path TEXT, url TEXT, at TEXT, bytes INT);
 INSERT INTO program VALUES(1,NULL,0,'FromVersionOne','C:\Was','You','2026-12-20T10:00:00.0000000Z','','','',1);
-INSERT INTO item VALUES(1,0,'C:\Was\w.exe','You','2026-12-20T10:00:00.0000000Z',0);
+INSERT INTO item VALUES(1,0,'C:\Windows\notepad.exe','You','2026-12-20T10:00:00.0000000Z',0);
 ''')
 c.commit(); c.close()
 '@ | python -
