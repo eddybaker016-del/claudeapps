@@ -304,6 +304,23 @@ object CityLogic {
             .replace(Regex("^(Ville|Municipalité|Paroisse|Canton) d['’]", RegexOption.IGNORE_CASE), "")
             .trim()
 
+    /** How a name is compared when searching: "st jerome" finds "Saint-Jérôme". */
+    fun searchKey(text: String): String =
+        java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD)
+            .replace(Regex("\\p{M}+"), "")
+            .split(Regex("[^\\p{L}\\p{N}]+"))
+            .filter { it.isNotEmpty() }
+            .joinToString(" ") { if (it == "st") "saint" else if (it == "ste") "sainte" else it }
+
+    /** The names that fit what's typed so far: those starting with it first, then those with a word starting with it. */
+    fun <T> search(typed: String, all: List<T>, name: (T) -> String): List<T> {
+        val q = searchKey(typed.substringBefore(',')) // "Laval, Quebec" is just Laval
+        val sorted = all.sortedBy { searchKey(name(it)) }
+        if (q.isEmpty()) return sorted
+        val fits = sorted.filter { (" " + searchKey(name(it))).contains(" $q") }
+        return fits.sortedBy { if (searchKey(name(it)).startsWith(q)) 0 else 1 } // keeps the alphabet within each group
+    }
+
     /** 0.25 degree squares, about 28 by 20 km: how the borders are looked up. */
     fun tile(lat: Double, lon: Double): String = "${Math.floor(lat * 4).toInt()},${Math.floor(lon * 4).toInt()}"
     fun tileBox(tile: String): Box {

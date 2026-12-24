@@ -81,6 +81,17 @@ class CitiesTest {
         assertEquals(100_000.0, r.stays.single().from.toDouble(), 5000.0)
     }
 
+    @Test fun searchForgivesAccentsDashesAndShortForms() {
+        val all = listOf("Saint-Jérôme", "Montréal", "Mont-Tremblant", "Sainte-Adèle", "Vaudreuil-Dorion")
+        fun find(q: String) = CityLogic.search(q, all) { it }
+        assertEquals(listOf("Saint-Jérôme"), find("st jerome"))
+        assertEquals(listOf("Sainte-Adèle"), find("Ste-adele, Quebec"))
+        assertEquals(listOf("Mont-Tremblant", "Montréal"), find("mont"))
+        assertEquals(listOf("Vaudreuil-Dorion"), find("dorion"))
+        assertEquals(emptyList<String>(), find("Toronto"))
+        assertEquals(5, find("").size)
+    }
+
     private fun way(vararg p: Double) = "{\"type\":\"way\",\"role\":\"outer\",\"geometry\":[" +
         p.toList().chunked(2).joinToString(",") { "{\"lat\":${it[0]},\"lon\":${it[1]}}" } + "]}"
 
@@ -98,6 +109,19 @@ class CitiesTest {
         assertEquals("city", c.kind)
         assertEquals(0.01, c.lon, 1e-9)
         assertTrue(c.contains(0.015, 0.0))
+    }
+
+    @Test fun readsPlacesFoundByName() {
+        fun place(id: Int, name: String, shape: String) = "{\"osm_id\":$id,\"name\":\"$name\",\"addresstype\":\"town\",\"lat\":\"0.015\",\"lon\":\"0.01\"," +
+            "\"boundingbox\":[\"0.01\",\"0.02\",\"-0.05\",\"0.05\"],\"address\":{\"state\":\"Ocean\",\"country\":\"Sea\"},\"geojson\":$shape}"
+        val square = "{\"type\":\"Polygon\",\"coordinates\":[[[-0.05,0.01],[0.05,0.01],[0.05,0.02],[-0.05,0.02],[-0.05,0.01]]]}"
+        val point = "{\"type\":\"Point\",\"coordinates\":[0.01,0.015]}"
+        val r = CityBorders.readSearch(org.json.JSONArray("[${place(7, "Town of Paris", square)},${place(8, "Oka", point)}]"))
+        assertEquals(listOf("Paris", "Oka"), r.map { it.city.name })
+        assertEquals("Ocean, Sea", r[0].where)
+        assertTrue(r[0].city.contains(0.015, 0.0))
+        assertFalse(r[0].city.contains(0.025, 0.0))
+        assertTrue("only a name, no border", r[1].city.border.isEmpty())
     }
 
     @Test fun aBorderWithAMissingPieceIsRefused() {

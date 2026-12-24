@@ -7,6 +7,9 @@ import java.util.Locale
 /** A municipality OpenStreetMap knows about, before its border is downloaded. */
 class CityStub(val id: Long, val name: String, val level: Int, val box: Box, val kind: String?)
 
+/** A city or town found by name, and where it is ("Québec, Canada"), since many share a name. */
+class FoundCity(val city: City, val where: String)
+
 /**
  * The questions put to OpenStreetMap's free Overpass service, and how its answers are read.
  *
@@ -100,6 +103,28 @@ object CityBorders {
             City(s.id, node?.name ?: CityLogic.plainName(s.name), node?.kind?.takeIf { it in KINDS } ?: s.kind ?: "village", lat, lon, s.box, border)
         }
     }
+
+    /** Reads Nominatim's answer (OpenStreetMap's search) to "where is the city or town called ...?". */
+    fun readSearch(answer: JSONArray): List<FoundCity> = objects(answer).mapNotNull { o ->
+        val b = o.optJSONArray("boundingbox") ?: return@mapNotNull null
+        val shape = o.optJSONObject("geojson") ?: return@mapNotNull null
+        val coords = shape.optJSONArray("coordinates") ?: return@mapNotNull null
+        val name = CityLogic.plainName(o.optString("name")).ifEmpty { return@mapNotNull null }
+        fun ring(r: JSONArray) = DoubleArray(r.length() * 2) { i -> r.getJSONArray(i / 2).getDouble(1 - i % 2) } // GeoJSON is lon, lat
+        fun rings(polygon: JSONArray) = List(polygon.length()) { ring(polygon.getJSONArray(it)) }
+        val border = when (shape.optString("type")) {
+            "Polygon" -> rings(coords)
+            "MultiPolygon" -> List(coords.length()) { rings(coords.getJSONArray(it)) }.flatten()
+            else -> emptyList() // only a name on the map, no border
+        }
+        val address = o.optJSONObject("address") ?: JSONObject()
+        val city = City(
+            o.getLong("osm_id"), name, o.optString("addresstype").takeIf { it in KINDS } ?: "village",
+            o.getString("lat").toDouble(), o.getString("lon").toDouble(),
+            Box(b.getString(0).toDouble(), b.getString(2).toDouble(), b.getString(1).toDouble(), b.getString(3).toDouble()), border,
+        )
+        FoundCity(city, listOf("state", "country").map { address.optString(it) }.filter { it.isNotEmpty() }.joinToString(", "))
+    }.distinctBy { it.city.id }
 
     /** A border with a missing piece would put half the province "inside": every loose end must meet another. */
     private fun closed(border: List<DoubleArray>): Boolean {

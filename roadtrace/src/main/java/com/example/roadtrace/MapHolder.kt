@@ -24,6 +24,7 @@ import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory.iconAllowOverlap
+import org.maplibre.android.style.layers.PropertyFactory.iconAnchor
 import org.maplibre.android.style.layers.PropertyFactory.iconIgnorePlacement
 import org.maplibre.android.style.layers.PropertyFactory.iconImage
 import org.maplibre.android.style.layers.PropertyFactory.iconRotationAlignment
@@ -36,6 +37,7 @@ import org.maplibre.android.style.layers.PropertyFactory.lineOpacity
 import org.maplibre.android.style.layers.PropertyFactory.lineWidth
 import org.maplibre.android.style.layers.PropertyFactory.symbolPlacement
 import org.maplibre.android.style.layers.PropertyFactory.symbolSpacing
+import org.maplibre.android.style.layers.PropertyFactory.textAllowOverlap
 import org.maplibre.android.style.layers.PropertyFactory.textAnchor
 import org.maplibre.android.style.layers.PropertyFactory.textColor
 import org.maplibre.android.style.layers.PropertyFactory.textField
@@ -132,10 +134,11 @@ class MapHolder(ctx: Context) {
     private fun onStyle(m: MapLibreMap, s: Style) {
         style = s
         s.addImage("arrow", arrowBitmap((14 * dp).toInt()))
+        s.addImage("pin-search", searchPinBitmap((44 * dp).toInt()))
         s.addImage("pin-plain", plainPinBitmap((26 * dp).toInt()))
         // The map's own name layers, to know when one of those names is tapped.
         placeLayers = s.layers.filterIsInstance<SymbolLayer>().filter { it.sourceLayer == "place" }.map { it.id }.toTypedArray()
-        for (id in listOf("city-edge", "waiting", "red", "gaps", "live", "cities", "pins")) {
+        for (id in listOf("city-edge", "waiting", "red", "gaps", "live", "cities", "pins", "search-pin")) {
             s.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList())))
         }
         // The border of the tapped city, under the streets.
@@ -201,10 +204,27 @@ class MapHolder(ctx: Context) {
                 ),
             ),
         ))
+        // The city picked in the search: a red pin with the name under it. It takes up room on the
+        // map, so the city's ordinary name makes way for it.
+        s.addLayer(SymbolLayer("search-pin", "search-pin").withProperties(
+            iconImage("pin-search"),
+            iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+            iconAllowOverlap(true),
+            textField(Expression.get("name")),
+            textFont(arrayOf("Noto Sans Bold")),
+            textSize(16f),
+            textMaxWidth(8f),
+            textAnchor(Property.TEXT_ANCHOR_TOP),
+            textAllowOverlap(true),
+            textColor("#D50000"),
+            textHaloColor("#FFFFFF"),
+            textHaloWidth(1.5f),
+        ))
         pending?.let { show(it) }
         pendingLive?.let { showLive(it) }
         showCities(cities)
         showEdge(edge)
+        showSearchPin(searchPin)
         if (wantLocation) startLocation()
     }
 
@@ -231,6 +251,7 @@ class MapHolder(ctx: Context) {
                 return true
             }
         }
+        if (m.queryRenderedFeatures(box, "search-pin").isNotEmpty()) return true // its card is already open
         val cityLayers = CITY_LOOKS.keys.map { "cities-$it" }.toTypedArray()
         m.queryRenderedFeatures(box, *cityLayers).firstOrNull()?.getStringProperty("id")?.toLongOrNull()?.let {
             onCityTapped(it)
@@ -300,6 +321,7 @@ class MapHolder(ctx: Context) {
 
     private var cities: List<City> = emptyList()
     private var edge: City? = null
+    private var searchPin: City? = null
     private var placeLayers: Array<String> = emptyArray()
 
     /** Writes the names of the visited cities in red. */
@@ -322,6 +344,16 @@ class MapHolder(ctx: Context) {
         source("city-edge")?.setGeoJson(FeatureCollection.fromFeatures(
             city?.border.orEmpty().map { b ->
                 Feature.fromGeometry(LineString.fromLngLats((0 until b.size / 2).map { Point.fromLngLat(b[2 * it + 1], b[2 * it]) }))
+            },
+        ))
+    }
+
+    /** A temporary pin on the city picked in the search, or none. Never saved with Eddy's own pins. */
+    fun showSearchPin(city: City?) {
+        searchPin = city
+        source("search-pin")?.setGeoJson(FeatureCollection.fromFeatures(
+            listOfNotNull(city).map { c ->
+                Feature.fromGeometry(Point.fromLngLat(c.lon, c.lat)).apply { addStringProperty("name", c.name) }
             },
         ))
     }
@@ -438,6 +470,31 @@ private fun arrowBitmap(size: Int): Bitmap {
     path.lineTo(size * 0.68f, size * 0.5f)
     path.lineTo(size * 0.32f, size * 0.78f)
     c.drawPath(path, p)
+    return b
+}
+
+/** A red map pin whose tip is the bottom middle of the picture. */
+private fun searchPinBitmap(height: Int): Bitmap {
+    val w = height * 0.7f
+    val b = Bitmap.createBitmap(w.toInt(), height, Bitmap.Config.ARGB_8888)
+    val c = Canvas(b)
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    val edge = height * 0.04f
+    val r = w / 2 - edge
+    val head = android.graphics.RectF(edge, edge, edge + 2 * r, edge + 2 * r)
+    val shape = Path()
+    shape.moveTo(w / 2, height - edge)
+    shape.arcTo(head, 155f, 230f)
+    shape.close()
+    p.color = 0xFFE53935.toInt()
+    c.drawPath(shape, p)
+    p.style = Paint.Style.STROKE
+    p.strokeWidth = edge
+    p.strokeJoin = Paint.Join.ROUND
+    p.color = 0xFFFFFFFF.toInt()
+    c.drawPath(shape, p)
+    p.style = Paint.Style.FILL
+    c.drawCircle(w / 2, edge + r, r * 0.38f, p)
     return b
 }
 
