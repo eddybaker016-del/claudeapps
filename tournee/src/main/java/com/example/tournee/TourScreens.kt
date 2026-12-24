@@ -2,6 +2,7 @@ package com.example.tournee
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,6 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material3.Button
@@ -69,14 +72,20 @@ data class DayView(
     val blocks: Map<String, Pair<Int, Int>>,
 )
 
-/** Every client of the day with all the info on the papers, grouped by time block. A delivered one turns green and stays as it is. */
+/**
+ * Every client of the day with all the info on the papers, grouped by time block. A delivered one turns green and stays as it is.
+ * A tap on a block's title closes or reopens it; nothing closes on its own.
+ */
 @Composable
 fun ClientList(
     v: DayView,
     dayKey: String,
     /** The client to start at: the pin tapped on the map, else the next one to deliver. */
     start: Stop?,
+    /** The blocks closed by hand: only their title shows. */
+    closed: Set<String>,
     modifier: Modifier = Modifier,
+    onBlock: (String) -> Unit,
     onDone: (Stop) -> Unit,
     onTomtom: (Stop) -> Unit,
     onGoogle: (Stop) -> Unit,
@@ -84,19 +93,21 @@ fun ClientList(
     onCopy: (Stop) -> Unit,
 ) {
     val groups = remember(v.stops) { v.stops.groupBy { it.block } }
-    // What each line of the list is: a stop's n°, or null for a block's title.
-    val items = remember(groups) { groups.values.flatMap { ss -> listOf<Int?>(null) + ss.map { it.n } } }
     val list = rememberLazyListState()
-    // Starts at that client, with its block's title when it's the first one there.
+    // Starts at that client, or at its block's title when it's the first one there or the block is closed.
     LaunchedEffect(dayKey) {
-        val i = start?.let { items.indexOf(it.n) } ?: 0
-        if (i > 1) list.scrollToItem(if (items[i - 1] == null) i - 1 else i)
+        if (start == null) return@LaunchedEffect
+        val title = groups.entries.takeWhile { it.key != start.block }.sumOf { (b, ss) -> if (b in closed) 1 else 1 + ss.size }
+        val i = groups[start.block].orEmpty().indexOfFirst { it.n == start.n }
+        list.scrollToItem(if (i < 1 || start.block in closed) title else title + 1 + i)
     }
 
     LazyColumn(modifier.fillMaxWidth(), state = list) {
         groups.forEach { (block, ss) ->
-            item(key = "b$block", contentType = "head") { BlockHead(block, ss.count { it.n in v.done }, ss.size, v.blocks[block]) }
-            items(ss, key = { it.n }, contentType = { "client" }) { s ->
+            item(key = "b$block", contentType = "head") {
+                BlockHead(block, ss.count { it.n in v.done }, ss.size, v.blocks[block], block !in closed) { onBlock(block) }
+            }
+            if (block !in closed) items(ss, key = { it.n }, contentType = { "client" }) { s ->
                 ClientCard(
                     s, v.number[s.n] ?: s.n, v.arrivals[s.n], v.done[s.n],
                     onDone = { onDone(s) }, onTomtom = { onTomtom(s) }, onGoogle = { onGoogle(s) }, onCall = onCall, onCopy = { onCopy(s) },
@@ -106,13 +117,14 @@ fun ClientList(
     }
 }
 
-private val HEAD = 44.dp
+private val HEAD = 48.dp
 
 @Composable
-private fun BlockHead(block: String, done: Int, count: Int, times: Pair<Int, Int>?) {
+private fun BlockHead(block: String, done: Int, count: Int, times: Pair<Int, Int>?, open: Boolean, onClick: () -> Unit) {
     val ink = onBlock(block)
     Row(
-        Modifier.fillMaxWidth().height(HEAD).background(blockColor(block)).padding(horizontal = 16.dp),
+        Modifier.fillMaxWidth().height(HEAD).background(blockColor(block))
+            .clickable(onClickLabel = if (open) "Réduire" else "Ouvrir", onClick = onClick).padding(start = 16.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(blockLabel(block), color = ink, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
@@ -124,6 +136,10 @@ private fun BlockHead(block: String, done: Int, count: Int, times: Pair<Int, Int
             )
         } ?: Spacer(Modifier.weight(1f))
         Text("$done sur $count", color = ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+        Icon(
+            if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown, if (open) "Réduire" else "Ouvrir",
+            tint = ink, modifier = Modifier.padding(start = 6.dp).size(28.dp),
+        )
     }
 }
 
