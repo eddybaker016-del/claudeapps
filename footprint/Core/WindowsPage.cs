@@ -133,12 +133,13 @@ public static partial class SfcLog
     }
 }
 
-public enum Verdict { Good, Changed, Unsigned }
+public enum Verdict { Good, Changed, Unknown, Unsigned }
 
 public static partial class Signature
 {
     /// Windows keeps most of its signatures in separate lists. A Windows file that was changed is then not on any list, so it looks unsigned.
-    public static Verdict Judge(string status, bool windowsFile, bool saysMicrosoft) => status switch { "Valid" => Verdict.Good, "HashMismatch" => Verdict.Changed, "NotSigned" when windowsFile && saysMicrosoft => Verdict.Changed, _ => Verdict.Unsigned };
+    /// Developer tools add a few such files too, so it is Unknown and not Changed.
+    public static Verdict Judge(string status, bool windowsFile, bool saysMicrosoft) => status switch { "Valid" => Verdict.Good, "HashMismatch" => Verdict.Changed, "NotSigned" when windowsFile && saysMicrosoft => Verdict.Unknown, _ => Verdict.Unsigned };
 
     [GeneratedRegex(@"^\s*Threat\s+:|found [1-9]\d* threats", RegexOptions.IgnoreCase | RegexOptions.Multiline)] private static partial Regex Found();
     /// True for a threat, false for none, null when Defender could not scan: it answers 2 for both a threat and an error.

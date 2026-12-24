@@ -48,7 +48,7 @@ public class WindowsPageTests
     [Fact] public void A_check_that_did_not_finish_is_not_clean() => Assert.Equal((false, 0), Sfc("Info CSI 1 [SR] Verifying 100 components"));
     static (bool, int) Sfc(string s) => (SfcLog.Read(s).Finished, SfcLog.Read(s).Damaged.Count);
 
-    [Theory] [InlineData("HashMismatch", false, false, Verdict.Changed)] [InlineData("Valid", true, true, Verdict.Good)] [InlineData("NotSigned", true, true, Verdict.Changed)] [InlineData("NotSigned", true, false, Verdict.Unsigned)]
+    [Theory] [InlineData("HashMismatch", false, false, Verdict.Changed)] [InlineData("Valid", true, true, Verdict.Good)] [InlineData("NotSigned", true, true, Verdict.Unknown)] [InlineData("NotSigned", true, false, Verdict.Unsigned)]
     [InlineData("NotSigned", false, true, Verdict.Unsigned)] [InlineData("NotTrusted", false, false, Verdict.Unsigned)] [InlineData("UnknownError", true, true, Verdict.Unsigned)]
     public void What_a_signature_says(string status, bool windowsFile, bool saysMicrosoft, Verdict v) => Assert.Equal(v, Signature.Judge(status, windowsFile, saysMicrosoft));
 

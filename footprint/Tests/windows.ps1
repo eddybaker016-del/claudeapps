@@ -149,12 +149,20 @@ $b = [IO.File]::ReadAllBytes($victim); $b[$b.Length / 2] = $b[$b.Length / 2] -bx
 $t = & $Exe check programs; $t
 Check 'a changed program is found' ($t -match '^changed +.*\\signed\.exe')
 Check 'and only that one'          (@($t -match '^changed').Count -eq 1)
-$took = Measure-Command { $script:t = & $Exe check windows }; $t | Select-Object -Last 40; "took $([int]$took.TotalSeconds) s"
-Check 'Windows files are checked'  ($LASTEXITCODE -eq 0 -and $t[-1] -match '^done: [1-9]\d{3,} good')
-Check 'a real Windows is clean'    (-not ($t -match '^changed'))
-$took = Measure-Command { $script:t = & $Exe check deep }; $t; "took $([int]$took.TotalSeconds) s"
+# A file of Windows itself is changed too, the way malware would. Both checks must see it.
+$own = 'C:\Windows\System32\clip.exe'
+takeown.exe /f $own /a | Out-Null; icacls.exe $own /grant '*S-1-5-32-544:F' | Out-Null
+$b = [IO.File]::ReadAllBytes($own); $b[$b.Length / 2] = $b[$b.Length / 2] -bxor 255
+Move-Item $own 'C:\Windows\Temp\clip.old'; [IO.File]::WriteAllBytes($own, $b)
+$took = Measure-Command { $script:t = @(& $Exe check windows) }; $t | Select-Object -Last 40; "took $([int]$took.TotalSeconds) s"
+Check 'Windows files are checked'  ($t[-1] -match '^done: [1-9]\d{3,} good')
+Check 'a changed Windows file is found' ($t -match '^unknown +.*\\clip\.exe')
+Check 'and no false alarm about changed files' (-not ($t -match '^changed'))
+$took = Measure-Command { $script:t = @(& $Exe check deep) }; $t; "took $([int]$took.TotalSeconds) s"
 Check 'the full Windows check finishes' ($t[-1] -match '^done: ')
-$t = & $Exe check file $victim; $t
+Check 'and names the changed file' ($t -match '^changed +.*clip\.exe')
+Check 'without repairing it'       ([Convert]::ToBase64String([IO.File]::ReadAllBytes($own)) -eq [Convert]::ToBase64String($b))
+$t = @(& $Exe check file $victim); $t
 Check 'Defender answers or says it cannot' ($t[-1] -match '^done: 1 good|^failed: .*Defender could not')
 
 Check 'still running' (-not $w.HasExited)

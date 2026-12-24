@@ -8,6 +8,7 @@ public sealed record Doubt(string Path, string Who);
 public sealed record Check(string State, int Done = 0, int All = 0, int Good = 0, bool Damaged = false, string File = "", string Why = "", DateTime? At = null)
 {
     public IReadOnlyList<Doubt> Bad { get; init; } = [];
+    public IReadOnlyList<Doubt> Unknown { get; init; } = [];
     public IReadOnlyList<Doubt> Unsigned { get; init; } = [];
 }
 
@@ -69,7 +70,7 @@ public sealed class SecurityCheck(Store store)
     Check Signatures(string what, List<string> files, bool windowsFiles, CancellationToken stop)
     {
         Tell(what, 0, files.Count);
-        var (good, done, bad, unsigned) = (0, 0, new List<Doubt>(), new List<Doubt>());
+        var (good, done, bad, unknown, unsigned) = (0, 0, new List<Doubt>(), new List<Doubt>(), new List<Doubt>());
         if (files.Count == 0) return new("done");
         using var p = Process.Start(WindowsParts.PowerShellStart(Ask))!;
         using var _ = stop.Register(() => Kill(p));
@@ -84,13 +85,14 @@ public sealed class SecurityCheck(Store store)
             else switch (Signature.Judge(status, windowsFiles, status == "NotSigned" && SaysWindows(f)))
             {
                 case Verdict.Good: good++; break;
-                case Verdict.Changed: bad.Add(new(f, status == "NotSigned" ? "Says it is a part of Windows, but Windows has no signature for it" : who == "" ? "" : "Signed by " + who)); break;
+                case Verdict.Changed: bad.Add(new(f, who == "" ? "" : "Signed by " + who)); break;
+                case Verdict.Unknown: unknown.Add(new(f, "")); break;
                 default: unsigned.Add(new(f, who == "" ? "" : "Signed by " + who)); break;
             }
             if (++done % 10 == 0) Tell(what, done, files.Count);
         }
         p.StandardInput.Close();
-        return new("done", done, files.Count, good) { Bad = bad, Unsigned = unsigned };
+        return new("done", done, files.Count, good) { Bad = bad, Unknown = unknown, Unsigned = unsigned };
     }
     static bool SaysWindows(string f)
     {

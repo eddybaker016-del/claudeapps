@@ -52,8 +52,9 @@ switch (words.FirstOrDefault())
         while (checks.Jobs[what].State == "busy") Thread.Sleep(500);
         var c = checks.Jobs[what];
         foreach (var b in c.Bad) Console.WriteLine($"changed   {b.Path}  ({b.Who})");
+        foreach (var b in c.Unknown) Console.WriteLine($"unknown   {b.Path}");
         foreach (var b in c.Unsigned) Console.WriteLine($"unsigned  {b.Path}  ({b.Who})");
-        Console.WriteLine($"{c.State}: {c.Good} good of {c.All}, {c.Bad.Count} changed, {c.Unsigned.Count} unsigned {c.Why}");
+        Console.WriteLine($"{c.State}: {c.Good} good of {c.All}, {c.Bad.Count} changed, {c.Unknown.Count} unknown, {c.Unsigned.Count} unsigned {c.Why}");
         return c.State == "done" ? 0 : 2;
     case "uninstall":
     {
