@@ -1,7 +1,7 @@
 // Uninstall completely: its own uninstaller, then the list of what is left, then backup and delete.
 let R = null; // the removal that is open: { p, step, plan, shown, done, all, r }
 const GROUPS = [['Setup', 'Its setup made these', 'Footprint saw it happen, so these are ticked.'], ['Program', 'Made while you used it', 'Settings, caches and other things it wrote later. Look before you tick: your own work inside the program can be here too.'],
-  ['You', 'Added by you', 'Files you put there yourself.'], ['Other', 'Made by another program', ''], ['Unsure', 'Not sure', 'Footprint could not tell which install made these.'], ['keep', 'Always kept', 'Footprint never deletes these.']];
+  ['You', 'Added by you', 'Files you put there yourself.'], ['Other', 'Added by other programs', ''], ['Unsure', 'Not sure', 'Footprint could not tell which install made these.'], ['keep', 'Always kept', 'Footprint never deletes these.']];
 const inGroup = g => R.plan.filter(x => (x.keep ? 'keep' : x.origin) === g);
 
 function removal() {
