@@ -63,6 +63,7 @@ object Cloud {
     const val API = "https://api.github.com/repos/eddybaker016-del/Claude-apps"
     const val TOUR_REQUEST = "tournee-demande-"
     const val REPORT_REQUEST = "compta-demande-"
+    private const val CONTACTS = "contacts.json"
     private const val REPORTS = "tournees/comptabilite"
     private const val REPORTS_DATA = "$REPORTS/donnees"
     private const val PREFIX = "nuage:"
@@ -83,6 +84,10 @@ object Cloud {
 
     /** The tour file's text. */
     suspend fun fetch(key: String, tour: CloudTour, api: String = API): String = raw(key, tour.path, api)
+
+    /** The text of contacts.json (the people at work), or null when there is none. */
+    suspend fun contacts(key: String, api: String = API): String? =
+        if (files(key, "tournees", api).any { it.first == CONTACTS }) raw(key, "tournees/$CONTACTS", api) else null
 
     /** Claude's answer to the request [tag], or null when there is none yet. */
     suspend fun status(key: String, tag: String, api: String = API): RequestStatus? {

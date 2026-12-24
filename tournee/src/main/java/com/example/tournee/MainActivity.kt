@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -257,6 +258,9 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
     var cloudList by remember { mutableStateOf<List<CloudTour>?>(null) }
     var deleteTour by remember { mutableStateOf<CloudTour?>(null) }
     var deleteReport by remember { mutableStateOf<Report?>(null) }
+    // The people at work, opened with the phone icon.
+    var contacts by remember { mutableStateOf(parseContacts(Store.contacts(ctx))) }
+    var showContacts by remember { mutableStateOf(false) }
 
     fun use(name: String, text: String, t: Tour) {
         // A corrected tour can have other stop numbers: the green stops follow their client.
@@ -371,6 +375,18 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
         }
     }
 
+    suspend fun loadContacts() {
+        val text = Cloud.contacts(githubKey)
+        Store.setContacts(ctx, text)
+        contacts = parseContacts(text)
+    }
+
+    /** The phone icon: at once with the contacts already on the phone, else downloads them first. */
+    fun openContacts() {
+        if (contacts.isNotEmpty()) showContacts = true
+        else online("Recherche des contacts…") { loadContacts(); showContacts = true }
+    }
+
     fun stamp() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
 
     /** "Faire ma comptabilité": asks Claude for the week's expense report. */
@@ -446,6 +462,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
                     null -> {}
                 }
                 checkRequest()
+                loadContacts()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: BadKey) {
@@ -633,6 +650,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
                         Text((if (single != null) "${t.title}, $count" else count) + km, fontSize = 15.sp, lineHeight = 19.sp, color = MUTED)
                     }
                 }
+                IconButton(onClick = { openContacts() }) { Icon(Icons.Default.Phone, "Contacts") }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -767,6 +785,11 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
             dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text("Annuler") } },
         )
     }
+    if (showContacts) ContactsDialog(
+        contacts,
+        onCall = { showContacts = false; Handoff.call(ctx, it.number) },
+        onText = { showContacts = false; Handoff.text(ctx, it.number) },
+    ) { showContacts = false }
     albums?.let { l -> AlbumsDialog(l, onPick = { requestTour(it) }) { albums = null } }
     receiptAlbums?.let { l -> ReportDialog(l, weekTours, onMake = { ids, folders -> requestReport(ids, folders) }) { receiptAlbums = null } }
     reports?.let { l -> ReportsDialog(l, onOpen = { r, share -> openReport(r, share) }, onDelete = { deleteReport = it }) { reports = null } }

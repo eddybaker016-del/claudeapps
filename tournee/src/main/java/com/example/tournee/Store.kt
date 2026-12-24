@@ -95,6 +95,10 @@ object Store {
     fun githubKey(ctx: Context): String = p(ctx).getString("githubKey", "") ?: ""
     fun setGithubKey(ctx: Context, k: String) = p(ctx).edit().putString("githubKey", Cloud.cleanKey(k)).apply()
 
+    /** contacts.json as last downloaded, so the phone button works without network. */
+    fun contacts(ctx: Context): String? = p(ctx).getString("contacts", null)
+    fun setContacts(ctx: Context, text: String?) = p(ctx).edit().putString("contacts", text).apply()
+
     /** The tour or expense report request Claude hasn't answered yet: its tag and when it was sent. */
     fun request(ctx: Context): Pair<String, Long>? =
         p(ctx).getString("request", null)?.let { it to p(ctx).getLong("requestAt", 0) }
