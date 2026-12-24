@@ -2,7 +2,7 @@
 function frame() {
   const cur = S.pg === 'program' ? 'programs' : S.pg, bad = k => k === 'alerts' && D.alerts.length ? `<span class="tag hot">${D.alerts.length}</span>` : '', now = b => b ? ' aria-current="page"' : '';
   $('side').innerHTML = `<b class="name">Footprint</b>${NAV.map(([t, l]) => (t ? `<h2>${t}</h2>` : '') + l.map(([k, n]) => `<button data-a="go" data-v="${k}"${now(cur === k)}>${ic(k)}${n}${bad(k)}</button>`).join('')).join('')}<p class="${D.problem ? 'off' : 'ok'}">${D.problem ? (D.problem === 'Starting' ? 'Starting…' : 'Not watching') : 'Watching'}</p>`;
-  $('tabs').innerHTML = [['home', 'This PC'], ['programs', 'Programs'], ['cleanup', 'Clean'], ['more', 'More']].map(([k, n]) => `<button data-a="go" data-v="${k}"${now((['home', 'programs', 'cleanup'].includes(cur) ? cur : 'more') === k)}>${ic(k)}${n}</button>`).join('');
+  $('tabs').innerHTML = [['programs', 'Programs'], ['cleanup', 'Clean'], ['home', 'This PC'], ['more', 'More']].map(([k, n]) => `<button data-a="go" data-v="${k}"${now((['home', 'programs', 'cleanup'].includes(cur) ? cur : 'more') === k)}>${ic(k)}${n}</button>`).join('');
 }
 function draw(top) { frame(); $('m').innerHTML = V[S.pg].draw(); if (top) scrollTo(0, 0); V[S.pg].after?.(); }
 async function load(top) {
@@ -13,13 +13,14 @@ async function load(top) {
 /// News from the app must not wipe what someone is typing or ticking.
 async function refresh() { D = await call('state'); if (S.pg === 'cleanup' || ['f', 'q'].includes(document.activeElement?.id)) frame(); else { const y = scrollY; await load(); scrollTo(0, y); } }
 /// Going back from a program keeps the search you came from.
-function go(pg, id) { if (pg !== 'program' && S.pg !== 'program') S.q = ''; Object.assign(S, { pg, id: id == null ? null : +id, kind: 'all', from: 'all', f: '', max: 200, data: null }); return load(true); }
+function go(pg, id) { if (pg !== 'program' && S.pg !== 'program') S.q = ''; Object.assign(S, { big: false, pg, id: id == null ? null : +id, kind: 'all', from: 'all', f: '', max: 200, data: null }); return load(true); }
 let soon; on.notice = d => { if (/^(Installed|Updated|Install started|Gone|Windows dropped|.*could not be recorded)/.test(d.text)) toast(`<b>${esc(d.text)}</b>`, 8000); clearTimeout(soon); soon = setTimeout(() => refresh().catch(fail), 1200); };
-on.watching = d => { D.problem = d.problem; if (S.pg === 'home') draw(); else frame(); };
+on.watching = d => { D.problem = d.problem; if (S.pg === 'home' || (S.pg === 'programs' && document.activeElement?.id !== 'q')) draw(); else frame(); };
 
 const A = {
   ...removalActions,
   go: v => go(v), open: v => go('program', v), max: () => { S.max += 1000; $('items').innerHTML = itemList(); }, x: () => { closeRemoval(); return refresh(); },
+  big: () => { S.big = true; draw(); },
   from: v => { S.from = S.from === v ? 'all' : v; S.max = 200; draw(); }, show: v => call('show', { path: v }),
   async forget(v) { if (!await sure('Take it off the list?', 'Nothing on your PC changes. Footprint only forgets this record.', 'Take it off')) return; await call('forget', { id: +v }); D = await call('state'); return go('programs'); },
   async delBackup(v) { if (!await sure('Delete this copy?', 'You won’t be able to put these things back.')) return; await call('deleteBackup', { folder: v }); return load(); },

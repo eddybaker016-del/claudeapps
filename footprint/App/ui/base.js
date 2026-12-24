@@ -13,14 +13,14 @@ host.addEventListener('message', e => {
   if (w) d.error ? w.no(new Error(d.error)) : w.ok(d.r);
 });
 
-let D = { programs: [], alerts: [], history: [], problem: null }; // what the app last told us
-let S = { pg: 'home', id: null, kind: 'all', from: 'all', q: '', f: '', sort: 'new', max: 200, cmp: null, data: null };
+let D = { programs: [], alerts: [], history: [], problem: null, asking: true }; // what the app last told us
+let S = { pg: 'programs', id: null, kind: 'all', from: 'all', q: '', f: '', sort: 'new', max: 200, cmp: null, data: null };
 
-const IC = { home: 'M4 5h9v7H4zM15 5h5v7h-5zM4 14h5v5H4zM11 14h9v5h-9z', programs: 'M5 6h14M5 12h14M5 18h9', cleanup: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', more: 'M5 12h.01M12 12h.01M19 12h.01', installers: 'M12 3v11M8 10l4 4 4-4M4 17v4h16v-4', startup: 'M12 3v9M7 6a8 8 0 1010 0', downloads: 'M12 4v12M7 11l5 5 5-5M5 20h14', space: 'M12 4a8 8 0 108 8h-8z', compare: 'M4 7h10M4 12h10M4 17h10M19 9v6M16 12h6', alerts: 'M12 4l9 16H3zM12 10v5M12 17.5v.01', unused: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4l3 2', internet: 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c5 6 5 12 0 18M12 3c-5 6-5 12 0 18', backups: 'M9 7L4 12l5 5M4 12h10a5 5 0 010 10h-2' };
+const IC = { home: 'M4 5h9v7H4zM15 5h5v7h-5zM4 14h5v5H4zM11 14h9v5h-9z', programs: 'M5 6h14M5 12h14M5 18h9', cleanup: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', more: 'M5 12h.01M12 12h.01M19 12h.01', installers: 'M12 3v11M8 10l4 4 4-4M4 17v4h16v-4', startup: 'M12 3v9M7 6a8 8 0 1010 0', downloads: 'M12 4v12M7 11l5 5 5-5M5 20h14', compare: 'M4 7h10M4 12h10M4 17h10M19 9v6M16 12h6', alerts: 'M12 4l9 16H3zM12 10v5M12 17.5v.01', unused: 'M12 4a8 8 0 100 16 8 8 0 000-16zM12 8v4l3 2', internet: 'M12 3a9 9 0 100 18 9 9 0 000-18zM3 12h18M12 3c5 6 5 12 0 18M12 3c-5 6-5 12 0 18', backups: 'M9 7L4 12l5 5M4 12h10a5 5 0 010 10h-2' };
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${IC[n]}"/></svg>`;
-const NAV = [['', [['home', 'This PC'], ['programs', 'Programs'], ['cleanup', 'Cleanup'], ['backups', 'Undo a removal']]],
+const NAV = [['', [['programs', 'Programs'], ['cleanup', 'Cleanup'], ['home', 'This PC'], ['backups', 'Undo a removal']]],
   ['Watch', [['alerts', 'Alerts'], ['startup', 'Startup'], ['internet', 'Internet use'], ['unused', 'Not used lately']]],
-  ['Look back', [['compare', 'Before and after'], ['downloads', 'Downloads'], ['installers', 'Saved installers'], ['space', 'Disk space']]]];
+  ['Look back', [['compare', 'Before and after'], ['downloads', 'Downloads'], ['installers', 'Saved installers']]]];
 const KIND = { File: 'Files', Dll: 'DLLs', Registry: 'Registry', Service: 'Services', Startup: 'Startup', Task: 'Scheduled tasks' };
 // How Footprint knows who a thing belongs to. The same five marks are used on every page.
 const FROM = { Setup: ['Its setup made it', 'made by the setup'], Program: ['Made while using it', 'made later'], You: ['Added by you', 'added by you'], Other: ['Added by other programs', 'added by other programs'], Unsure: ['Not sure', 'not sure'] };
