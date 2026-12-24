@@ -68,6 +68,15 @@ object Handoff {
         toast(ctx, "Adresse copiée")
     }
 
+    /** Opens the phone's dialer with this number. */
+    fun call(ctx: Context, number: String) {
+        try {
+            ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + number.filter { it.isDigit() })).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            toast(ctx, "Aucune app pour téléphoner.")
+        }
+    }
+
     private fun start(ctx: Context, intent: Intent) {
         try {
             ctx.startActivity(intent)

@@ -50,6 +50,9 @@ data class MapPin(
     val label: String = n.toString(),
 )
 
+/** The day's road in three parts, each a list of [lat, lon] lines: already driven, to the next client, and the rest. */
+data class RouteLines(val past: List<List<DoubleArray>>, val next: List<List<DoubleArray>>, val rest: List<List<DoubleArray>>)
+
 /**
  * The map. Without a TomTom key it uses OpenFreeMap (free, no key). Once a key is entered
  * in Settings it switches to TomTom's own map. Pins and the route are drawn on top.
@@ -63,7 +66,7 @@ class MapHolder(ctx: Context) {
     private val images = HashSet<String>()
 
     private var pins: List<MapPin> = emptyList()
-    private var route: List<List<DoubleArray>>? = null
+    private var route: RouteLines? = null
     private var pendingFit: List<MapPin>? = null
 
     var onPinTapped: (Int) -> Unit = {}
@@ -122,17 +125,23 @@ class MapHolder(ctx: Context) {
 
     private fun onStyle(mm: MapLibreMap, s: Style) {
         style = s
-        for (id in listOf("route", "order", "pins")) s.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList())))
+        for (id in listOf("past", "rest", "next", "order", "pins")) s.addSource(GeoJsonSource(id, FeatureCollection.fromFeatures(emptyList())))
         // Without a computed truck route: a thin dashed line in stop order (not the real roads).
         s.addLayer(LineLayer("order", "order").withProperties(
             lineColor("#5C6168"), lineWidth(2f), lineOpacity(0.8f), lineDasharray(arrayOf(2f, 2f)),
         ))
-        s.addLayer(LineLayer("route-casing", "route").withProperties(
-            lineColor("#FFFFFF"), lineWidth(8f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
-        ))
-        s.addLayer(LineLayer("route", "route").withProperties(
-            lineColor("#1557B0"), lineWidth(5f), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
-        ))
+        fun road(id: String, color: String, width: Float, casing: Float) {
+            s.addLayer(LineLayer("$id-casing", id).withProperties(
+                lineColor("#FFFFFF"), lineWidth(casing), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
+            ))
+            s.addLayer(LineLayer(id, id).withProperties(
+                lineColor(color), lineWidth(width), lineCap(Property.LINE_CAP_ROUND), lineJoin(Property.LINE_JOIN_ROUND),
+            ))
+        }
+        // The road to the next client stands out; what's already driven fades.
+        road("past", "#9AA5A0", 3f, 5f)
+        road("rest", "#7DA3D6", 4f, 7f)
+        road("next", "#1557B0", 7f, 11f)
         s.addLayer(SymbolLayer("pins", "pins").withProperties(
             iconImage(Expression.get("icon")),
             iconAllowOverlap(true),
@@ -143,7 +152,7 @@ class MapHolder(ctx: Context) {
         pendingFit?.let { fit(it) }
     }
 
-    fun show(pins: List<MapPin>, route: List<List<DoubleArray>>?) {
+    fun show(pins: List<MapPin>, route: RouteLines?) {
         this.pins = pins
         this.route = route
         draw()
@@ -163,11 +172,16 @@ class MapHolder(ctx: Context) {
         }
         s.getSourceAs<GeoJsonSource>("pins")?.setGeoJson(FeatureCollection.fromFeatures(features))
         val r = route
-        s.getSourceAs<GeoJsonSource>("route")?.setGeoJson(FeatureCollection.fromFeatures(
-            r.orEmpty().filter { it.size >= 2 }.map { leg ->
-                Feature.fromGeometry(LineString.fromLngLats(leg.map { Point.fromLngLat(it[1], it[0]) }))
-            },
-        ))
+        fun lines(id: String, legs: List<List<DoubleArray>>?) {
+            s.getSourceAs<GeoJsonSource>(id)?.setGeoJson(FeatureCollection.fromFeatures(
+                legs.orEmpty().filter { it.size >= 2 }.map { leg ->
+                    Feature.fromGeometry(LineString.fromLngLats(leg.map { Point.fromLngLat(it[1], it[0]) }))
+                },
+            ))
+        }
+        lines("past", r?.past)
+        lines("rest", r?.rest)
+        lines("next", r?.next)
         val order = if (r == null && pins.size >= 2) {
             listOf(Feature.fromGeometry(LineString.fromLngLats(pins.map { Point.fromLngLat(it.lon, it.lat) })))
         } else emptyList()
@@ -229,7 +243,7 @@ class MapHolder(ctx: Context) {
             paint.color = color
             c.drawCircle(r, r, r - 3.5f * dp, paint)
         }
-        paint.color = 0xFFFFFFFF.toInt()
+        paint.color = if (color == ORANGE_PIN) 0xFF1B1200.toInt() else 0xFFFFFFFF.toInt() // white on orange is hard to read
         paint.typeface = Typeface.DEFAULT_BOLD
         paint.textAlign = Paint.Align.CENTER
         paint.textSize = (if (label.length > 2) 10.5f else 12.5f) * dp * (if (selected) 1.25f else 1f)
@@ -248,6 +262,7 @@ class MapHolder(ctx: Context) {
     fun onSaveInstanceState(b: Bundle) = map.onSaveInstanceState(b)
 
     companion object {
+        private const val ORANGE_PIN = 0xFFF28C28.toInt()
         const val FREE_STYLE = "https://tiles.openfreemap.org/styles/liberty"
     }
 }
