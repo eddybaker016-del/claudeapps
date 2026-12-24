@@ -1,7 +1,6 @@
 package com.example.tournee
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,7 +37,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -72,7 +70,6 @@ data class DayView(
 )
 
 /** Every client of the day with all the info on the papers, grouped by time block. A delivered one turns green and stays as it is. */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ClientList(
     v: DayView,
@@ -90,16 +87,15 @@ fun ClientList(
     // What each line of the list is: a stop's n°, or null for a block's title.
     val items = remember(groups) { groups.values.flatMap { ss -> listOf<Int?>(null) + ss.map { it.n } } }
     val list = rememberLazyListState()
-    val header = with(LocalDensity.current) { HEAD.roundToPx() }
-    // Starts at that client, under its block's title.
+    // Starts at that client, with its block's title when it's the first one there.
     LaunchedEffect(dayKey) {
         val i = start?.let { items.indexOf(it.n) } ?: 0
-        if (i > 1) list.scrollToItem(i, -header)
+        if (i > 1) list.scrollToItem(if (items[i - 1] == null) i - 1 else i)
     }
 
     LazyColumn(modifier.fillMaxWidth(), state = list) {
         groups.forEach { (block, ss) ->
-            stickyHeader(key = "b$block", contentType = "head") { BlockHead(block, ss.count { it.n in v.done }, ss.size, v.blocks[block]) }
+            item(key = "b$block", contentType = "head") { BlockHead(block, ss.count { it.n in v.done }, ss.size, v.blocks[block]) }
             items(ss, key = { it.n }, contentType = { "client" }) { s ->
                 ClientCard(
                     s, v.number[s.n] ?: s.n, v.arrivals[s.n], v.done[s.n],
