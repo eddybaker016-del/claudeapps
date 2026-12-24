@@ -11,14 +11,14 @@ async function load(top) {
   try { const d = await V[S.pg].load(); if (mine === asked) { S.data = d; draw(); } } catch (e) { if (mine === asked) fail(e); }
 }
 /// News from the app must not wipe what someone is typing or ticking.
-async function refresh() { D = await call('state'); if (S.pg === 'cleanup' || ['f', 'q'].includes(document.activeElement?.id)) frame(); else { const y = scrollY; await load(); scrollTo(0, y); } }
+async function refresh() { D = await call('state'); if (S.pg === 'cleanup' || ['f', 'q', 'w'].includes(document.activeElement?.id)) frame(); else { const y = scrollY; await load(); scrollTo(0, y); } }
 /// Going back from a program keeps the search you came from.
-function go(pg, id) { if (pg !== 'program' && S.pg !== 'program') S.q = ''; Object.assign(S, { big: false, pg, id: id == null ? null : +id, kind: 'all', from: 'all', f: '', max: 200, data: null }); return load(true); }
+function go(pg, id) { if (pg !== 'program' && S.pg !== 'program') S.q = ''; Object.assign(S, { big: false, part: 'files', dir: null, pg, id: id == null ? null : +id, kind: 'all', from: 'all', f: '', max: 200, data: null }); return load(true); }
 let soon; on.notice = d => { if (/^(Installed|Updated|Install started|Gone|Windows dropped|.*could not be recorded)/.test(d.text)) toast(`<b>${esc(d.text)}</b>`, 8000); clearTimeout(soon); soon = setTimeout(() => refresh().catch(fail), 1200); };
 on.watching = d => { D.problem = d.problem; if (S.pg === 'home' || (S.pg === 'programs' && document.activeElement?.id !== 'q')) draw(); else frame(); };
 
 const A = {
-  ...removalActions,
+  ...removalActions, ...windowsActions,
   go: v => go(v), open: v => go('program', v), max: () => { S.max += 1000; $('items').innerHTML = itemList(); }, x: () => { closeRemoval(); return refresh(); },
   big: () => { S.big = true; draw(); },
   from: v => { S.from = S.from === v ? 'all' : v; S.max = 200; draw(); }, show: v => call('show', { path: v }),
@@ -57,7 +57,7 @@ document.addEventListener('change', async e => {
     else if (t.id === 'cmp') { S.cmp = +t.value; S.data = null; await load(); }
   } catch (x) { fail(x); load(); }
 });
-let typing; document.addEventListener('input', e => { if (e.target.id === 'q') { S.q = e.target.value; clearTimeout(typing); typing = setTimeout(() => find().catch(fail), 200); } if (e.target.id === 'f') { S.f = e.target.value; S.max = 200; $('items').innerHTML = itemList(); } });
+let typing; document.addEventListener('input', e => { if (e.target.id === 'q') { S.q = e.target.value; clearTimeout(typing); typing = setTimeout(() => find().catch(fail), 200); } if (e.target.id === 'w') { S.f = e.target.value; S.max = 200; $('wl').innerHTML = winList(); } if (e.target.id === 'f') { S.f = e.target.value; S.max = 200; $('items').innerHTML = itemList(); } });
 // Escape must not leave a half-done removal without a window.
 $('d').addEventListener('cancel', e => { if (R && ['run', 'wipe'].includes(R.step)) return e.preventDefault(); if (R) R = null; else sure.done?.(false); });
 
