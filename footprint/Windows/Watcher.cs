@@ -8,7 +8,8 @@ using Microsoft.Diagnostics.Tracing.Session;
 namespace Footprint.Windows;
 
 /// Listens to Windows' own event log of file and process activity (ETW) and feeds the engine. Starts again by itself after a problem.
-public sealed class Watcher(Store store, Func<string?> installers)
+/// Installers: the folder with saved setups, so one started from there is recognised. KeepIn: the same, or null when new ones should not be saved.
+public sealed class Watcher(Store store, Func<string> installers, Func<string?> keepIn)
 {
     const string FileProvider = "Microsoft-Windows-Kernel-File", ProcessProvider = "Microsoft-Windows-Kernel-Process";
     const ulong CreateNewFile = 0x1000, DeletePath = 0x400, RenamePath = 0x800, Processes = 0x10;
@@ -54,44 +55,53 @@ public sealed class Watcher(Store store, Func<string?> installers)
     void Watch(CancellationToken stop)
     {
         queue = [];
-        var pc = new WindowsPc(store, installers);
+        var pc = new WindowsPc(store, keepIn);
         var engine = new Engine(store, pc) { Installers = installers };
         engine.Notice += m => Notice?.Invoke(m);
         engine.Downloaded += f => Downloaded?.Invoke(f);
         pc.Rebase();
         using var session = new TraceEventSession("Footprint-Files") { BufferSizeMB = 128, StopOnDispose = true };
-        session.Source.Dynamic.All += e => { try { Handle(e); } catch (Exception x) when (x is FormatException or InvalidCastException or ArgumentException or IndexOutOfRangeException) { if (Verbose) Console.WriteLine("  unreadable event: " + x.Message); } };
+        session.Source.Dynamic.All += e => { try { Handle(e); } catch (Exception x) { if (Verbose) Console.WriteLine("  unreadable event: " + x.Message); } };
         session.EnableProvider(FileProvider, TraceEventLevel.Informational, CreateNewFile | DeletePath | RenamePath);
         session.EnableProvider(ProcessProvider, TraceEventLevel.Informational, Processes);
         foreach (var (pid, parent, exe) in Running()) engine.Seed(pid, parent, exe);
         var ended = false;
-        new Thread(() => { try { session.Source.Process(); } catch (Exception x) when (x is InvalidOperationException or ObjectDisposedException or COMException) { } ended = true; }) { IsBackground = true, Name = "events" }.Start();
+        new Thread(() => { try { session.Source.Process(); } catch (Exception) { } ended = true; }) { IsBackground = true, Name = "events" }.Start();
         State?.Invoke(null);
         Notice?.Invoke("Watching");
         using var net = NetWatcher.Start(store);
-        engine.Prune(DateTime.UtcNow);
+        Try(() => engine.Prune(DateTime.UtcNow));
 
         var (lost, compared, ticked) = (0, DateTime.UtcNow, DateTime.UtcNow);
-        while (!stop.IsCancellationRequested)
+        try
         {
-            if (ended) throw new InvalidOperationException("Windows stopped sending events");
-            if (queue.TryTake(out var a, 500)) { Try(() => a(engine)); count++; }
-            if (DateTime.UtcNow - ticked < TimeSpan.FromSeconds(1)) continue;
-            ticked = DateTime.UtcNow;
-            if (session.EventsLost > lost) { lost = session.EventsLost; engine.EventsLost(); Notice?.Invoke($"Windows dropped {lost} events"); }
-            // Events are worked on before time moves on, so a busy moment can't close an install early.
-            if (queue.Count == 0) Try(() => engine.Tick(ticked));
-            Try(() => net?.Save(ticked));
-            if (!engine.Busy && queue.Count == 0 && ticked - compared > compare) { Try(() => engine.Background(ticked)); compared = DateTime.UtcNow; }
+            while (!stop.IsCancellationRequested)
+            {
+                if (ended) throw new InvalidOperationException("Windows stopped sending events");
+                if (queue.TryTake(out var a, 500)) { Try(() => a(engine)); count++; }
+                if (DateTime.UtcNow - ticked < TimeSpan.FromSeconds(1)) continue;
+                ticked = DateTime.UtcNow;
+                if (session.EventsLost > lost) { lost = session.EventsLost; Try(() => engine.EventsLost(ticked)); Notice?.Invoke($"Windows dropped {lost} events"); }
+                // Events are worked on before time moves on, so a busy moment can't close an install early.
+                if (queue.Count == 0) Try(() => engine.Tick(ticked));
+                Try(() => net?.Save(ticked));
+                if (!engine.Busy && queue.Count == 0 && ticked - compared > compare) { Try(() => engine.Prune(ticked)); Try(() => engine.Background(ticked)); compared = DateTime.UtcNow; }
+            }
         }
-        engine.Close(DateTime.UtcNow);
+        catch { Try(() => engine.EventsLost(DateTime.UtcNow)); throw; }
+        // Also after a problem: what was seen of an install that is still going is saved.
+        finally
+        {
+            for (var n = queue.Count; n > 0 && queue.TryTake(out var a); n--) Try(() => a(engine));
+            Try(() => engine.Close(DateTime.UtcNow));
+        }
     }
 
     /// One odd event must not end the watching.
     void Try(Action a)
     {
         try { a(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or COMException or Microsoft.Data.Sqlite.SqliteException or System.Security.SecurityException) { Notice?.Invoke("Skipped one thing: " + e.Message); }
+        catch (Exception e) { Notice?.Invoke("Skipped one thing: " + e.Message); }
     }
 
     void Handle(TraceEvent e)

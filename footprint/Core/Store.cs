@@ -15,7 +15,12 @@ public sealed class Store : IDisposable
     public Store(string file)
     {
         db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = file, Pooling = false }.ToString());
-        db.Open();
+        try { db.Open(); Prepare(); }
+        catch { db.Dispose(); throw; } // or a damaged file could not be put aside
+    }
+
+    void Prepare()
+    {
         // AUTOINCREMENT: a number is never given out twice, so a backup can't come back into another program.
         Run("""
             PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;
@@ -162,9 +167,14 @@ public sealed class Store : IDisposable
         }
     }
 
-    /// True when another program put something below this registry key, such as Google\Drive below Google.
-    public bool OthersUnder(string key, IReadOnlyCollection<long> mine) =>
-        Query("SELECT DISTINCT i.program FROM item i JOIN program p ON p.id=i.program WHERE i.kind=$k AND p.old=0 AND substr(i.path,1,length($p))=$p COLLATE NOCASE", r => r.GetInt64(0), ("$k", (int)ItemKind.Registry), ("$p", key + "\\")).Any(id => !mine.Contains(id));
+    /// Registry keys with something of another program below them, such as Google when there is Google\Drive.
+    public HashSet<string> KeysAboveOthers(IReadOnlyCollection<long> mine)
+    {
+        var above = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, path) in Query("SELECT i.program,i.path FROM item i JOIN program p ON p.id=i.program WHERE i.kind=$k AND p.old=0", r => (r.GetInt64(0), r.GetString(1)), ("$k", (int)ItemKind.Registry)))
+            if (!mine.Contains(id)) for (var up = WinPath.Parent(path); up != null && above.Add(up);) up = WinPath.Parent(up);
+        return above;
+    }
 
     public List<(TrackedProgram Program, Item Item)> Find(string text)
     {

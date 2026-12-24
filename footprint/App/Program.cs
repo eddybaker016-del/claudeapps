@@ -108,7 +108,7 @@ sealed class MainWindow : Form
     readonly Thread watching;
     void Watch()
     {
-        var w = new Watcher(store, api.KeepIn);
+        var w = new Watcher(store, () => api.Folder, api.KeepIn);
         w.Notice += m => OnWindow(() => Notice(m));
         w.Downloaded += api.Note;
         w.State += p => OnWindow(() => Watching(p));
@@ -206,9 +206,15 @@ sealed class MainWindow : Form
             if (store.Setting("trayTip") == null) { store.Set("trayTip", "shown"); tray.ShowBalloonTip(6000, "Footprint keeps watching", "Find it here, next to the clock.", ToolTipIcon.None); }
             return;
         }
+        base.OnFormClosing(e);
+    }
+
+    // Only now is it certain: Windows can still call off a shutdown while windows are closing.
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
         stop.Cancel();
         tray.Visible = false;
         watching.Join(TimeSpan.FromSeconds(8)); // saves an install that is still going
-        base.OnFormClosing(e);
+        base.OnFormClosed(e);
     }
 }

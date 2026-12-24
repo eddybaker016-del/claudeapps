@@ -22,12 +22,15 @@ Command line: `footprint-cli watch`, `list`, `show <program>`, `find <text>`, `h
 - Only exact things that were recorded are deleted, never a whole folder. A folder goes only once it is empty.
 - Everything is backed up first (`C:\ProgramData\Footprint\Backups`). If a backup fails or there is no space for it, nothing is deleted.
 - Never deleted: the Windows folder, things that were there before, things two programs use, shared parts such as .NET, saves, your own folders, and anything outside Program Files, ProgramData, AppData and the program's own folder.
+- What a downloaded program saves elsewhere, such as a film on D:, is not taken for a part of it. An unpacked program outside the usual folders with no uninstaller is listed as not sure.
 
 ## Limits
 
 - Cleanup is final. It is not backed up.
 - What a program's own uninstaller deletes is not backed up either.
 - Documents a program saves outside its own places are not recorded at all.
+- Games are nested under Steam, and addons under World of Warcraft. What Battle.net, Epic and GOG install elsewhere is not nested under them.
+- A launcher that syncs saves writes them like any game file. Saves in folders with an unusual name can be ticked, so look at the list before you delete a game. The backup has them.
 - Google Drive backup copies into the folder of the Google Drive app for Windows, which does the uploading.
 - Programs installed before Footprint, or while it is not running, are not fully known. Lists made by version 0.1 are kept for viewing only.
 - A program without "setup" or "install" in its name is only seen as an installer when it runs from Downloads.

@@ -10,6 +10,7 @@ function removal() {
     steam: () => `<h2>Remove ${n} in Steam</h2><p>Steam keeps its own record of this game and has to remove it itself. Afterwards Footprint shows what is still left.</p><div class="bar">${B('steamGo', 'Remove it in Steam')}${B('un', 'It’s done, check what’s left', 'alt', p.id)}${B('x', 'Cancel', 'alt')}</div>`,
     start: () => `<h2>Uninstall ${n} completely?</h2><ol><li>${own ? 'Its own uninstaller runs first.' : 'Footprint looks up everything that belongs to it.'}</li><li>You see what is left and choose.</li><li>Footprint copies what you chose, then deletes it. You can put that back later.</li></ol>${own ? '<p class="mut">What its own uninstaller deletes can’t be put back by Footprint. You would install it again.</p>' : ''}<div class="bar">${B('run', 'Continue', 'del')}${B('x', 'Cancel', 'alt')}</div>`,
     run: () => `<h2>${own ? 'Its own uninstaller is running' : 'Looking for its files'}</h2><p>${own ? 'Follow its window if it asks you something. It may be behind this one.' : ''}</p>${own ? `<div class="bar">${B('stopWait', 'Stop waiting', 'alt')}</div>` : ''}`,
+    stuck: () => `<h2>Its own uninstaller did not finish</h2><p>It was cancelled, or it needs a restart or another try. Nothing was deleted by Footprint.</p><p>If it is broken or gone, Footprint can delete what its setup made instead. You see the list first.</p><div class="bar">${B('run', 'Try it again')}${B('left', 'Show what’s left', 'alt')}${B('x', 'Cancel', 'alt')}</div>`,
     review: () => {
       const c = R.plan.filter(x => x.on), b = c.reduce((a, x) => a + x.bytes, 0);
       return `<h2>${R.plan.length ? 'What is left of ' + n : 'Nothing was left behind'}</h2><div class="groups">${GROUPS.filter(([g]) => inGroup(g).length).map(([g, t, s]) => {
@@ -35,7 +36,11 @@ const removalActions = {
   stopWait: () => call('stopWaiting'),
   async run() {
     const { p } = R; R.step = 'run'; removal();
-    if (p.kind === 'Program' && !await call('ownUninstall', { id: p.id })) { closeRemoval(); toast('<b>Footprint deleted nothing</b><br>Its own uninstaller was cancelled or did not finish.', 9000); return refresh(); }
+    if (p.kind === 'Program' && !await call('ownUninstall', { id: p.id })) { R.step = 'stuck'; return removal(); }
+    return removalActions.left();
+  },
+  async left() {
+    const { p } = R;
     // Footprint may have cleared it already, when its uninstaller left nothing.
     D = await call('state'); if (!get(p.id)) { R.r = { deleted: 0, failed: [], kept: [], backup: null, stillListed: false }; R.step = 'done'; return removal(); }
     R.plan = await call('plan', { id: p.id }); R.step = 'review'; removal();

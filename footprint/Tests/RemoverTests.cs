@@ -131,6 +131,29 @@ public sealed class RemoverTests : IDisposable
         Assert.Equal(("Was", 1), (r.Backups().Single().Name, r.Backups().Single().Count)); Assert.Empty(r.Restore("20261222-1")); Assert.True(There(A + "w.txt")); Assert.Empty(store.Programs());
     }
 
+    [Fact] public void Putting_back_after_installing_again_does_not_make_two_programs()
+    {
+        var p = P("App", A, F(A + "a.exe"), K(Key)); var done = r.Remove(p.Id, Ticks(p));
+        var q = P("App", A, F(A + "a.exe"), K(Key)); r.Restore(done.Backup!);
+        Assert.Equal(q.Id, store.Programs().Single().Id); Assert.Equal(2, Ticks(q).Count);
+    }
+    [Fact] public void Games_stay_listed_when_their_launcher_goes()
+    {
+        var s = P("Steam", @"C:\Steam", F(@"C:\Steam\steam.exe")); var g = store.Save(new() { Name = "G", Folder = @"D:\Lib\G", Kind = ProgramKind.Game, ParentId = s.Id, AddedBy = "Steam" }); store.Add(g.Id, [F(@"D:\Lib\G\g.exe")]);
+        Assert.False(r.Remove(s.Id, Ticks(s)).StillListed);
+        Assert.Null(store.Get(s.Id)); Assert.Null(store.Get(g.Id)!.ParentId); Assert.Equal(1, store.Count(g.Id));
+    }
+    [Fact] public void Deleting_nothing_keeps_a_program_with_only_doubtful_things_listed()
+    {
+        var p = P("App", A, F(A + "log", Origin.Program)); Assert.True(r.Remove(p.Id, new HashSet<string>()).StillListed); Assert.NotNull(store.Get(p.Id));
+    }
+    [Fact] public void A_plan_with_thousands_of_keys_is_quick()
+    {
+        var big = store.Save(new() { Name = "Big" }); store.Add(big.Id, Enumerable.Range(0, 100_000).Select(i => new Item(ItemKind.File, $@"D:\Big\{i}", Origin.Setup, "s", t)));
+        var p = store.Save(new() { Name = "P" }); store.Add(p.Id, Enumerable.Range(0, 2000).Select(i => K($@"HKLM\Software\Classes\CLSID\{{{i}}}")));
+        var w = System.Diagnostics.Stopwatch.StartNew(); Assert.Equal(2000, Ticks(p).Count); Assert.True(w.Elapsed < TimeSpan.FromSeconds(3), w.Elapsed.ToString());
+    }
+
     [Fact] public void Steam_games_are_recognised_while_steam_has_them()
     {
         string[] acf = ["\"appid\" \"294100\"\n\"installdir\" \"Rim\""]; var g = new TrackedProgram { Kind = ProgramKind.Game, Folder = @"D:\L\steamapps\common\Rim" };

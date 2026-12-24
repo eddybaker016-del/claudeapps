@@ -5,7 +5,9 @@ namespace Footprint.Core;
 public sealed class Engine(Store store, IPc pc)
 {
     enum How { Made, Renamed, FolderMoved }
-    sealed record Seen(How How, bool Doubt);
+    /// Doubt: two installs could have made it. Guess: the Windows Installer service made it while no open install was seen using that service.
+    /// Again: it was deleted during the install and then made anew, so an older one may have been yours.
+    sealed record Seen(How How, bool Doubt, bool Guess, bool Again);
 
     /// One setup being watched, from its start until it and its helpers are quiet.
     sealed class Session
@@ -14,21 +16,25 @@ public sealed class Engine(Store store, IPc pc)
         public Task<string?> Kept = Task.FromResult<string?>(null);
         public DateTime Start, Last;
         public bool Lost, Msi;
+        public int Tries;
         public readonly HashSet<int> Live = [];
+        public readonly HashSet<string> Had = new(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, Seen> Files = new(StringComparer.OrdinalIgnoreCase);
     }
     /// Service: the Windows Installer service or one of its helpers, which works for whichever setup asked.
     sealed record Proc(int Parent, string Exe, Session? Session, bool Service);
     sealed record Loose(string Exe, DateTime At);
 
-    static readonly TimeSpan Quiet = TimeSpan.FromSeconds(8), Settle = TimeSpan.FromSeconds(2);
+    static readonly TimeSpan Quiet = TimeSpan.FromSeconds(8), Settle = TimeSpan.FromSeconds(2), Tell = TimeSpan.FromMinutes(10);
     readonly Dictionary<int, Proc> procs = [];
     readonly List<Session> sessions = [];
     readonly Dictionary<string, Loose> loose = new(StringComparer.OrdinalIgnoreCase); // made outside an install, looked at once they settle
     readonly HashSet<string> gone = new(StringComparer.OrdinalIgnoreCase);
     readonly Dictionary<long, DateTime> shrunk = []; // programs that lost files
     readonly List<Thing> waiting = []; // new system things that match none of the installs still open
+    List<Thing> taken = []; // what the install being saved right now took from the lists above
     readonly Dictionary<string, string> steamApps = [];
+    DateTime told;
 
     public event Action<string>? Notice;
     public event Action<string>? Downloaded;
@@ -71,19 +77,33 @@ public sealed class Engine(Store store, IPc pc)
         p.Session.Last = t;
     }
 
-    public void EventsLost() { foreach (var s in sessions) s.Lost = true; }
+    /// Windows was too busy to tell everything. Open installs get a list that says it may have holes.
+    public void EventsLost(DateTime now)
+    {
+        foreach (var s in sessions) s.Lost = true;
+        if (now - told < Tell) return;
+        told = now;
+        store.Log(now, "Footprint", "Windows was too busy to report everything, so some files may be missing from the lists");
+    }
     public void Created(int pid, string path, DateTime t) => Wrote(pid, path, t, How.Made);
     public void Renamed(int pid, string to, DateTime t)
     {
         to = WinPath.Norm(to);
         // Windows reports a moved folder once, not every file in it.
-        if (!Ignored(to) && !pc.FileExists(to) && pc.FolderExists(to)) foreach (var f in pc.FilesUnder(to)) Wrote(pid, f, t, How.FolderMoved);
+        if (!Ignored(to) && !pc.FileExists(to) && pc.FolderExists(to)) Moved(pid, to, t);
         else Wrote(pid, to, t, How.Renamed);
+    }
+    /// Setups unpack into a temporary folder and move that. Such files are as much their own as any. The others were there before.
+    void Moved(int pid, string to, DateTime t)
+    {
+        var made = procs.GetValueOrDefault(pid)?.Session?.Files.Where(f => f.Value is { How: How.Made, Again: false }).ToLookup(f => WinPath.Name(f.Key), f => f.Key, StringComparer.OrdinalIgnoreCase);
+        foreach (var f in pc.FilesUnder(to))
+            Wrote(pid, f, t, made != null && made[WinPath.Name(f)].Any(m => m.EndsWith(f[to.Length..], StringComparison.OrdinalIgnoreCase) && !pc.FileExists(m)) ? How.Made : How.FolderMoved);
     }
     public void Deleted(string path)
     {
         path = WinPath.Norm(path);
-        foreach (var s in sessions) s.Files.Remove(path);
+        foreach (var s in sessions) if (!s.Files.Remove(path) && !Rules.IsTemp(path)) s.Had.Add(path);
         loose.Remove(path);
         if (!Ignored(path)) gone.Add(path);
     }
@@ -94,16 +114,17 @@ public sealed class Engine(Store store, IPc pc)
     {
         path = WinPath.Norm(path);
         if (Ignored(path) || procs.GetValueOrDefault(pid) is not { } p) return;
-        var (s, doubt) = (p.Session, false);
+        var (s, doubt, guess) = (p.Session, false, false);
         if (p.Service)
         {
             // The service can only have been asked by a setup that uses it. With two of those, it's a guess.
             var askers = sessions.Where(x => x.Msi).ToList();
             if (askers.Count == 0) askers = sessions;
             (s, doubt) = (askers.LastOrDefault(), askers.Count > 1);
+            guess = s is { Msi: false };
         }
         if (s == null) { loose.TryAdd(path, new(p.Exe, t)); return; }
-        if (!s.Files.TryGetValue(path, out var was) || was.How == How.Renamed) s.Files[path] = new(how, doubt);
+        if (!s.Files.TryGetValue(path, out var was) || was.How == How.Renamed) s.Files[path] = new(how, doubt, guess, s.Had.Contains(path));
         s.Last = t;
     }
 
@@ -112,7 +133,7 @@ public sealed class Engine(Store store, IPc pc)
     /// Call every second or so.
     public void Tick(DateTime now)
     {
-        foreach (var s in sessions.Where(s => s.Live.Count == 0 && now - s.Last >= Quiet).ToList()) { sessions.Remove(s); Finish(s, now); }
+        foreach (var s in sessions.Where(s => s.Live.Count == 0 && now - s.Last >= Quiet).ToList()) Save(s, now, false);
         Settled(now - Settle);
         if (gone.Count > 0 && !Busy)
         {
@@ -125,8 +146,24 @@ public sealed class Engine(Store store, IPc pc)
     /// Saves everything now, because Footprint stops. An install that was still going is marked as incomplete.
     public void Close(DateTime now)
     {
-        foreach (var s in sessions.ToList()) { sessions.Remove(s); s.Lost |= s.Live.Count > 0; Finish(s, now); }
+        foreach (var s in sessions.ToList()) { s.Lost |= s.Live.Count > 0; Save(s, now, true); }
         Settled(DateTime.MaxValue);
+    }
+
+    /// A failure, such as a busy disk, must not lose a whole install: it is tried again a few times.
+    void Save(Session s, DateTime now, bool last)
+    {
+        sessions.Remove(s);
+        try { Finish(s, now); }
+        catch (Exception e)
+        {
+            waiting.AddRange(taken);
+            if (!last && ++s.Tries < 5) { s.Last = now; sessions.Add(s); return; }
+            var what = $"This install could not be recorded: {e.Message}";
+            Notice?.Invoke($"{WinPath.Name(s.Setup)}: {what}");
+            store.Log(now, WinPath.Name(s.Setup), what);
+        }
+        finally { taken = []; }
     }
 
     /// Finds what disappeared while Footprint was not running.
@@ -153,61 +190,98 @@ public sealed class Engine(Store store, IPc pc)
 
     // ---- an install is done
 
-    /// What an install can be recognised by.
-    (string Folder, List<string> Exes, HashSet<string> Words) Marks(Session s, string? name = null)
+    /// Where setups normally put things. Files anywhere else need another sign that they are part of the program.
+    static bool Usual(string f) => Rules.AppPlace(f, "") || WinPath.IsUnder(f, @"C:\Windows") || Rules.DesktopShortcut(f) || Nested.Of(f, _ => null).Count > 0;
+
+    /// Leaves out what a downloaded program merely saved for you, such as D:\Family\film.mp4: elsewhere only folders
+    /// that got programs, or that belong to a program already, count.
+    List<string> Plausible(IEnumerable<string> files, IReadOnlyCollection<string> folders)
     {
-        var files = s.Files.Keys.Where(f => !Rules.IsTemp(f)).ToList();
+        var l = files.Where(f => !Rules.IsTemp(f)).ToList();
+        var tops = l.Where(f => WinPath.Ext(f) is ".exe" or ".dll" && !Usual(f)).Select(Identity.Top).Where(t => t != "").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var ours = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        bool Ours(string dir) => ours.TryGetValue(dir, out var o) ? o : ours[dir] = store.OwnerOfFolder(dir) != null || folders.Any(d => WinPath.IsUnder(dir + @"\x", d));
+        return l.Where(f => Usual(f) || tops.Contains(Identity.Top(f)) || Ours(WinPath.Parent(f)!)).ToList();
+    }
+
+    /// What an install can be recognised by.
+    (string Folder, List<string> Exes, HashSet<string> Words) Marks(Session s, List<string> folders)
+    {
+        var files = Plausible(s.Files.Keys, folders);
         var main = Identity.MainFolder(files);
         // Windows Installer packages carry their name in the .msi file.
         var setup = WinPath.Name(Rules.IsMsi(s.Setup) ? (s.Kept.IsCompletedSuccessfully ? s.Kept.Result : null) ?? "" : s.Setup);
-        return (main, files.Where(f => WinPath.Ext(f) is ".exe" or ".dll" or ".sys").Take(2000).ToList(), Identity.Words(main, files, name, Identity.Friendly(pc.ProductName(s.Setup)), setup.Contains('.') ? setup[..setup.LastIndexOf('.')] : setup));
+        return (main, files.Where(f => WinPath.Ext(f) is ".exe" or ".dll" or ".sys").Take(2000).ToList(), Identity.Words(main, files, setup.Contains('.') ? setup[..setup.LastIndexOf('.')] : setup, Identity.Friendly(pc.ProductName(s.Setup))));
     }
 
-    static int Covers(UninstallEntry e, IEnumerable<string> files) => Identity.FolderOf(e) is { Length: > 0 } f ? files.Count(x => WinPath.IsUnder(x, f)) : 0;
+    /// How sure it is that an install made this uninstall entry. 0: nothing says so.
+    static int Claim(UninstallEntry e, ICollection<string> files, HashSet<string> words, bool onlyMsi)
+    {
+        var covers = Identity.FolderOf(e) is { Length: > 0 } f ? files.Count(x => WinPath.IsUnder(x, f)) : 0;
+        var made = new[] { e.Icon, e.Command }.Any(c => Identity.ProgramIn(c) is { } exe && files.Contains(exe));
+        // Windows runs one MSI at a time, so its entry comes from the one install that uses MSI.
+        var msi = onlyMsi && e.Command.Contains("msiexec", StringComparison.OrdinalIgnoreCase);
+        return covers * 10 + (made ? 10 : 0) + (Identity.Names(e.Name).Overlaps(words) ? 1 : 0) + (msi ? 1 : 0);
+    }
 
     void Finish(Session s, DateTime now)
     {
         string? kept = null;
-        try { kept = s.Kept.GetAwaiter().GetResult(); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        var files = s.Files.Where(f => !Rules.IsTemp(f.Key) && pc.FileExists(f.Key)).ToDictionary(f => f.Key, f => f.Value, StringComparer.OrdinalIgnoreCase);
+        try { kept = s.Kept.GetAwaiter().GetResult(); } catch (Exception) { } // not having a copy of the setup is no reason to lose the install
         var fresh = waiting.Concat(pc.NewSince()).DistinctBy(x => (x.Kind, x.Path.ToLowerInvariant())).ToList();
+        taken = fresh;
         waiting.Clear();
         pc.Rebase();
+        var entries = pc.UninstallEntries().Where(e => e.Name != "").ToList();
         var early = fresh.Where(x => x.At < s.Start.AddSeconds(-5) && !sessions.Any(o => x.At >= o.Start)).ToList();
         fresh = fresh.Except(early).ToList();
         if (early.Count > 0) Sort(early, now);
 
-        var entries = pc.UninstallEntries().Where(e => e.Name != "").ToList();
-        var marks = Marks(s);
-        var others = sessions.Select(o => (Session: o, Marks: Marks(o))).ToList();
-        int Claim(UninstallEntry e, IEnumerable<string> f, HashSet<string> w) => Covers(e, f) * 10 + (Identity.Words("", [], e.Name).Overlaps(w) ? 1 : 0);
+        var folders = entries.Select(Identity.FolderOf).Where(f => f != "").Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var files = Plausible(s.Files.Keys.Where(pc.FileExists), folders).ToDictionary(f => f, f => s.Files[f], StringComparer.OrdinalIgnoreCase);
+        var marks = Marks(s, folders);
+        var others = sessions.Select(o => (Session: o, Marks: Marks(o, folders))).ToList();
+        bool OnlyMsi(Session x) => x.Msi && (x == s || !s.Msi) && !others.Any(o => o.Session != x && o.Session.Msi);
 
         // Uninstall entries that this install made.
         var mine = new List<(UninstallEntry Entry, int Score)>();
         foreach (var e in entries.Where(e => fresh.Any(x => WinPath.Same(x.Path, e.Key))))
         {
-            var score = Claim(e, files.Keys, marks.Words);
-            var best = others.Count == 0 ? -1 : others.Max(o => Claim(e, o.Session.Files.Keys, o.Marks.Words));
-            if (others.Count == 0 || score > best) mine.Add((e, score));
+            var score = Claim(e, files.Keys, marks.Words, OnlyMsi(s));
+            var best = others.Count == 0 ? 0 : others.Max(o => Claim(e, o.Session.Files.Keys, o.Marks.Words, OnlyMsi(o.Session)));
+            if (score > best || (others.Count == 0 && Rules.IsRuntime(e.Name))) mine.Add((e, score));
         }
-        var primary = mine.Where(m => !Rules.IsRuntime(m.Entry.Name)).OrderByDescending(m => m.Score).Select(m => m.Entry).FirstOrDefault();
-        var extras = mine.Select(m => m.Entry).Where(e => e != primary).ToList();
+        var ranked = mine.OrderByDescending(m => m.Score).Select(m => m.Entry).ToList();
+        // A runtime only names an install that brought nothing else.
+        var primary = ranked.FirstOrDefault(e => !Rules.IsRuntime(e.Name)) ?? (marks.Folder == "" ? ranked.FirstOrDefault() : null);
+        var extras = ranked.Where(e => e != primary).ToList();
 
         // Bundled programs take their own files with them.
-        var parts = extras.Select(e => (Entry: e, Folder: Identity.FolderOf(e), Files: new List<string>())).ToList();
+        var parts = extras.Select(e => (Entry: e, Folder: Identity.FolderOf(e), Own: Identity.ProgramIn(e.Command), Files: new List<string>())).ToList();
         var rest = new List<string>();
         foreach (var f in files.Keys)
         {
             var part = parts.Where(p => p.Folder != "" && WinPath.IsUnder(f, p.Folder) && !(primary != null && WinPath.IsUnder(Identity.FolderOf(primary) + @"\x", p.Folder))).OrderByDescending(p => p.Folder.Length).FirstOrDefault();
+            if (part.Entry == null) part = parts.FirstOrDefault(p => p.Own != null && WinPath.Same(p.Own, f));
             if (part.Entry != null) part.Files.Add(f); else rest.Add(f);
         }
-        var main = primary != null && Identity.FolderOf(primary) is { Length: > 0 } said && rest.Any(f => WinPath.IsUnder(f, said)) && Identity.MainFolder(rest) is var found
-            ? (found != "" && WinPath.IsUnder(said, found) ? found : said) : Identity.MainFolder(rest);
+        var sure = Identity.MainFolder(rest.Where(f => !files[f].Guess));
+        var found = sure != "" ? sure : Identity.MainFolder(rest);
+        var said = primary == null ? "" : Identity.FolderOf(primary);
+        var main = said != "" && rest.Any(f => WinPath.IsUnder(f, said)) && !(found != "" && WinPath.IsUnder(said, found)) ? said : found;
+        rest.RemoveAll(f => !Usual(f) && (main == "" || !WinPath.IsUnder(f, main)));
+
+        // Without a new entry it may update a program that is known already. In a folder that several share, its name decides.
+        var known = store.Programs().Where(k => k is { ParentId: null, Old: false }).ToList();
+        var sharing = main == "" ? [] : known.Where(k => k.Folder != "" && WinPath.IsUnder(main + @"\x", k.Folder)).GroupBy(k => k.Folder.Length).MaxBy(g => g.Key)?.ToList() ?? [];
+        var called = sharing.Where(k => Identity.Names(k.Name).Overlaps(marks.Words)).ToList();
+        var unclear = primary == null && sharing.Count > 1 && called.Count != 1;
+        var here = primary != null || main == "" ? [] : entries.Where(e => !Rules.IsRuntime(e.Name) && WinPath.Same(Identity.FolderOf(e), main)).ToList();
         // An update often writes no new entry: the one it had already tells the name.
-        var before = primary == null && main != "" ? entries.FirstOrDefault(e => !Rules.IsRuntime(e.Name) && WinPath.Same(Identity.FolderOf(e), main)) : null;
+        var before = here.Count > 1 ? here.Where(e => Identity.Names(e.Name).Overlaps(marks.Words)).ToList() is [var one] ? one : null : here.FirstOrDefault();
 
         // System things: proof when they point at this install or carry its name, and at nobody else better.
-        var words = Identity.Words(main, rest, (primary ?? before)?.Name).Union(marks.Words).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var words = Identity.Words(main, rest, "", (primary ?? before)?.Name).Union(marks.Words).ToHashSet();
         var proven = new List<Thing>();
         var unsure = new List<Thing>();
         foreach (var x in fresh)
@@ -223,58 +297,61 @@ public sealed class Engine(Store store, IPc pc)
             else if (best > score || (others.Count > 0 && score == 0)) waiting.Add(x);
             else unsure.Add(x);
         }
-        if (files.Count == 0 && proven.Count == 0 && extras.Count == 0)
+        if (rest.Count == 0 && proven.Count == 0 && extras.Count == 0)
         {
             if (unsure.Count > 0) Sort(unsure, now);
             Notice?.Invoke($"{WinPath.Name(s.Setup)} closed without installing anything");
             return;
         }
 
-        var setupName = WinPath.Name(s.Setup);
-        Item File(string f)
-        {
-            var (how, doubt) = files[f];
-            var old = how != How.FolderMoved && pc.CreatedUtc(f) < s.Start.AddMinutes(-1);
-            return new(Rules.KindOf(f), f, doubt || (old && how == How.Made) ? Origin.Unsure : Origin.Setup, setupName, s.Start, old && how == How.Renamed);
-        }
-
-        var known = store.Programs().Where(k => k is { ParentId: null, Old: false }).ToList();
-        var p = Known(known, primary, main, entries);
+        var p = primary != null ? Known(known, primary, main, entries) : called.Count == 1 ? called[0] : sharing.FirstOrDefault();
         var update = p != null;
         p ??= new TrackedProgram { InstalledAt = s.Start, AddedBy = "You", Complete = before == null };
-        var entry = primary ?? before;
+        var entry = primary ?? (unclear ? null : before);
         if (entry != null) p.Name = entry.Name;
-        else if (!update) p.Name = Identity.Friendly(pc.ProductName(s.Setup)) ?? (main != "" ? WinPath.Name(main) : setupName);
-        if (main != "") p.Folder = main;
+        else if (!update) p.Name = Identity.Friendly(pc.ProductName(s.Setup)) ?? (main != "" ? WinPath.Name(main) : WinPath.Name(s.Setup));
+        // An update that only touches one folder inside the program does not make the program smaller.
+        if (main != "" && (p.Folder == "" || WinPath.IsUnder(p.Folder, main) || (entry != null && WinPath.Same(Identity.FolderOf(entry), main)))) p.Folder = main;
         if (entry != null) (p.UninstallKey, p.UninstallCommand) = (entry.Key, entry.Command);
-        p.Installer = kept ?? s.Setup;
+        if (!unclear) p.Installer = kept ?? s.Setup;
         p.Complete &= !s.Lost;
-        store.Save(p);
 
-        var plain = Nest(rest.Select(File));
-        plain.AddRange(proven.Select(x => new Item(x.Kind, x.Path, Origin.Setup, setupName, s.Start)));
+        var setupName = WinPath.Name(s.Setup);
+        // Proof: the setup itself made it, in a place that is certainly the program's.
+        Item File(string f, string folder, bool installed)
+        {
+            var x = files[f];
+            var old = x.How != How.Made && pc.CreatedUtc(f) < s.Start.AddMinutes(-1);
+            var inside = folder != "" && WinPath.IsUnder(f, folder);
+            var doubt = x.Doubt || x.Again || unclear || (x.Guess && !(inside && (installed || sure != ""))) || !(installed || Usual(f));
+            return new(Rules.KindOf(f), f, doubt ? Origin.Unsure : Origin.Setup, setupName, s.Start, old);
+        }
+
+        store.Save(p);
+        var plain = Nest(rest.Select(f => File(f, main, entry != null || (update && !unclear))));
+        plain.AddRange(proven.Select(x => new Item(x.Kind, x.Path, unclear ? Origin.Unsure : Origin.Setup, setupName, s.Start)));
         plain.AddRange(unsure.Select(x => new Item(x.Kind, x.Path, Origin.Unsure, setupName, s.Start)));
         store.Add(p.Id, plain);
-        foreach (var x in proven.Concat(unsure).Where(x => x.Kind is ItemKind.Service or ItemKind.Startup or ItemKind.Task)) store.Alert(p.Id, p.Name, x.Kind, x.Path, now);
+        foreach (var x in proven) Alert(x, p, now);
+        foreach (var x in unsure) Alert(x, null, now);
 
-        foreach (var (e, folder, own) in parts)
+        foreach (var (e, folder, _, own) in parts)
         {
             var q = Known(known, e, folder, entries) ?? new TrackedProgram { InstalledAt = s.Start, AddedBy = p.Name };
             (q.Name, q.UninstallKey, q.UninstallCommand) = (e.Name, e.Key, e.Command);
             if (folder != "") q.Folder = folder;
             store.Save(q);
-            store.Add(q.Id, own.Select(File).Append(new(ItemKind.Registry, e.Key, Origin.Setup, setupName, s.Start)));
+            store.Add(q.Id, own.Select(f => File(f, folder, true)).Append(new(ItemKind.Registry, e.Key, Origin.Setup, setupName, s.Start)));
             store.Log(now, q.Name, $"Came with {p.Name}");
         }
         store.Log(now, p.Name, $"{(update ? "Updated" : "Installed")}, {plain.Count} things added");
         Notice?.Invoke($"{(update ? "Updated" : "Installed")}: {p.Name}, {plain.Count} things added");
     }
 
-    /// The program this install updates, or null when it is a new one. A shared folder alone never makes two programs one.
-    static TrackedProgram? Known(List<TrackedProgram> known, UninstallEntry? e, string folder, List<UninstallEntry> entries)
+    /// The program this uninstall entry is an update of, or null when it is a new one. A shared folder alone never makes two programs one.
+    static TrackedProgram? Known(List<TrackedProgram> known, UninstallEntry e, string folder, List<UninstallEntry> entries)
     {
         bool Same(TrackedProgram k) => folder != "" && k.Folder != "" && WinPath.Same(k.Folder, folder);
-        if (e == null) return known.FirstOrDefault(Same) ?? (folder == "" ? null : known.Where(k => k.Folder != "" && WinPath.IsUnder(folder, k.Folder)).MaxBy(k => k.Folder.Length));
         return known.FirstOrDefault(k => k.UninstallKey != "" && WinPath.Same(k.UninstallKey, e.Key))
             ?? known.FirstOrDefault(k => k.UninstallKey != "" && Rules.PlainName(k.Name) == Rules.PlainName(e.Name) && (Same(k) || !entries.Any(x => WinPath.Same(x.Key, k.UninstallKey))))
             ?? known.FirstOrDefault(k => k.UninstallKey == "" && Same(k));
@@ -295,21 +372,29 @@ public sealed class Engine(Store store, IPc pc)
     void Sort(List<Thing> l, DateTime now)
     {
         if (l.Count == 0) return;
-        var programs = store.Programs().Where(p => p is { Old: false, ParentId: null }).Select(p => (Program: p, Words: Identity.Words(p.Folder, [], p.Name))).ToList();
+        var programs = store.Programs().Where(p => p is { Old: false, ParentId: null }).Select(p => (Program: p, Words: Identity.Words(p.Folder, [], "", p.Name))).ToList();
         foreach (var x in l)
         {
             var exe = Identity.ProgramIn(x.Text);
             var p = (exe != null ? store.OwnerOfExe(exe) : null) ?? (x.Kind == ItemKind.Registry ? programs.FirstOrDefault(q => WinPath.Same(q.Program.UninstallKey, x.Path) || Identity.Mentions(x, q.Program.Folder, [], q.Words) > 0).Program : null);
             if (p != null) store.Add(p.Id, [new(x.Kind, x.Path, Origin.Program, p.Name, now)]);
-            if (x.Kind is not (ItemKind.Service or ItemKind.Startup or ItemKind.Task)) continue;
-            var windows = exe == null || WinPath.IsUnder(exe, @"C:\Windows") || x.Path.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase);
-            if (p != null || !windows) store.Alert(p?.Id, p?.Name ?? WinPath.Name(exe!), x.Kind, x.Path, now);
+            Alert(x, p, now);
         }
+    }
+
+    /// Tells about something new that runs by itself. Without a program it is named after what it starts, and Windows' own are left out.
+    void Alert(Thing x, TrackedProgram? p, DateTime now)
+    {
+        if (x.Kind is not (ItemKind.Service or ItemKind.Startup or ItemKind.Task)) return;
+        var exe = Identity.ProgramIn(x.Text);
+        var windows = exe == null || WinPath.IsUnder(exe, @"C:\Windows") || x.Path.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase);
+        if (p != null || !windows) store.Alert(p?.Id, p?.Name ?? WinPath.Name(exe!), x.Kind, x.Path, now);
     }
 
     void Settled(DateTime until)
     {
-        var done = loose.Where(x => x.Value.At <= until).ToList();
+        // What a brand-new program writes waits until its install is saved and it has a name.
+        var done = loose.Where(x => x.Value.At <= until && !sessions.Any(s => s.Files.ContainsKey(x.Value.Exe))).ToList();
         if (done.Count == 0) return;
         foreach (var (path, _) in done) loose.Remove(path);
         var owners = new Dictionary<string, TrackedProgram?>(StringComparer.OrdinalIgnoreCase);
@@ -334,6 +419,7 @@ public sealed class Engine(Store store, IPc pc)
         (TrackedProgram? Owner, Item Item) Place(Item x)
         {
             var (owner, maker) = (store.OwnerOfFolder(x.Path), Maker(makers[x.Path]));
+            if (owner != null && maker != null && WinPath.Same(maker.Folder, owner.Folder)) owner = maker; // two programs in one folder
             if (x.Origin == Origin.You) return (owner, x);
             if (owner != null) return (owner, x with { Origin = maker?.Id == owner.Id ? Origin.Program : Origin.Other });
             // Elsewhere only the places programs keep their own things. A document you saved is yours, not the editor's.

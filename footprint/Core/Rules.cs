@@ -24,13 +24,13 @@ public static partial class Rules
     {
         if (IsUninstaller(exe)) return false;
         if (WinPath.IsUnder(exe, @"C:\Windows") && !WinPath.Has(exe, @"\Temp\")) return Is(WinPath.Name(exe), "msiexec.exe");
-        return InstallerName().IsMatch(WinPath.Name(exe)) || WinPath.Has(exe, @"\Downloads\");
+        return InstallerName().IsMatch(WinPath.Name(exe)) || WinPath.Has(exe, @"\Downloads\") || WinPath.Has(exe, @"\ProgramData\Footprint\Run\");
     }
 
     /// Whether a program started by a setup does part of its work. A browser with a thank-you page, or the new program itself, does not.
     public static bool Joins(string exe, string setup, bool madeBySetup)
     {
-        if (IsUninstaller(exe) || Is(WinPath.Name(exe), "explorer.exe")) return false;
+        if (IsUninstaller(exe) || Is(WinPath.Name(exe), "explorer.exe", "notepad.exe", "wordpad.exe", "write.exe", "hh.exe")) return false;
         if (WinPath.IsUnder(exe, @"C:\Windows") || WinPath.Has(exe, @"\Temp\") || WinPath.Has(exe, @"\SquirrelTemp\")) return true;
         return IsInstaller(exe) || (!madeBySetup && WinPath.Parent(setup) is { Length: > 3 } home && WinPath.IsUnder(exe, home));
     }
@@ -72,6 +72,11 @@ public static partial class Rules
         return (exe, args);
     }
 
+    [GeneratedRegex(@"<Command>(?<c>[^<]*)</Command>\s*(<Arguments>(?<a>[^<]*)</Arguments>)?", RegexOptions.IgnoreCase)]
+    private static partial Regex TaskCommand();
+    /// What a task starts, then everything else it says. Setups that forget quotes split C:\Program Files into a command and its arguments.
+    public static string TaskText(string xml) => string.Concat(TaskCommand().Matches(xml).Select(m => WebUtility.HtmlDecode($"{m.Groups["c"].Value} {m.Groups["a"].Value}").Trim() + "\n")) + xml;
+
     // ---- places
 
     static readonly string[] noise = [@"\$Recycle.Bin\", @"\System Volume Information\", @"\Windows\Prefetch\", @"\Windows\Logs\", @"\Windows\SoftwareDistribution\",
@@ -104,7 +109,7 @@ public static partial class Rules
             return s.Length == 6 && Is(s[5], "Programs", "Temp", "Microsoft", "Packages");
         }
         if (s.Length == 2) return IsProgramFiles(s[1]) || Is(s[1], "ProgramData", "Games", "Apps", "Programs", "Software", "SteamLibrary", "Tools", "Installers");
-        return s.Length == 3 && (IsProgramFiles(s[1]) || Is(s[1], "ProgramData")) && Is(s[2], "Common Files", "Microsoft", "WindowsApps", "Package Cache");
+        return s.Length == 3 && (IsProgramFiles(s[1]) || Is(s[1], "ProgramData")) && Is(s[2], "Common Files", "Microsoft", "WindowsApps", "Package Cache", "InstallShield Installation Information");
     }
 
     /// Places where programs keep their own things. Anywhere else may be the user's work.
@@ -115,6 +120,9 @@ public static partial class Rules
         if (s.Length > 5 && Is(s[1], "Users") && Is(s[3], "AppData")) return true;
         return !Generic(folder) && WinPath.IsUnder(path, folder);
     }
+
+    /// A shortcut right on someone's desktop: the one thing setups put among your own files.
+    public static bool DesktopShortcut(string path) => WinPath.Norm(path).Split('\\') is { Length: 5 } s && Is(s[1], "Users") && Is(s[3], "Desktop") && WinPath.Ext(path) is ".lnk" or ".url";
 
     static readonly string[] shared = [@"\Common Files\", @"\Package Cache\", @"\Program Files\dotnet\", @"\Program Files (x86)\dotnet\", @"\Microsoft\EdgeWebView\", @"\Microsoft\EdgeUpdate\", @"\Microsoft\EdgeCore\", @"\Microsoft\Edge\", @"\Google\GoogleUpdater\", @"\Google\Update\", @"\WindowsApps\", @"\Windows Kits\"];
     static readonly string[] saves = [@"\Saves\", @"\Save\", @"\SaveGames\", @"\SavedGames\", @"\savegame\", @"\Saved\", @"\WTF\", @"\userdata\", @"\AppData\LocalLow\", @"\Screenshots\", @"\My Games\"];
@@ -141,8 +149,7 @@ public static partial class Rules
         if (AppPlace(f, p.Folder)) return null;
         var s = f.Split('\\');
         if (s.Length < 3 || !Is(s[1], "Users")) return "Outside the program's own folders";
-        var shortcut = s.Length == 5 && Is(s[3], "Desktop") && WinPath.Ext(f) is ".lnk" or ".url";
-        return shortcut && x.Origin == Origin.Setup ? null : "In your own folders";
+        return DesktopShortcut(f) && x.Origin == Origin.Setup ? null : "In your own folders";
     }
 
     /// Only keys clearly made for one program. Whole branches such as HKLM\Software\Microsoft are off limits.

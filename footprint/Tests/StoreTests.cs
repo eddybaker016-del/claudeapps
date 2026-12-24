@@ -54,7 +54,14 @@ public sealed class StoreTests : IDisposable
     {
         var a = s.Save(new() { Name = "A" }).Id; var b = s.Save(new() { Name = "B" }).Id;
         s.Add(b, [new(ItemKind.Registry, @"HKLM\Software\Google\Drive", Origin.Setup, "", t)]);
-        Assert.True(s.OthersUnder(@"HKLM\Software\google", [a])); Assert.False(s.OthersUnder(@"HKLM\Software\Google", [b])); Assert.False(s.OthersUnder(@"HKLM\Software\Goo", [a]));
+        s.Save(new() { Name = "Old", Old = true });
+        Assert.Contains(@"HKLM\Software\google", s.KeysAboveOthers([a])); Assert.DoesNotContain(@"HKLM\Software\Google", s.KeysAboveOthers([b])); Assert.DoesNotContain(@"HKLM\Software\Goo", s.KeysAboveOthers([a]));
+    }
+    [Fact] public void A_damaged_file_is_let_go_so_it_can_be_put_aside()
+    {
+        var f = Path.Combine(dir, "bad.db"); File.WriteAllText(f, new string('n', 5000));
+        Assert.Throws<SqliteException>(() => new Store(f));
+        if (OperatingSystem.IsLinux()) Assert.DoesNotContain(Directory.GetFiles("/proc/self/fd"), x => new FileInfo(x).LinkTarget == f); else File.Move(f, f + ".aside");
     }
     [Fact] public void Remembers_saved_installers_by_content() { s.KeptInstaller("AB12", "a.exe"); Assert.Equal("a.exe", s.InstallerWith("AB12")); Assert.Equal("AB12", s.HashOf("A.EXE")); s.ForgetInstaller("a.exe"); Assert.Null(s.HashOf("a.exe")); }
 

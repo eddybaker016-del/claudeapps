@@ -57,12 +57,16 @@ Set-ItemProperty HKLM:\Software\DemoApp\Deep Answer 42
 sc.exe create DemoSvc binPath= 'C:\Program Files\DemoApp\demo.exe' start= demand
 reg.exe add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v DemoApp /d 'C:\Program Files\DemoApp\demo.exe' /f
 schtasks.exe /Create /TN DemoTask /TR 'C:\Program Files\DemoApp\demo.exe' /SC DAILY /F
+Set-Content 'C:\Program Files\DemoData\yours.txt' new
 '@ | Set-Content "$dl\demo.ps1"
+# A file that was there first, which the setup writes over.
+New-Item -ItemType Directory 'C:\Program Files\DemoData' | Out-Null; 'old' | Set-Content 'C:\Program Files\DemoData\yours.txt'; Start-Sleep 5
 Start-Process $setup "-NoProfile -ExecutionPolicy Bypass -File `"$dl\demo.ps1`"" -Wait
 Check 'demo noticed' (Until 60 { (Test-Path 'C:\Program Files\DemoApp') -and ((& $Exe find DemoApp) -match 'demo\.dll') })
 $name = ((& $Exe find 'sub\demo.dll') -split ': ')[0]
 $show = & $Exe show $name; $show
 foreach ($k in 'File', 'Dll', 'Registry', 'Service', 'Startup', 'Task') { Check "found $k" ($show -match "^$k +Setup ") }
+Check 'file from before is not its own' (-not ($show -match 'Setup +C:\\Program Files\\DemoData'))
 function There() { @((Test-Path 'C:\Program Files\DemoApp\sub\demo.dll'), (Test-Path HKLM:\Software\DemoApp\Deep), (Test-Path HKLM:\SYSTEM\CurrentControlSet\Services\DemoSvc),
     [bool](Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -ErrorAction SilentlyContinue).DemoApp, (Test-Path C:\Windows\System32\Tasks\DemoTask)) }
 Check 'all there before' ((There) -notcontains $false)
@@ -99,7 +103,8 @@ Copy-Item "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" 'C:\P
 New-Item -ItemType Directory C:\Family, "$env:APPDATA\Videon" -Force | Out-Null
 Start-Process 'C:\Program Files\Vendo\Videon\editor.exe' "-NoProfile -Command `"Set-Content C:\Family\letter.docx hi; Set-Content '$env:APPDATA\Videon\set.ini' hi`"" -Wait
 Check 'setting recorded'      (Until 30 { (& $Exe find set.ini) -match 'Vendo Videon.*\[Program' })
-Check 'document left alone'   (-not ((& $Exe find letter.docx) -match 'letter'))
+# The setting was written after the document, so the document was seen too.
+Check 'document left alone'   ((Test-Path C:\Family\letter.docx) -and ((Log) -match '30 \d+ C:\\Family\\letter\.docx') -and -not ((& $Exe find letter.docx) -match 'letter'))
 
 # A folder moved in by hand, the way people add addons.
 New-Item -ItemType Directory "$dl\Bars" -Force | Out-Null; 'x' | Set-Content "$dl\Bars\Bars.lua"

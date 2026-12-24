@@ -97,7 +97,7 @@ public sealed partial class WindowsPc(Store store, Func<string?> installers) : I
                     // 0x40: Windows' own per-user copies
                     if (k != null && Reg.Text(k, "ImagePath") is { Length: > 0 } image && ((k.GetValue("Type") as int? ?? 0) & 0x40) == 0 && New("service " + n)) found.Add(new(ItemKind.Service, n, image.Replace(@"\??\", ""), Reg.Changed(k)));
         foreach (var f in Safe(() => Directory.EnumerateFiles(tasks, "*", new System.IO.EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true }).ToList(), []))
-            if (f[tasks.Length..] is var t && !t.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase) && New("task " + t)) found.Add(new(ItemKind.Task, t, ReadText(f) ?? "", CreatedUtc(f)));
+            if (f[tasks.Length..] is var t && !t.StartsWith(@"\Microsoft\", StringComparison.OrdinalIgnoreCase) && New("task " + t)) found.Add(new(ItemKind.Task, t, Rules.TaskText(ReadText(f) ?? ""), CreatedUtc(f)));
         return found;
     }
 

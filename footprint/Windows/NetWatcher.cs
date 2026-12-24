@@ -22,17 +22,19 @@ sealed class NetWatcher : IDisposable
     NetWatcher(Store s)
     {
         store = s;
-        session.Source.Dynamic.All += e =>
-        {
-            if (!transfers.Contains((int)e.ID)) return;
-            // Between two ends, one is this PC. Only count when neither end is a neighbour, or the other end is out there.
-            if (Rules.LocalAddress(e.PayloadByName("daddr")) && Rules.LocalAddress(e.PayloadByName("saddr"))) return;
-            int pid = Convert.ToInt32(e.PayloadByName("PID")), size = Convert.ToInt32(e.PayloadByName("size"));
-            if (!names.ContainsKey(pid) && Watcher.Ask(pid) is { } exe) names[pid] = exe;
-            bytes.AddOrUpdate(pid, size, (_, b) => b + size);
-        };
+        session.Source.Dynamic.All += e => { try { Count(e); } catch (Exception) { } }; // one odd event must not end the counting
         session.EnableProvider("Microsoft-Windows-Kernel-Network", TraceEventLevel.Informational, 0x30);
-        new Thread(() => { try { session.Source.Process(); } catch (Exception e) when (e is InvalidOperationException or ObjectDisposedException or COMException) { } }) { IsBackground = true, Name = "network" }.Start();
+        new Thread(() => { try { session.Source.Process(); } catch (Exception) { } }) { IsBackground = true, Name = "network" }.Start();
+    }
+
+    void Count(TraceEvent e)
+    {
+        if (!transfers.Contains((int)e.ID)) return;
+        // Between two ends, one is this PC. Only count when neither end is a neighbour, or the other end is out there.
+        if (Rules.LocalAddress(e.PayloadByName("daddr")) && Rules.LocalAddress(e.PayloadByName("saddr"))) return;
+        int pid = Convert.ToInt32(e.PayloadByName("PID")), size = Convert.ToInt32(e.PayloadByName("size"));
+        if (!names.ContainsKey(pid) && Watcher.Ask(pid) is { } exe) names[pid] = exe;
+        bytes.AddOrUpdate(pid, size, (_, b) => b + size);
     }
 
     public void Save(DateTime now)

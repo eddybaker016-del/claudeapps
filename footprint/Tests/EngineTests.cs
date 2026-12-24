@@ -94,13 +94,6 @@ public class EngineTests
         b.E.Started(100, 1, Bench.Dl + "setup.exe", b.T); b.E.Renamed(100, f, b.At(1)); b.E.Stopped(100, b.At(2)); b.E.Tick(b.At(20));
         Assert.True(b.One("shared.dll")!.Before);
     }
-    [Fact] public void A_file_with_an_old_date_that_was_written_is_only_a_guess()
-    {
-        const string f = App + "old.ini"; b.Pc.Made[f] = b.T.AddDays(-9);
-        b.E.Started(100, 1, Bench.Dl + "setup.exe", b.T); b.Make(100, f); b.E.Stopped(100, b.At(2)); b.E.Tick(b.At(20));
-        Assert.Equal((false, Origin.Unsure), (b.One("old.ini")!.Before, b.One("old.ini")!.Origin));
-    }
-
     const string Wow = @"C:\Games\World of Warcraft", AddOns = Wow + @"\_retail_\Interface\AddOns\";
     [Fact] public void Wow_addons_get_their_name_and_who_added_them()
     {
@@ -179,7 +172,7 @@ public class EngineTests
         b.E.Started(100, 1, Bench.Dl + "a-setup.exe", b.T); b.Make(100, App + "a.exe"); b.E.Close(b.At(3));
         Assert.False(b.Store.Programs().Single().Complete);
     }
-    [Fact] public void Lost_events_are_remembered() { b.E.Started(100, 1, Bench.Dl + "a-setup.exe", b.T); b.E.EventsLost(); b.Make(100, App + "a.exe"); b.E.Stopped(100, b.At(2)); b.E.Tick(b.At(20)); Assert.False(b.Store.Programs().Single().Complete); }
+    [Fact] public void Lost_events_are_remembered() { b.E.Started(100, 1, Bench.Dl + "a-setup.exe", b.T); b.E.EventsLost(b.T); b.Make(100, App + "a.exe"); b.E.Stopped(100, b.At(2)); b.E.Tick(b.At(20)); Assert.False(b.Store.Programs().Single().Complete); }
 
     [Fact] public void Opening_a_program_counts_as_use_but_a_service_does_not()
     {

@@ -42,9 +42,10 @@ public sealed class Remover(Store store, ISystemItems sys, Disk disk, string roo
         if (tree.Count == 0) return [];
         var (top, ids) = (tree[0], tree.Select(p => p.Id).ToHashSet());
         var yours = top.Kind != ProgramKind.Program && top.AddedBy == "You"; // you put this mod there, so all of it goes
+        var above = store.KeysAboveOthers(ids);
         return tree.SelectMany(p => store.Items(p.Id).Where(Exists).Select(x =>
         {
-            var others = store.Owners(x.Path).Any(o => !ids.Contains(o)) || (x.Kind == ItemKind.Registry && store.OthersUnder(x.Path, ids));
+            var others = store.Owners(x.Path).Any(o => !ids.Contains(o)) || (x.Kind == ItemKind.Registry && above.Contains(x.Path));
             var why = Rules.Lock(x, p, others);
             var near = p == top || (top.Folder != "" && WinPath.IsUnder(p.Folder, top.Folder)); // a game on another drive stays unless you tick it
             return (p.Id, new PlanLine(x, why, why == null && near && (x.Origin == Origin.Setup || (yours && x.Origin == Origin.You)), p.Name));
@@ -91,8 +92,13 @@ public sealed class Remover(Store store, ISystemItems sys, Disk disk, string roo
             foreach (var d in folders.OrderByDescending(d => d.Length)) disk.RemoveEmpty(d);
         }
         var left = Lines(tree).Select(l => l.Line).ToList();
-        var listed = left.Any(l => l.Tick);
-        if (!listed) store.Forget(program);
+        var listed = left.Any(l => l.Tick || (chosen.Count == 0 && l.Lock == null));
+        if (!listed)
+        {
+            // Games in another folder live on without their launcher.
+            foreach (var c in store.Children(program).Where(c => !WinPath.IsUnder(c.Folder, tree[0].Folder) && store.Tree(c.Id).Any(q => store.Items(q.Id).Any(Exists)))) { c.ParentId = null; store.Save(c); }
+            store.Forget(program);
+        }
         store.Log(DateTime.UtcNow, tree[0].Name, deleted > 0 ? $"Removed, {deleted} things deleted, backup kept" : listed ? "Nothing deleted" : "Removed, nothing left to delete");
         return new(name, deleted, failed, left.Where(l => failed.All(f => f.Path != l.Item.Path)).Select(l => new Problem(l.Item.Path, l.Lock ?? "Not ticked")).ToList(), listed);
     }
@@ -161,10 +167,19 @@ public sealed class Remover(Store store, ISystemItems sys, Disk disk, string roo
         }
         if (old != null) { foreach (var e in old.Entries) Put(new(e.Kind, e.Path, Origin.Unsure, e.AddedBy, e.At), e.Saved); store.Log(DateTime.UtcNow, old.Program.Name, "Put back from backup"); return bad; }
         if (b == null) throw new InvalidOperationException("This backup was never finished, so it can't be put back");
-        foreach (var p in b.Programs) store.Bring(p);
+        // Installed again since? Then its things go back to that one.
+        var now = new Dictionary<long, long>();
+        foreach (var p in b.Programs)
+        {
+            if (p.ParentId is { } up) p.ParentId = now.GetValueOrDefault(up, up);
+            var have = store.Get(p.Id) ?? store.Programs().FirstOrDefault(q => !q.Old && ((p.UninstallKey != "" && WinPath.Same(q.UninstallKey, p.UninstallKey)) || (q.Name == p.Name && WinPath.Same(q.Folder, p.Folder))));
+            now[p.Id] = have?.Id ?? p.Id;
+            if (have == null) store.Bring(p);
+            else if (have.ParentId == null && p.ParentId is { } was && store.Get(was) != null) { have.ParentId = was; store.Save(have); }
+        }
         // Files first, so a service finds its program again.
         var back = b.Things.OrderBy(e => Rules.OnDisk(e.Item) ? 0 : 1).Where(e => e.Saved == null ? Exists(e.Item) : Put(e.Item, e.Saved)).ToList();
-        foreach (var g in back.GroupBy(e => e.Program)) store.Add(g.Key, g.Select(e => e.Item));
+        foreach (var g in back.GroupBy(e => now.GetValueOrDefault(e.Program, e.Program))) store.Add(g.Key, g.Select(e => e.Item));
         store.Log(DateTime.UtcNow, b.Programs[0].Name, $"Put back from backup, {back.Count(e => e.Saved != null)} things");
         return bad;
     }

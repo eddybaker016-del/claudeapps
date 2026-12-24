@@ -14,7 +14,7 @@ switch (words.FirstOrDefault())
         Watcher.Verbose = args.Contains("--verbose");
         using (var stop = new CancellationTokenSource())
         {
-            var w = new Watcher(store, () => installers);
+            var w = new Watcher(store, () => installers, () => installers);
             w.Notice += m => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {m}");
             w.State += p => { if (p != null) Console.WriteLine($"{DateTime.Now:HH:mm:ss} NOT WATCHING: {p}"); };
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };

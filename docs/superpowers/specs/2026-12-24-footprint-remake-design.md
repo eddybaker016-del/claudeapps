@@ -31,8 +31,10 @@ Deleting a personal file, a save, or something another program needs. Silent gap
 Locked whatever the origin: was there before; used by another program; the Windows folder; shared parts (Common Files, Package Cache, dotnet, WebView2, Edge update); personal folders (all of a user's folder except AppData, and shortcuts a setup put on the desktop); saves; anything outside Program Files, ProgramData, AppData and the program's own folder.
 
 - An install is the setup process and those children that work for it: Windows tools except Explorer, things run from Temp or from the setup's own folder, bundled setups. A browser or the program itself does not join.
-- New registry keys, services, startup entries and tasks belong to an install only when they mention its files, folder or name, and were not made before it started. With several installs open, what matches none of them waits, and ends as Unsure.
-- One install can register several programs (a game and Visual C++). Each gets its own entry. The one that covers most files gives the main entry its name. Known runtimes never do.
+- Outside Program Files, ProgramData, AppData and the Windows folder, a file counts only in the folder the uninstall entry names, or where the install put a program. Without an uninstall entry it is Unsure. Anything else an install writes there is not recorded.
+- A file that was moved in as part of an older folder, or that replaced one, was there before. One the setup created is its own whatever date it carries. One that was deleted and made again during the install is Unsure.
+- New registry keys, services, startup entries and tasks belong to an install only when they mention its files, its folder or its full name (never just the maker's name or one word of it), and were not made before it started. With several installs open, what matches none of them waits, and ends as Unsure.
+- One install can register several programs (a game and Visual C++). Each gets its own entry. The one that covers most files gives the main entry its name. An entry that nothing connects to the install is not used. Known runtimes never do.
 - An install is an update only with the same uninstall key, or the same name (without version) and folder. Folder alone counts only when one side has no uninstall key and the folder is specific.
 - Things that appear later (first run) are matched every half hour, recorded, and alerted when they run by themselves.
 - Folders moved in are read file by file.

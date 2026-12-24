@@ -23,7 +23,7 @@ sealed class Api(Store store, Remover remover, Func<Func<string?>, string?> onWi
         "items" => Items(Program(a)),
         "find" => store.Find(a.GetProperty("q").GetString()!).Select(f => new { f.Program.Id, program = Trail(f.Program), item = Line(f.Item, null) }),
         "steam" => Nested.SteamId(Program(a), WindowsPc.Manifests) != null,
-        "steamRemove" => Do(() => Open("steam://uninstall/" + (Nested.SteamId(Program(a), WindowsPc.Manifests) ?? throw new InvalidOperationException("Steam no longer has this game")))),
+        "steamRemove" => Do(() => Process.Start("explorer.exe", "steam://uninstall/" + (Nested.SteamId(Program(a), WindowsPc.Manifests) ?? throw new InvalidOperationException("Steam no longer has this game")))?.Dispose()), // through Explorer, so Steam does not start as administrator
         "ownUninstall" => OwnUninstall(Removable(a)),
         "stopWaiting" => Do(() => waiting?.Cancel()),
         "plan" => remover.Plan(Removable(a).Id).Select(l => new { path = l.Item.Path, kind = l.Item.Kind.ToString(), origin = l.Item.Origin.ToString(), by = l.Item.AddedBy, keep = l.Lock, on = l.Tick, program = l.Program, bytes = Rules.OnDisk(l.Item) ? Size(l.Item.Path) : 0 }),
@@ -155,8 +155,13 @@ sealed class Api(Store store, Remover remover, Func<Func<string?>, string?> onWi
     {
         var file = Inside(Folder, name);
         if (store.HashOf(name) is not { } hash) throw new InvalidOperationException("Footprint did not save this file itself. Open it from File Explorer if you trust it.");
-        if (WindowsPc.HashFile(file) != hash) throw new InvalidOperationException("This file changed since Footprint saved it, so it was not started. Download it again.");
-        Open(file);
+        // Checked and started as a copy that only administrators can touch, so it can't be swapped in between.
+        Directory.CreateDirectory(Data.Run);
+        foreach (var old in Directory.GetFiles(Data.Run)) try { File.Delete(old); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // still running
+        var copy = Path.Combine(Data.Run, name);
+        if (!File.Exists(copy)) File.Copy(file, copy);
+        if (WindowsPc.HashFile(copy) != hash) { File.Delete(copy); throw new InvalidOperationException("This file changed since Footprint saved it, so it was not started. Download it again."); }
+        Open(copy);
         return true;
     }
 

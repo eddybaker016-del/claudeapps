@@ -75,7 +75,7 @@ public class RulesTests
 
     [Theory]
     [InlineData(@"C:\Users\E\Downloads\vlc-win64.exe", true)] [InlineData(@"C:\Users\E\Downloads\uninstall.exe", false)] [InlineData(@"C:\Windows\System32\msiexec.exe", true)] [InlineData(@"C:\Windows\System32\notepad.exe", false)]
-    [InlineData(@"D:\stuff\Game_Setup.exe", true)] [InlineData(@"C:\Program Files\X\x.exe", false)]
+    [InlineData(@"D:\stuff\Game_Setup.exe", true)] [InlineData(@"C:\ProgramData\Footprint\Run\vlc-win64.exe", true)] [InlineData(@"C:\Program Files\X\x.exe", false)]
     public void What_is_a_setup(string exe, bool yes) => Assert.Equal(yes, Rules.IsInstaller(exe));
 
     [Theory]

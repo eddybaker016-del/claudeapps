@@ -13,7 +13,7 @@ async function load(top) {
 /// News from the app must not wipe what someone is typing or ticking.
 async function refresh() { D = await call('state'); if (['cleanup', 'search'].includes(S.pg) || document.activeElement?.id === 'f') frame(); else { const y = scrollY; await load(); scrollTo(0, y); } }
 function go(pg, id) { Object.assign(S, { pg, id: id == null ? null : +id, kind: 'all', from: 'all', f: '', max: 200, data: null }); return load(true); }
-let soon; on.notice = d => { if (/^(Installed|Updated|Install started|Gone)/.test(d.text)) toast(`<b>${esc(d.text)}</b>`, 8000); clearTimeout(soon); soon = setTimeout(() => refresh().catch(fail), 1200); };
+let soon; on.notice = d => { if (/^(Installed|Updated|Install started|Gone|Windows dropped|.*could not be recorded)/.test(d.text)) toast(`<b>${esc(d.text)}</b>`, 8000); clearTimeout(soon); soon = setTimeout(() => refresh().catch(fail), 1200); };
 on.watching = d => { D.problem = d.problem; if (S.pg === 'home') draw(); else frame(); };
 
 const A = {

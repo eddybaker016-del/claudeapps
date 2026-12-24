@@ -7,12 +7,15 @@ public static partial class Identity
 {
     // Folders inside a program that say nothing about which program it is.
     static readonly HashSet<string> inner = new(StringComparer.OrdinalIgnoreCase) { "bin", "app", "lib", "x64", "x86", "win64", "win32", "current", "application", "resources", "data", "program", "files", "plugins" };
-    static readonly HashSet<string> dull = new(StringComparer.OrdinalIgnoreCase) { "the", "and", "for", "setup", "install", "installer", "uninstall", "uninstaller", "unins000", "update", "updater", "helper", "launcher", "windows", "microsoft", "software", "service", "user", "free", "tool", "tools", "game", "games", "http", "https", "file", "files", "beta", "open", "new" };
+    static readonly HashSet<string> dull = new(StringComparer.OrdinalIgnoreCase) { "the", "and", "for", "setup", "install", "installer", "uninstall", "uninstaller", "unins000", "update", "updater", "helper", "launcher", "windows", "microsoft", "software", "service", "user", "free", "tool", "tools", "game", "games", "http", "https", "file", "files", "beta", "open", "new", "bit", "full", "online", "offline", "stable", "release", "portable", "latest", "amd64", "arm64", "patch" };
+    static readonly string[] keepers = [@"\Package Cache\", @"\InstallShield Installation Information\"];
+    /// Where setups leave a copy of themselves. It says nothing about where the program is.
+    static bool Keeper(string path) => keepers.Any(k => WinPath.Has(path, k));
 
     /// The folder that stands for the program: where most files went, as deep as they all agree on.
     public static string MainFolder(IEnumerable<string> files)
     {
-        var best = files.Select(f => WinPath.Norm(f).Split('\\')).Select(s => (Parts: s, Depth: Root(s))).Where(x => x.Depth > 0 && x.Parts.Length > x.Depth)
+        var best = files.Where(f => !Keeper(f)).Select(f => WinPath.Norm(f).Split('\\')).Select(s => (Parts: s, Depth: Root(s))).Where(x => x.Depth > 0 && x.Parts.Length > x.Depth)
             .GroupBy(x => string.Join('\\', x.Parts[..x.Depth]), StringComparer.OrdinalIgnoreCase).MaxBy(g => g.Count());
         if (best == null) return "";
         var (folder, depth) = (best.Key, best.First().Depth);
@@ -21,6 +24,9 @@ public static partial class Identity
             folder += "\\" + all[0][depth++];
         return Rules.Generic(folder) ? "" : folder;
     }
+
+    /// The first folder on the way to a file that can belong to one program, or "".
+    public static string Top(string file) { var s = WinPath.Norm(file).Split('\\'); return Root(s) is > 0 and var n && s.Length > n ? string.Join('\\', s[..n]) : ""; }
 
     /// How many path parts make the first folder that can belong to one program. 0: nowhere.
     static int Root(string[] s)
@@ -31,26 +37,45 @@ public static partial class Identity
         return 0;
     }
 
-    /// Words that name this install: its folder, its maker's folder, its programs, its entry and its setup file.
-    public static HashSet<string> Words(string folder, IEnumerable<string> files, params string?[] names)
+    /// Names are compared without spaces and dots: Node.js, node-js and nodejs are one name.
+    static string Squeeze(string s) => string.Concat(s.Where(c => c is not (' ' or '-' or '_' or '.'))).ToLowerInvariant();
+    static string[] Split(string s) => s.Split([' ', '-', '_', '.', '(', ')', ',', '\\'], StringSplitOptions.RemoveEmptyEntries);
+    static bool Says(string word) => word.Length > 0 && !dull.Contains(word) && !inner.Contains(word) && !Number().IsMatch(word);
+    static void Take(HashSet<string> w, string s) { if (Says(s) && Squeeze(s) is { Length: >= 3 } q && Says(q)) w.Add(q); }
+    [GeneratedRegex(@"^v?\d+[a-z]?$", RegexOptions.IgnoreCase)]
+    private static partial Regex Number();
+    [GeneratedRegex(@"(?<=\w)(setup|installer|install)$", RegexOptions.IgnoreCase)]
+    private static partial Regex SetupEnd();
+
+    /// Names that stand for this install as a whole: its own folder, its programs, its full name and its setup file.
+    /// Never the maker's name or one word out of several, which other programs carry too.
+    public static HashSet<string> Words(string folder, IEnumerable<string> files, string setup, params string?[] names)
     {
-        var w = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        void Take(string? s) { if (s is { Length: >= 3 } && !dull.Contains(s) && !inner.Contains(s) && !s.All(c => char.IsDigit(c) || c == '.')) w.Add(s); }
-        for (var f = folder; f is { Length: > 3 } && !Rules.Generic(f); f = WinPath.Parent(f)) Take(WinPath.Name(f));
-        foreach (var x in files.Where(f => WinPath.Ext(f) == ".exe" && !Rules.IsUninstaller(f)).Take(200)) Take(WinPath.Name(x)[..^4]);
-        foreach (var n in names.OfType<string>()) { Take(n); Take(Rules.PlainName(n)); foreach (var part in Split(n)) Take(part); }
+        var w = new HashSet<string>();
+        if (!Rules.Generic(folder)) Take(w, WinPath.Name(folder));
+        foreach (var x in files.Where(f => WinPath.Ext(f) == ".exe" && !Rules.IsUninstaller(f)).Take(200)) Take(w, WinPath.Name(x)[..^4]);
+        foreach (var n in names.OfType<string>()) { Take(w, n); Take(w, Rules.PlainName(n)); }
+        Take(w, string.Concat(Split(setup).Select(t => SetupEnd().Replace(t, "")).Where(Says)));
         return w;
     }
-    static string[] Split(string s) => s.Split([' ', '-', '_', '.', '(', ')', ',', '\\'], StringSplitOptions.RemoveEmptyEntries);
+
+    /// Every word of a name, for asking "could this be the install that just ran?". Too loose to prove anything alone.
+    public static HashSet<string> Names(string name)
+    {
+        var w = Words("", [], "", name);
+        foreach (var t in Split(name)) Take(w, t);
+        return w;
+    }
 
     /// 2: it points at the install's own files. 1: it carries its name. 0: neither, so it proves nothing.
     public static int Mentions(Thing x, string folder, IReadOnlyCollection<string> exes, IReadOnlySet<string> words)
     {
         if (folder != "" && (Contains(x.Text, folder) || Contains(x.Text, folder.Replace('\\', '/')))) return 2;
         if (x.Text.Length > 0 && exes.Any(e => Contains(x.Text, e))) return 2;
-        if (x.Kind != ItemKind.Registry) return words.Contains(WinPath.Name(x.Path)) ? 1 : 0;
-        var parts = x.Path.Split('\\');
-        return parts.Skip(2).Any(p => words.Contains(p) || (Split(p) is [var first, ..] && first.Length < p.Length && words.Contains(first))) ? 1 : 0;
+        if (x.Kind != ItemKind.Registry) return words.Contains(Squeeze(WinPath.Name(x.Path))) ? 1 : 0;
+        // File types are called VLC.mp3 or VLC.mkv, so there the first word is enough.
+        var types = WinPath.Has(x.Path, @"\Classes\");
+        return x.Path.Split('\\').Skip(2).Any(p => words.Contains(Squeeze(p)) || (types && Split(p) is [var first, _, ..] && words.Contains(Squeeze(first)))) ? 1 : 0;
     }
     static bool Contains(string text, string path)
     {
@@ -62,9 +87,9 @@ public static partial class Identity
     /// The folder an uninstall entry talks about, or "".
     public static string FolderOf(UninstallEntry e)
     {
-        if (!Rules.Generic(e.Folder)) return WinPath.Norm(e.Folder);
+        if (!Rules.Generic(e.Folder) && !Keeper(e.Folder)) return WinPath.Norm(e.Folder);
         foreach (var c in new[] { e.Icon, e.Command })
-            if (ProgramIn(c) is { } exe && !WinPath.IsUnder(exe, @"C:\Windows") && WinPath.Parent(exe) is { } d && !Rules.Generic(d)) return d;
+            if (ProgramIn(c) is { } exe && !Keeper(exe) && !WinPath.IsUnder(exe, @"C:\Windows") && WinPath.Parent(exe) is { } d && !Rules.Generic(d)) return d;
         return "";
     }
 
