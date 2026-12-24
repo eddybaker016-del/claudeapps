@@ -694,36 +694,38 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
             DayStrip(view, Modifier.padding(top = 4.dp))
             timesMsg?.let { Text(it, fontSize = 13.sp, lineHeight = 16.sp, color = MUTED, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) }
 
-            if (showMap) {
-                // The whole day, each time the map opens.
-                LaunchedEffect(t.id, day) {
-                    holder.fit(dayStops.filter { it.hasPlace }.map { MapPin(it.n, it.lat!!, it.lon!!, 0, false, false) })
-                }
+            // The map stays loaded under the list, so Carte opens it at once.
+            Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
                 AndroidView(
-                    // The same map comes back each time: take it out of its old place first.
+                    // The same map comes back after a tour was removed: take it out of its old place first.
                     factory = { holder.map.also { m -> (m.parent as? ViewGroup)?.removeView(m) } },
-                    modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
+                    modifier = Modifier.fillMaxSize(),
                 )
-                MapPanel(view, current, routeMsg, onGo = { go(it) }, onList = { showMap = false }, onTomtom = { Handoff.tomtom(ctx, it) })
-            } else {
-                if (dayStops.isEmpty()) Text("Aucun arrêt ce jour-là.", color = MUTED, modifier = Modifier.weight(1f).padding(16.dp))
-                else ClientList(
-                    view, "${t.id} $day", Modifier.weight(1f),
-                    onDone = tap@{ s ->
-                        // The next client slides into place: a double tap must not deliver it too.
-                        if (System.currentTimeMillis() - lastDoneTap < 800) return@tap
-                        lastDoneTap = System.currentTimeMillis()
-                        done = Store.setDone(ctx, t.id, s.n, if (s.n in done) null else System.currentTimeMillis())
-                        nowMs = System.currentTimeMillis()
-                        cur = null
-                    },
-                    onTomtom = { Handoff.tomtom(ctx, it) },
-                    onGoogle = { Handoff.google(ctx, it) },
-                    onCall = { Handoff.call(ctx, it) },
-                    onCopy = { Handoff.copy(ctx, it.fullAddress) },
-                )
-                MapBar { showMap = true }
+                if (!showMap) Surface(Modifier.fillMaxSize(), color = Color.White) {
+                    if (dayStops.isEmpty()) Text("Aucun arrêt ce jour-là.", color = MUTED, modifier = Modifier.padding(16.dp))
+                    else ClientList(
+                        view, "${t.id} $day",
+                        onDone = tap@{ s ->
+                            // The next client slides into place: a double tap must not deliver it too.
+                            if (System.currentTimeMillis() - lastDoneTap < 800) return@tap
+                            lastDoneTap = System.currentTimeMillis()
+                            done = Store.setDone(ctx, t.id, s.n, if (s.n in done) null else System.currentTimeMillis())
+                            nowMs = System.currentTimeMillis()
+                            cur = null
+                        },
+                        onTomtom = { Handoff.tomtom(ctx, it) },
+                        onGoogle = { Handoff.google(ctx, it) },
+                        onCall = { Handoff.call(ctx, it) },
+                        onCopy = { Handoff.copy(ctx, it.fullAddress) },
+                    )
+                }
             }
+            // The whole day, each time the map opens.
+            LaunchedEffect(t.id, day, showMap) {
+                holder.fit(dayStops.filter { it.hasPlace }.map { MapPin(it.n, it.lat!!, it.lon!!, 0, false, false) })
+            }
+            if (showMap) MapPanel(view, current, routeMsg, onGo = { go(it) }, onList = { showMap = false }, onTomtom = { Handoff.tomtom(ctx, it) })
+            else MapBar { showMap = true }
             }
         }
     }
