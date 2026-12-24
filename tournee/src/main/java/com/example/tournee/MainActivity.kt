@@ -518,11 +518,6 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
     }
     val blocks = remember(dayStops, arr) { blockTimes(dayStops, arr) }
 
-    fun go(s: Stop) {
-        cur = s.n
-        if (s.hasPlace) holder.panTo(s.lat!!, s.lon!!)
-    }
-
     LaunchedEffect(dayStops, done, route, live, current?.n) {
         holder.show(
             dayStops.filter { it.hasPlace }.map {
@@ -578,32 +573,32 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
             delay(TRAFFIC_EVERY_MS)
         }
     }
-    // Says what the arrival times are made of.
+    // Only said when the arrival times are missing something.
     val timesMsg = when {
         dayStops.isEmpty() || dayStops.all { it.n in done } -> null
         tomtomKey.isBlank() -> "Pour les heures d'arrivée, ajoutez la clé TomTom dans les réglages."
-        !isToday -> if (route != null) "Heures prévues, sans le trafic." else routeMsg
-        live != null && !liveFailed -> "Trafic en direct, reçu à ${clock(live!!.at)}."
-        live != null -> "TomTom ne répond pas. Trafic de ${clock(live!!.at)}."
-        liveFailed && route != null -> "TomTom ne répond pas. Heures sans le trafic."
-        route != null -> "Heures sans le trafic."
-        else -> routeMsg
+        isToday && liveFailed -> live?.let { "TomTom ne répond pas. Trafic de ${clock(it.at)}." } ?: "TomTom ne répond pas. Heures sans le trafic."
+        route == null && live == null -> routeMsg
+        else -> null
     }
 
-    holder.onPinTapped = { n -> cur = n }
-    BackHandler(enabled = showMap && t != null) { showMap = false }
+    // A pin leads to its client in the list.
+    holder.onPinTapped = { n -> cur = n; showMap = false }
+    BackHandler(enabled = showMap && t != null) { cur = null; showMap = false }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            if (!showMap || t == null) {
             // Header: the day, the tour, how many are delivered, and the menu.
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     val single = t?.days?.singleOrNull()
                     Text(single?.label ?: t?.title ?: "Tournée", fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 22.sp, color = INK)
                     if (t != null) {
                         val nd = t.stops.count { it.n in done }
                         val count = "$nd livré${if (nd > 1) "s" else ""} sur ${t.stops.size}"
-                        Text(if (single != null) "${t.title}, $count" else count, fontSize = 15.sp, lineHeight = 19.sp, color = MUTED)
+                        val km = route?.let { ", ${it.meters / 1000} km" }.orEmpty()
+                        Text((if (single != null) "${t.title}, $count" else count) + km, fontSize = 15.sp, lineHeight = 19.sp, color = MUTED)
                     }
                 }
                 Box {
@@ -654,6 +649,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
                     }
                 }
             }
+            }
             update?.let { u ->
                 Banner("Nouvelle version ${u.versionName} disponible.", "Installer") { install(u) }
             }
@@ -669,7 +665,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
             } else {
 
             // The days, when the tour has several.
-            if (t.days.size > 1) Row(
+            if (t.days.size > 1 && !showMap) Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -690,9 +686,8 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
                 }
             }
 
-            val view = DayView(dayStops, done, inBlock, arr, blocks, now, dayStops.firstOrNull { it.n !in done })
-            DayStrip(view, Modifier.padding(top = 4.dp))
-            timesMsg?.let { Text(it, fontSize = 13.sp, lineHeight = 16.sp, color = MUTED, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) }
+            val view = DayView(dayStops, done, inBlock, arr, blocks)
+            if (!showMap) timesMsg?.let { Text(it, fontSize = 13.sp, lineHeight = 16.sp, color = MUTED, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp)) }
 
             // The map stays loaded under the list, so Carte opens it at once.
             Box(Modifier.fillMaxWidth().weight(1f).clipToBounds()) {
@@ -704,9 +699,9 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
                 if (!showMap) Surface(Modifier.fillMaxSize(), color = Color.White) {
                     if (dayStops.isEmpty()) Text("Aucun arrêt ce jour-là.", color = MUTED, modifier = Modifier.padding(16.dp))
                     else ClientList(
-                        view, "${t.id} $day",
+                        view, "${t.id} $day", current,
                         onDone = tap@{ s ->
-                            // The next client slides into place: a double tap must not deliver it too.
+                            // Annuler takes the place of Livré: a double tap must not undo it at once.
                             if (System.currentTimeMillis() - lastDoneTap < 800) return@tap
                             lastDoneTap = System.currentTimeMillis()
                             done = Store.setDone(ctx, t.id, s.n, if (s.n in done) null else System.currentTimeMillis())
@@ -718,14 +713,13 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
                         onCall = { Handoff.call(ctx, it) },
                         onCopy = { Handoff.copy(ctx, it.fullAddress) },
                     )
-                }
+                } else ListButton(Modifier.padding(12.dp)) { cur = null; showMap = false }
             }
             // The whole day, each time the map opens.
             LaunchedEffect(t.id, day, showMap) {
                 holder.fit(dayStops.filter { it.hasPlace }.map { MapPin(it.n, it.lat!!, it.lon!!, 0, false, false) })
             }
-            if (showMap) MapPanel(view, current, routeMsg, onGo = { go(it) }, onList = { showMap = false }, onTomtom = { Handoff.tomtom(ctx, it) })
-            else MapBar { showMap = true }
+            if (!showMap) MapBar { cur = null; showMap = true }
             }
         }
     }
