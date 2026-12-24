@@ -81,6 +81,17 @@ class CitiesTest {
         assertEquals(100_000.0, r.stays.single().from.toDouble(), 5000.0)
     }
 
+    @Test fun searchForgivesAccentsDashesAndShortForms() {
+        val all = listOf("Saint-Jérôme", "Montréal", "Mont-Tremblant", "Sainte-Adèle", "Vaudreuil-Dorion")
+        fun find(q: String) = CityLogic.search(q, all) { it }
+        assertEquals(listOf("Saint-Jérôme"), find("st jerome"))
+        assertEquals(listOf("Sainte-Adèle"), find("Ste-adele, Quebec"))
+        assertEquals(listOf("Mont-Tremblant", "Montréal"), find("mont"))
+        assertEquals(listOf("Vaudreuil-Dorion"), find("dorion"))
+        assertEquals(emptyList<String>(), find("Toronto"))
+        assertEquals(5, find("").size)
+    }
+
     private fun way(vararg p: Double) = "{\"type\":\"way\",\"role\":\"outer\",\"geometry\":[" +
         p.toList().chunked(2).joinToString(",") { "{\"lat\":${it[0]},\"lon\":${it[1]}}" } + "]}"
 

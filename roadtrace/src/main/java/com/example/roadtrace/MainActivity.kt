@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.SystemUpdate
@@ -79,6 +80,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -180,6 +182,7 @@ private fun Screen(holder: MapHolder) {
     var status by remember { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     var showDrives by remember { mutableStateOf(false) }
+    var showSearch by remember { mutableStateOf(false) }
     var showPlaces by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showUpdates by remember { mutableStateOf(false) }
@@ -337,6 +340,8 @@ private fun Screen(holder: MapHolder) {
             Box {
                 RoundButton(Icons.Outlined.MoreVert, "Menu") { menu = true }
                 DropdownMenu(menu, { menu = false }) {
+                    DropdownMenuItem({ Text("Search cities") }, { menu = false; showSearch = true },
+                        leadingIcon = { Icon(Icons.Outlined.Search, null) })
                     DropdownMenuItem({ Text("Drives") }, { menu = false; showDrives = true },
                         leadingIcon = { Icon(Icons.AutoMirrored.Outlined.List, null) })
                     DropdownMenuItem({ Text("Places and photos") }, { menu = false; showPlaces = true },
@@ -432,6 +437,12 @@ private fun Screen(holder: MapHolder) {
         }
     }
 
+    if (showSearch) CitySearchDialog(visited, data?.waiting?.size ?: 0, { showSearch = false }) { city ->
+        showSearch = false
+        viewPin = null
+        openCity(city)
+        holder.fit(city)
+    }
     if (showDrives) DrivesDialog({ showDrives = false }, { reload++ })
     if (showPlaces) PlacesDialog({ showPlaces = false }, onEdit = { pin -> showPlaces = false; openPin = pin.id }) { pin ->
         showPlaces = false
@@ -511,6 +522,69 @@ private fun CityPanel(card: CityCard, visits: List<Visit>, onWhole: (City) -> Un
             }
         }
     }
+}
+
+/** "Have you been to that city?": type its name and get yes with the visits, or no. */
+@Composable
+private fun CitySearchDialog(visited: List<VisitedCity>, waitingDrives: Int, onClose: () -> Unit, onPick: (City) -> Unit) {
+    val ctx = LocalContext.current
+    var typed by remember { mutableStateOf("") }
+    val found = remember(typed, visited) { CityLogic.search(typed, visited) { it.city.name } }
+    val unfinished = remember(visited) { Cities.unfinished(ctx) }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Have I been there?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    typed, { typed = it },
+                    Modifier.fillMaxWidth().focusRequester(focus),
+                    placeholder = { Text("City or town") },
+                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                    singleLine = true,
+                )
+                val asking = typed.isNotBlank()
+                Text(
+                    when {
+                        asking && found.isEmpty() -> "No visit to \"${typed.trim()}\" in your drives."
+                        asking -> "Yes. Tap to see it on the map."
+                        visited.isEmpty() -> "No visited cities yet."
+                        else -> "${visited.size} visited so far"
+                    },
+                    fontWeight = if (asking) FontWeight.Bold else null,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                // A "no" is only as good as what's been worked out so far.
+                if (found.isEmpty() && (unfinished || waitingDrives > 0)) {
+                    Text(
+                        if (unfinished) "Some city borders are still to be downloaded, so this can change after the next sync."
+                        else "Some drives aren't matched to roads yet, so this can change.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(found, key = { it.city.id }) { v ->
+                        Card(Modifier.fillMaxWidth().clickable { onPick(v.city) }) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Row {
+                                    Text(v.city.name, Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                                    Text(
+                                        if (v.visits.size == 1) "1 visit" else "${v.visits.size} visits",
+                                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                                // All the times are on the map's panel; here the newest few are enough.
+                                v.visits.take(if (asking) 3 else 1).forEach { Text(visitText(ctx, it), style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClose) { Text("Close") } },
+    )
 }
 
 /** "Dec 22, 2026, 11:20 AM to 11:34 AM", with the second date only when it's another day. */

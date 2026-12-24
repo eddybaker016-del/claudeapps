@@ -14,6 +14,7 @@ class VisitedCity(val city: City, val visits: List<Visit>)
  *  tiles.json      the squares of the map already looked up
  *  list.json       every municipality found there (name and outline box, no border)
  *  border-<id>.json   the border of each one Eddy drove through or tapped
+ *  unfinished      there while some borders are still to be downloaded
  *  wanted.json     places tapped with no internet, looked up at the next sync
  *  stays/<id>.json what each drive contributed, so only new drives are worked out again
  * Deleting the folder only means it's all fetched again.
@@ -27,6 +28,7 @@ object Cities {
     private fun tilesFile(ctx: Context) = File(dir(ctx), "tiles.json")
     private fun listFile(ctx: Context) = File(dir(ctx), "list.json")
     private fun wantedFile(ctx: Context) = File(dir(ctx), "wanted.json")
+    private fun unfinishedFile(ctx: Context) = File(dir(ctx), "unfinished")
     private fun borderFile(ctx: Context, id: Long) = File(dir(ctx), "border-$id.json")
     private fun staysFile(ctx: Context, drive: String) = File(File(dir(ctx), "stays").apply { mkdirs() }, "$drive.json")
 
@@ -178,10 +180,16 @@ object Cities {
             for (line in redLines(m, choices)) Roads.outline(CityLogic.dense(line), 100.0).forEach { spots.add(GeoPoint(it[0], it[1])) }
         }
         if (spots.isEmpty()) return false
-        fetch(ctx, spots, status)
+        val unfinished = unfinishedFile(ctx)
+        unfinished.writeText("")
+        fetch(ctx, spots, status) // when this fails, the mark stays until a later sync gets through
+        unfinished.delete()
         if (asked.isNotEmpty()) wantedFile(ctx).delete()
         return all(ctx).size != before
     }
+
+    /** True while borders are still missing, so "not visited" can't be said for sure yet. */
+    fun unfinished(ctx: Context) = !started(ctx) || unfinishedFile(ctx).exists()
 
     class NoInternet : Exception()
 
