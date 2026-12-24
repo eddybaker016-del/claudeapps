@@ -67,7 +67,8 @@ fun Viewer(
     val pager = rememberPagerState(initialPage = start.coerceIn(0, photos.lastIndex)) { photos.size }
     var zoomed by remember { mutableStateOf(false) }
     BackHandler(onBack = onClose)
-    val current = photos.getOrNull(pager.currentPage) ?: return
+    // Right after the last photo is deleted, the pager still points one past the end for a moment.
+    val current = photos[pager.currentPage.coerceAtMost(photos.lastIndex)]
     LaunchedEffect(pager.currentPage) { zoomed = false }
 
     // The empty tap handler stops taps from reaching the grid underneath.
@@ -78,7 +79,7 @@ fun Viewer(
             userScrollEnabled = !zoomed,
             key = { photos.getOrNull(it)?.key ?: it },
         ) { i ->
-            val item = photos[i]
+            val item = photos.getOrNull(i) ?: return@HorizontalPager
             val active = pager.currentPage == i
             if (item.video) {
                 VideoPage(item.uri, active = active)

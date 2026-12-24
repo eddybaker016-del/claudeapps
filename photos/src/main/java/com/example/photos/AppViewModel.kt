@@ -70,6 +70,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val backups = dao.backups()
 
     val backupProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    /** A one-off note for the screen to show, such as when a restore ends or a backup failed. */
+    val message = MutableStateFlow<String?>(null)
 
     /** Every picture on the phone, flagged with favorite / backed up. */
     val library: StateFlow<List<Photo>> = combine(device, favorites, backups) { d, f, b ->
@@ -218,6 +220,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (backupQueue.isEmpty() || backupJob?.isActive == true) return
         backupJob = viewModelScope.launch {
             var done = 0
+            var failed = 0
             while (backupQueue.isNotEmpty()) {
                 val key = backupQueue.keys.first()
                 val p = backupQueue.remove(key) ?: continue
@@ -225,11 +228,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 backupProgress.value = done to (done + backupQueue.size)
                 backingUpKey = p.key
                 if (dao.backupFor(p.key) == null) {
-                    Vault.copy(getApplication(), p)?.let { dao.addBackup(it) }
+                    val copy = Vault.copy(getApplication(), p)
+                    if (copy != null) dao.addBackup(copy) else failed++
                 }
                 backingUpKey = null
             }
             backupProgress.value = null
+            if (failed > 0) {
+                message.value = (if (failed == 1) "1 item couldn't be backed up." else "$failed items couldn't be backed up.") +
+                    " Check that your phone has free space, then try again."
+            }
         }
     }
 
@@ -248,9 +256,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // ------------------------------------------------------------ restore
 
     val restoreProgress = MutableStateFlow<Pair<Int, Int>?>(null)
-    /** A one-off note for the screen to show when a restore ends. */
-    val restoreMessage = MutableStateFlow<String?>(null)
-
     /**
      * Copies backed up items back into the phone's gallery. The backup copies stay.
      * Items whose original is still on the phone are skipped, so nothing is doubled.
@@ -261,7 +266,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val todo = photos.filter { it.key !in onPhone }
         val skipped = photos.size - todo.size
         if (todo.isEmpty()) {
-            restoreMessage.value = if (photos.size == 1) "This one is already in your phone's gallery."
+            message.value = if (photos.size == 1) "This one is already in your phone's gallery."
             else "All of these are already in your phone's gallery."
             return
         }
@@ -284,7 +289,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             refresh(force = true)
             claudeChanged()
             val failed = todo.size - ok
-            restoreMessage.value = buildString {
+            message.value = buildString {
                 append(if (ok == 1) "Restored 1 item" else "Restored $ok items")
                 append(" to your phone's gallery (Restored folder). The backup is kept.")
                 if (skipped > 0) append(" $skipped already on your phone.")

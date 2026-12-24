@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -73,19 +74,42 @@ object Storage {
     private fun infoFile(ctx: Context, id: String) = File(drivesDir(ctx), "$id.info.json")
     fun matchedFile(ctx: Context, id: String) = File(matchedDir(ctx), "$id.json")
 
-    /** Turns a recording (.jsonl) into the finished drive file. Safe to call after a crash. */
+    /**
+     * Turns a recording (.jsonl) into the finished drive file. Safe to call after a crash.
+     * If it can't be written (phone full), the recording stays and is finished another time.
+     */
     @Synchronized
     fun finish(ctx: Context, id: String, until: Long = Long.MAX_VALUE) {
-        val live = liveFile(ctx, id)
+        finish(liveFile(ctx, id), driveFile(ctx, id), infoFile(ctx, id), id, until)
+    }
+
+    internal fun finish(live: File, drive: File, info: File, id: String, until: Long = Long.MAX_VALUE) {
         if (!live.exists()) return
+        val tmp = File(drive.path + ".tmp")
+        try {
+            val d = pack(live, tmp, id, until)
+            if (d.points >= 2) {
+                if (!tmp.renameTo(drive)) throw IOException("Couldn't save the drive")
+                info.writeText(
+                    JSONObject().put("id", id).put("start", d.start).put("end", d.end).put("points", d.points).put("km", d.km).toString(),
+                )
+            }
+            live.delete() // only now that the drive is safe
+        } catch (e: IOException) {
+            // The recording is still there; the next start of the app or the recorder tries again.
+        } finally {
+            tmp.delete()
+        }
+    }
+
+    private fun pack(live: File, to: File, id: String, until: Long): DriveInfo {
         var count = 0
         var km = 0.0
         var start = 0L
         var end = 0L
         var lastLat = Double.NaN
         var lastLon = Double.NaN
-        val tmp = File(drivesDir(ctx), "$id.json.gz.tmp")
-        GZIPOutputStream(tmp.outputStream().buffered()).bufferedWriter().use { out ->
+        GZIPOutputStream(to.outputStream().buffered()).bufferedWriter().use { out ->
             out.write("{\"id\":\"$id\",\"app\":\"RoadTrace ${BuildConfig.VERSION_NAME}\",\"points\":[")
             live.bufferedReader().useLines { lines ->
                 for (line in lines) {
@@ -108,16 +132,7 @@ object Storage {
             }
             out.write("],\"start\":$start,\"end\":$end}")
         }
-        if (count < 2) {
-            tmp.delete()
-            live.delete()
-            return
-        }
-        tmp.renameTo(driveFile(ctx, id))
-        infoFile(ctx, id).writeText(
-            JSONObject().put("id", id).put("start", start).put("end", end).put("points", count).put("km", km).toString(),
-        )
-        live.delete()
+        return DriveInfo(id, start, end, count, km)
     }
 
     /** Finishes any recording that was cut off (phone restarted, app killed). */

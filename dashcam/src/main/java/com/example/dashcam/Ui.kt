@@ -721,6 +721,8 @@ private fun VideoSurface(
     onTop: Boolean,
     align: Alignment,
     players: SnapshotStateList<MediaPlayer>,
+    resumeAt: () -> Int,
+    onStarted: () -> Unit,
     onEnded: () -> Unit,
     onError: () -> Unit,
     modifier: Modifier,
@@ -735,9 +737,15 @@ private fun VideoSurface(
                     if (onTop) setZOrderMediaOverlay(true)
                     setOnPreparedListener { mp ->
                         if (mp.videoWidth > 0 && mp.videoHeight > 0) aspect = mp.videoWidth.toFloat() / mp.videoHeight
+                        // Back from another app: Android made a new player, so forget the old one and carry on where it was.
+                        (tag as? MediaPlayer)?.let { old ->
+                            players.remove(old)
+                            mp.seekTo(resumeAt())
+                        }
                         tag = mp
                         players += mp
                         mp.start()
+                        onStarted()
                     }
                     setOnCompletionListener { onEnded() }
                     setOnErrorListener { _, _, _ ->
@@ -869,6 +877,8 @@ private fun PlayerScreen(rec: Recording, onClose: () -> Unit, onChanged: () -> U
                     onTop = small,
                     align = if (small) Alignment.BottomEnd else Alignment.Center,
                     players = players,
+                    resumeAt = { if (position < duration - 500) position else 0 },
+                    onStarted = { playing = true },
                     onEnded = {
                         playing = false
                         showControls = true

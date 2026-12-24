@@ -154,6 +154,8 @@ object Cloud {
 
     /** The albums shared from the gallery that hold photos. */
     suspend fun albums(key: String, api: String = API): List<Album> {
+        // GitHub has no empty folders: photos/ is gone while no album is shared.
+        if (JSONArray(text(key, "$api/contents")).objects().none { it.getString("name") == "photos" }) return emptyList()
         val folders = JSONArray(text(key, "$api/contents/photos")).objects()
             .filter { it.getString("type") == "dir" }.map { it.getString("name") }.filter { FOLDER.matches(it) }
         return folders.mapNotNull { folder ->

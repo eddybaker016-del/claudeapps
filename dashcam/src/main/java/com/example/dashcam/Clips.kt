@@ -54,18 +54,19 @@ object Clips {
     }
 
     /**
-     * Loop recording: deletes the oldest unlocked clips until the footage fits in [limitBytes]
+     * Loop recording: deletes the oldest unlocked clips until those fit in [limitBytes]
      * and the phone keeps some free space. Files being written right now are never touched.
+     * Locked clips don't count, or a few of them could push out every new clip.
      * With [limitBytes] null (loop off) nothing is deleted.
      * Returns false if there is not enough free space left to keep recording.
      */
     fun makeRoom(ctx: Context, limitBytes: Long?, busy: Set<File>): Boolean {
         if (limitBytes == null) return freeBytes(ctx) >= MIN_FREE_BYTES
-        val deletable = dir(ctx).listFiles { f -> f.isFile && f.name.endsWith(".mp4") }.orEmpty()
-            .filter { it !in busy }
+        val unlocked = dir(ctx).listFiles { f -> f.isFile && f.name.endsWith(".mp4") }.orEmpty()
+        val deletable = unlocked.filter { it !in busy }
             .sortedBy { it.name }
             .toMutableList()
-        var total = totalBytes(ctx)
+        var total = unlocked.sumOf { it.length() }
         while (deletable.isNotEmpty() &&
             (total > limitBytes || freeBytes(ctx) < MIN_FREE_BYTES)
         ) {
