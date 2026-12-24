@@ -226,7 +226,10 @@ private fun Screen(holder: MapHolder) {
         }
     }
     holder.onEmptyTap = { viewPin = null; cityCard = null }
-    LaunchedEffect(cityCard) { holder.showEdge(cityCard?.city) }
+    LaunchedEffect(cityCard) {
+        holder.showEdge(cityCard?.city)
+        holder.showSearchPin(cityCard?.takeIf { it.searched }?.city)
+    }
     holder.onCameraMove = { cameraTick++ }
     holder.onLongPress = { p -> viewPin = null; openPin = Pins.add(ctx, p.latitude, p.longitude).id }
 
@@ -440,7 +443,7 @@ private fun Screen(holder: MapHolder) {
     if (showSearch) CitySearchDialog(visited, data?.waiting?.size ?: 0, { showSearch = false }) { city ->
         showSearch = false
         viewPin = null
-        openCity(city)
+        cityCard = CityCard(city.name, city, searched = true)
         holder.fit(city)
     }
     if (showDrives) DrivesDialog({ showDrives = false }, { reload++ })
@@ -487,7 +490,7 @@ private fun Screen(holder: MapHolder) {
 private val Glass = Color(0xCC1E2226)
 
 /** What the panel at the bottom shows after a tap on a city's name. */
-private class CityCard(val name: String, val city: City?, val note: String? = null)
+private class CityCard(val name: String, val city: City?, val note: String? = null, val searched: Boolean = false)
 
 /** The tapped city: when Eddy was there, newest first. */
 @Composable
