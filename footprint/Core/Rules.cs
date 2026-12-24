@@ -39,6 +39,10 @@ public static partial class Rules
     public static bool IsLauncher(string exe) => Is(WinPath.Name(exe), "steam.exe", "steamservice.exe", "curseforge.exe", "overwolf.exe", "wowup.exe", "battle.net.exe", "agent.exe", "epicgameslauncher.exe", "galaxyclient.exe");
     /// Programs you use to copy files yourself. Windows copies with dllhost after asking for permission.
     public static bool ByHand(string exe) => Is(WinPath.Name(exe), "explorer.exe", "dllhost.exe", "7zfm.exe", "7zg.exe", "winrar.exe", "bandizip.exe", "peazip.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "robocopy.exe", "xcopy.exe");
+    public static bool IsBrowser(string exe) => Is(WinPath.Name(exe), "chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "vivaldi.exe", "arc.exe", "librewolf.exe", "waterfox.exe", "chromium.exe", "zen.exe", "duckduckgo.exe");
+    public static bool HalfDownloaded(string path) => WinPath.Ext(path) is ".crdownload" or ".part" or ".partial" or ".tmp" or ".opdownload";
+    /// Where a person saves things. The rest is where programs and Windows keep theirs.
+    public static bool YourPlace(string path) => WinPath.Norm(path).Split('\\') is { Length: > 1 } s && !(IsProgramFiles(s[1]) || Is(s[1], "Windows", "ProgramData", "$Recycle.Bin") || (s.Length > 4 && Is(s[1], "Users") && Is(s[3], "AppData")));
     /// Updaters run setups all the time. Only one you started from your own files is worth saving.
     public static bool WorthKeeping(string setup) => IsMsi(setup) || !(WinPath.Has(setup, @"\Program Files\") || WinPath.Has(setup, @"\Program Files (x86)\") || WinPath.Has(setup, @"\ProgramData\") || WinPath.Has(setup, @"\AppData\") || WinPath.IsUnder(setup, @"C:\Windows"));
     public static bool IsMsi(string exe) => Is(WinPath.Name(exe), "msiexec.exe");

@@ -40,6 +40,11 @@ public sealed partial class WindowsPc(Store store, Func<string?> installers) : I
     readonly string downloads = Downloads;
     public bool InDownloads(string path) => WinPath.Parent(path) is { } d && WinPath.Same(d, downloads) && WinPath.Name(path) != "desktop.ini";
 
+    public static DownloadList DownloadList(Store store) => new(store, Facts, p => Directory.Exists(p[..2] + "\\"));
+    static FileFacts? Facts(string path) => Safe<FileFacts?>(() => new FileInfo(path) is { Exists: true } f ? new(f.CreationTimeUtc, f.LastWriteTimeUtc, f.Length, Site(path)) : null, null);
+    /// Browsers note the website next to each download, in a hidden part of the file.
+    static string Site(string path) => Safe(() => File.ReadAllLines(path + ":Zone.Identifier").Where(l => l.StartsWith("HostUrl=") || l.StartsWith("ReferrerUrl=")).OrderByDescending(l => l.StartsWith("ReferrerUrl=")).Select(l => l[(l.IndexOf('=') + 1)..]).FirstOrDefault() ?? "", "");
+
     // ---- what is new in the registry, services, startup and tasks
 
     static ulong Hash(string s)

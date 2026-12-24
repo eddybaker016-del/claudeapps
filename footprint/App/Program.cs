@@ -110,7 +110,8 @@ sealed class MainWindow : Form
     {
         var w = new Watcher(store, () => api.Folder, api.KeepIn);
         w.Notice += m => OnWindow(() => Notice(m));
-        w.Downloaded += api.Note;
+        w.Downloaded += api.Saved.Arrived;
+        w.Placed += api.Saved.Placed;
         w.State += p => OnWindow(() => Watching(p));
         w.Run(stop.Token);
     }
@@ -181,7 +182,7 @@ sealed class MainWindow : Form
         {
             Directory.CreateDirectory(smoke!);
             await System.Threading.Tasks.Task.Delay(6000);
-            foreach (var p in new[] { "home", "programs", "search", "cleanup", "installers", "startup", "downloads", "space", "compare", "alerts", "unused", "internet", "backups", "program" })
+            foreach (var p in new[] { "home", "programs", "cleanup", "installers", "startup", "downloads", "compare", "alerts", "unused", "internet", "backups", "program" })
             {
                 await c.ExecuteScriptAsync(p == "program" ? "go('program', D.programs[0].id)" : $"go('{p}')");
                 await System.Threading.Tasks.Task.Delay(1500);

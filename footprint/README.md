@@ -14,7 +14,7 @@ Keeps track of everything each program adds to a Windows PC, and removes it comp
 
 Why it is built this way: [design](../docs/superpowers/specs/2026-12-24-footprint-remake-design.md).
 
-Command line: `footprint-cli watch`, `list`, `show <program>`, `find <text>`, `history`, `uninstall <program>`, `backups`, `restore <backup>`. Needs administrator rights.
+Command line: `footprint-cli watch`, `list`, `show <program>`, `find <text>`, `history`, `downloads`, `uninstall <program>`, `backups`, `restore <backup>`. Needs administrator rights.
 
 ## Safety rules
 
@@ -33,5 +33,6 @@ Command line: `footprint-cli watch`, `list`, `show <program>`, `find <text>`, `h
 - A launcher that syncs saves writes them like any game file. Saves in folders with an unusual name can be ticked, so look at the list before you delete a game. The backup has them.
 - Google Drive backup copies into the folder of the Google Drive app for Windows, which does the uploading.
 - Programs installed before Footprint, or while it is not running, are not fully known. Lists made by version 0.1 are kept for viewing only.
+- Downloads outside the Downloads folder are only seen when a well-known browser saves them while Footprint is running. A copy or moved file is recognised by its size and the time it was last changed, so not once it was edited.
 - A program without "setup" or "install" in its name is only seen as an installer when it runs from Downloads.
 - A restored Windows service runs again after the next restart.

@@ -38,6 +38,8 @@ public sealed class Engine(Store store, IPc pc)
 
     public event Action<string>? Notice;
     public event Action<string>? Downloaded;
+    /// A file you copied, moved or renamed yourself.
+    public event Action<string>? Placed;
     /// Folder with saved setup files. Anything started from it is a setup, whatever its name.
     public Func<string?> Installers { get; set; } = () => null;
     public bool Busy => sessions.Count > 0;
@@ -405,7 +407,8 @@ public sealed class Engine(Store store, IPc pc)
         foreach (var (path, w) in done)
         {
             if (Rules.IsTemp(path) || !pc.FileExists(path)) continue;
-            if (pc.InDownloads(path) && WinPath.Ext(path) is not (".crdownload" or ".part" or ".partial" or ".tmp" or ".opdownload")) Downloaded?.Invoke(path);
+            if (!Rules.HalfDownloaded(path) && (pc.InDownloads(path) || (Rules.IsBrowser(w.Exe) && Rules.YourPlace(path)))) Downloaded?.Invoke(path);
+            else if (Rules.ByHand(w.Exe)) Placed?.Invoke(path);
             var by = Rules.ByHand(w.Exe) ? "You" : Maker(w.Exe)?.Name ?? (Rules.IsLauncher(w.Exe) ? WinPath.Name(w.Exe)[..^4] : WinPath.Name(w.Exe));
             items.Add(new(Rules.KindOf(path), path, by == "You" ? Origin.You : Origin.Other, by, w.At));
             makers[path] = w.Exe;
