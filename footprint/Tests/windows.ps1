@@ -39,6 +39,24 @@ Check 'msi kept'    (Test-Path "C:\Installers\$($msi.Name)")
 'mine' | Set-Content 'C:\Program Files\Notepad++\mine.txt'
 Check 'file added by hand' (Until 30 { (& $Exe find mine.txt) -match 'Notepad\+\+.*mine\.txt.*\[You' })
 
+# A browser saves a video on the desktop, then you copy it and move the first one. That is one download.
+$desk = "$env:USERPROFILE\Desktop"; $vid = 'C:\Videos'; New-Item -ItemType Directory -Force $desk, $vid, C:\FakeBrowser | Out-Null
+Copy-Item "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" C:\FakeBrowser\chrome.exe
+@"
+[IO.File]::WriteAllBytes('$desk\Unconfirmed 7.crdownload', (New-Object byte[] 54321))
+Set-Content '$desk\Unconfirmed 7.crdownload' -Stream Zone.Identifier -Value '[ZoneTransfer]','ZoneId=3','HostUrl=https://tube.example/clip'
+Move-Item '$desk\Unconfirmed 7.crdownload' '$desk\clip.mp4'
+"@ | Set-Content C:\FakeBrowser\save.ps1
+function Clip() { @(& $Exe downloads | Where-Object { $_ -match 'tube\.example' }) }
+Start-Process C:\FakeBrowser\chrome.exe '-NoProfile -ExecutionPolicy Bypass -File C:\FakeBrowser\save.ps1' -Wait
+Check 'a download outside Downloads is seen, with its website' (Until 30 { (Clip) -match 'Desktop\\clip\.mp4  \[https://tube' })
+cmd /c copy "$desk\clip.mp4" "$vid\clip.mp4" | Out-Null
+Check 'its copy is on the same line' (Until 30 { (Clip) -match 'Desktop\\clip\.mp4 \| C:\\Videos\\clip\.mp4' })
+Remove-Item "$vid\clip.mp4"; cmd /c move "$desk\clip.mp4" "$vid\birthday.mp4" | Out-Null
+Check 'moved and renamed, it shows its new place' (Until 30 { (Clip) -match ': C:\\Videos\\birthday\.mp4  \[https://tube' })
+Clip
+Check 'still one download' ((Clip).Count -eq 1)
+
 
 & $Exe uninstall 'Notepad++' --silent --yes
 Check 'own uninstaller ran' (-not (Test-Path 'C:\Program Files\Notepad++\notepad++.exe'))

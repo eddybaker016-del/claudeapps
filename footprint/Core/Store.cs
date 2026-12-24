@@ -34,10 +34,14 @@ public sealed class Store : IDisposable
             CREATE TABLE IF NOT EXISTS alert(id INTEGER PRIMARY KEY, program INTEGER REFERENCES program(id) ON DELETE CASCADE, who TEXT NOT NULL, kind INT NOT NULL, path TEXT NOT NULL, at TEXT NOT NULL, seen INT NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS net(exe TEXT NOT NULL COLLATE NOCASE, month TEXT NOT NULL, bytes INT NOT NULL, PRIMARY KEY(exe, month)) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS download(path TEXT PRIMARY KEY COLLATE NOCASE, url TEXT NOT NULL, at TEXT NOT NULL, bytes INT NOT NULL) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS place(path TEXT PRIMARY KEY COLLATE NOCASE, download TEXT NOT NULL COLLATE NOCASE REFERENCES download(path) ON UPDATE CASCADE ON DELETE CASCADE) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS download_bytes ON download(bytes);
             CREATE TABLE IF NOT EXISTS installer(file TEXT PRIMARY KEY COLLATE NOCASE, hash TEXT NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS setting(name TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS history(at TEXT NOT NULL, program TEXT NOT NULL, what TEXT NOT NULL);
             """);
+        // Added in 0.2.18
+        if (!Query("SELECT name FROM pragma_table_info('download')", r => r.GetString(0)).Contains("written")) Run("ALTER TABLE download ADD COLUMN written TEXT");
     }
 
     public void Dispose() { lock (gate) db.Dispose(); }
@@ -196,8 +200,24 @@ public sealed class Store : IDisposable
     public void AddTraffic(string exe, DateTime at, long bytes) => Run("INSERT INTO net VALUES($e,$m,$b) ON CONFLICT(exe,month) DO UPDATE SET bytes=bytes+$b", ("$e", exe), ("$m", at.ToString("yyyy-MM")), ("$b", bytes));
     public List<(string Exe, long Bytes)> Traffic(DateTime month) => Query("SELECT exe,bytes FROM net WHERE month=$m", r => (r.GetString(0), r.GetInt64(1)), ("$m", month.ToString("yyyy-MM")));
 
-    public void Download(string path, string url, DateTime at, long bytes) => Run("INSERT INTO download VALUES($p,$u,$t,$b) ON CONFLICT(path) DO UPDATE SET url=$u,at=$t,bytes=$b WHERE at<>$t OR (url='' AND $u<>'')", ("$p", path), ("$u", url), ("$t", T(at)), ("$b", bytes));
-    public List<(string Path, string Url, DateTime At, long Bytes)> Downloads() => Query("SELECT * FROM download ORDER BY at DESC LIMIT 500", r => (r.GetString(0), r.GetString(1), T(r.GetString(2)), r.GetInt64(3)));
+    const string DownloadCols = "path,url,at,bytes,written";
+    static (string Path, string Url, DateTime At, long Bytes, DateTime? Written) ReadDownload(SqliteDataReader r) => (r.GetString(0), r.GetString(1), T(r.GetString(2)), r.GetInt64(3), r.IsDBNull(4) ? null : T(r.GetString(4)));
+    public void Download(string path, string url, DateTime at, long bytes, DateTime? written = null)
+    {
+        lock (gate)
+        {
+            Run("DELETE FROM place WHERE path=$p", ("$p", path));
+            Run($"INSERT INTO download({DownloadCols}) VALUES($p,$u,$t,$b,$w) ON CONFLICT(path) DO UPDATE SET url=CASE WHEN $u='' AND at=$t THEN url ELSE $u END,at=$t,bytes=$b,written=$w", ("$p", path), ("$u", url), ("$t", T(at)), ("$b", bytes), ("$w", written is { } w ? T(w) : null));
+        }
+    }
+    public List<(string Path, string Url, DateTime At, long Bytes, DateTime? Written)> Downloads() => Query($"SELECT {DownloadCols} FROM download ORDER BY at DESC LIMIT 500", ReadDownload);
+    public (string Path, string Url, DateTime At, long Bytes, DateTime? Written)? DownloadAt(string path) => Query($"SELECT {DownloadCols} FROM download WHERE path=$p", ReadDownload, ("$p", path)) is [var d] ? d : null;
+    public List<(string Path, string Url, DateTime At, long Bytes, DateTime? Written)> DownloadsOf(long bytes) => Query($"SELECT {DownloadCols} FROM download WHERE bytes=$b ORDER BY at DESC", ReadDownload, ("$b", bytes));
+    /// Where copies of a download are, or where it was moved to.
+    public void PlaceDownload(string download, string path) => Run("INSERT INTO place VALUES($p,$d) ON CONFLICT(path) DO UPDATE SET download=$d", ("$p", path), ("$d", download));
+    public List<string> PlacesOf(string download) => Query("SELECT path FROM place WHERE download=$d ORDER BY path", r => r.GetString(0), ("$d", download));
+    public ILookup<string, string> Places() => Query("SELECT download,path FROM place ORDER BY path", r => (r.GetString(0), r.GetString(1))).ToLookup(x => x.Item1, x => x.Item2, StringComparer.OrdinalIgnoreCase);
+    public void MoveDownload(string from, string to) { lock (gate) { Run("DELETE FROM place WHERE path=$t", ("$t", to)); Run("UPDATE OR REPLACE download SET path=$t WHERE path=$f", ("$f", from), ("$t", to)); } }
 
     /// Saved setup files by content, so one that was swapped is never run as administrator.
     public void KeptInstaller(string hash, string file) => Run("INSERT INTO installer VALUES($f,$h) ON CONFLICT(file) DO UPDATE SET hash=$h", ("$f", file), ("$h", hash));
@@ -233,7 +253,7 @@ public sealed class Store : IDisposable
                         INSERT INTO main.history SELECT at,program,what FROM was.history ORDER BY rowid;
                         INSERT OR IGNORE INTO main.setting SELECT name,value FROM was.setting;
                         INSERT OR IGNORE INTO main.net SELECT exe,month,bytes FROM was.net;
-                        INSERT OR IGNORE INTO main.download SELECT path,url,at,bytes FROM was.download;
+                        INSERT OR IGNORE INTO main.download(path,url,at,bytes) SELECT path,url,at,bytes FROM was.download;
                         INSERT INTO main.setting VALUES('imported','yes');
                         DROP TABLE shift; COMMIT;
                         """);

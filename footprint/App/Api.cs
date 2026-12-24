@@ -199,24 +199,12 @@ sealed class Api(Store store, Remover remover, Func<Func<string?>, string?> onWi
 
     // ---- downloads and internet
 
-    /// Browsers note the website next to each download, in a hidden part of the file.
-    public void Note(string path)
-    {
-        try
-        {
-            var f = new FileInfo(path);
-            if (!f.Exists) return;
-            var url = "";
-            try { url = File.ReadAllLines(path + ":Zone.Identifier").Where(l => l.StartsWith("HostUrl=") || l.StartsWith("ReferrerUrl=")).OrderByDescending(l => l.StartsWith("ReferrerUrl=")).Select(l => l[(l.IndexOf('=') + 1)..]).FirstOrDefault() ?? ""; } catch (IOException) { }
-            store.Download(path, url, f.CreationTimeUtc, f.Length);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-    }
+    public DownloadList Saved { get; } = WindowsPc.DownloadList(store);
     object Downloads()
     {
         var dir = new DirectoryInfo(WindowsPc.Downloads);
-        if (dir.Exists) foreach (var f in dir.GetFiles().Where(f => f.Name != "desktop.ini")) Note(f.FullName);
-        return store.Downloads().Select(d => new { file = Path.GetFileName(d.Path), site = Uri.TryCreate(d.Url, UriKind.Absolute, out var u) ? u.Host : "", d.At, d.Bytes, there = File.Exists(d.Path), d.Path });
+        if (dir.Exists) foreach (var f in dir.GetFiles().Where(f => f.Name != "desktop.ini" && !Rules.HalfDownloaded(f.Name)).OrderBy(f => f.CreationTimeUtc)) Saved.Arrived(f.FullName);
+        return Saved.All().Select(d => new { file = Path.GetFileName(d.Places.FirstOrDefault() ?? d.Path), site = Uri.TryCreate(d.Url, UriKind.Absolute, out var u) ? u.Host : "", d.At, d.Bytes, d.Places, d.Away, moved = d.Places.Count > 0 && !WinPath.Same(d.Places[0], d.Path) });
     }
 
     object Traffic() => store.Traffic(DateTime.Now).GroupBy(t => store.OwnerOfExe(t.Exe)?.Name ?? (WinPath.IsUnder(t.Exe, @"C:\Windows") ? "Windows" : WinPath.Name(t.Exe)))

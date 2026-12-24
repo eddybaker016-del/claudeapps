@@ -16,6 +16,9 @@ switch (words.FirstOrDefault())
         {
             var w = new Watcher(store, () => installers, () => installers);
             w.Notice += m => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {m}");
+            var saved = WindowsPc.DownloadList(store);
+            w.Downloaded += saved.Arrived;
+            w.Placed += saved.Placed;
             w.State += p => { if (p != null) Console.WriteLine($"{DateTime.Now:HH:mm:ss} NOT WATCHING: {p}"); };
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
             w.Run(stop.Token);
@@ -32,6 +35,9 @@ switch (words.FirstOrDefault())
         return 0;
     case "history":
         foreach (var h in store.History()) Console.WriteLine($"{h.At.ToLocalTime():g}  {h.Program}: {h.What}");
+        return 0;
+    case "downloads":
+        foreach (var d in WindowsPc.DownloadList(store).All()) Console.WriteLine($"{WinPath.Name(d.Path)}: {string.Join(" | ", d.Places)}  [{d.Url}]");
         return 0;
     case "uninstall":
     {
@@ -57,7 +63,7 @@ switch (words.FirstOrDefault())
         Console.WriteLine("Restored");
         return bad.Count == 0 ? 0 : 2;
     default:
-        Console.WriteLine("footprint-cli watch | list | show <program> | find <text> | history | uninstall <program> [--yes] [--leftovers-only] | backups | restore <backup>");
+        Console.WriteLine("footprint-cli watch | list | show <program> | find <text> | history | downloads | uninstall <program> [--yes] [--leftovers-only] | backups | restore <backup>");
         return 1;
 }
 

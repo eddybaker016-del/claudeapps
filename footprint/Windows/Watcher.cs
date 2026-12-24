@@ -24,6 +24,7 @@ public sealed class Watcher(Store store, Func<string> installers, Func<string?> 
     public static bool Verbose { get; set; }
     public event Action<string>? Notice;
     public event Action<string>? Downloaded;
+    public event Action<string>? Placed;
     /// Null while watching, otherwise why not.
     public event Action<string?>? State;
 
@@ -59,6 +60,7 @@ public sealed class Watcher(Store store, Func<string> installers, Func<string?> 
         var engine = new Engine(store, pc) { Installers = installers };
         engine.Notice += m => Notice?.Invoke(m);
         engine.Downloaded += f => Downloaded?.Invoke(f);
+        engine.Placed += f => Placed?.Invoke(f);
         pc.Rebase();
         using var session = new TraceEventSession("Footprint-Files") { BufferSizeMB = 128, StopOnDispose = true };
         session.Source.Dynamic.All += e => { try { Handle(e); } catch (Exception x) { if (Verbose) Console.WriteLine("  unreadable event: " + x.Message); } };

@@ -110,7 +110,8 @@ sealed class MainWindow : Form
     {
         var w = new Watcher(store, () => api.Folder, api.KeepIn);
         w.Notice += m => OnWindow(() => Notice(m));
-        w.Downloaded += api.Note;
+        w.Downloaded += api.Saved.Arrived;
+        w.Placed += api.Saved.Placed;
         w.State += p => OnWindow(() => Watching(p));
         w.Run(stop.Token);
     }
