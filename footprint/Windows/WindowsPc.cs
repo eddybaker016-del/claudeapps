@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Management;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Footprint.Core;
@@ -163,11 +165,30 @@ public sealed partial class WindowsPc(Store store, Func<string?> installers) : I
 
     [GeneratedRegex("\"([^\"]+\\.msi)\"|(\\S+\\.msi)", RegexOptions.IgnoreCase)]
     private static partial Regex MsiInCommand();
-    static string? MsiFile(int pid)
+    readonly ConcurrentDictionary<int, string> commands = [];
+
+    /// Called the moment msiexec starts. A small install can be over before anyone asks again, and then nobody knows which file it was.
+    public void RememberCommand(int pid) { if (CommandLine(pid) is { } c) commands[pid] = c; else commands.TryRemove(pid, out _); }
+
+    string? MsiFile(int pid)
     {
-        using var q = new ManagementObjectSearcher($"SELECT CommandLine FROM Win32_Process WHERE ProcessId={pid}");
-        foreach (var o in q.Get())
-            if (o["CommandLine"] is string c && MsiInCommand().Match(c) is { Success: true } m && m.Value.Trim('"') is var f) return Path.IsPathFullyQualified(f) ? f : null;
-        return null;
+        if (!commands.TryRemove(pid, out var c)) c = CommandLine(pid);
+        return c != null && MsiInCommand().Match(c) is { Success: true } m && m.Value.Trim('"') is var f && Path.IsPathFullyQualified(f) ? f : null;
+    }
+
+    [StructLayout(LayoutKind.Sequential)] struct NativeText { public ushort Bytes, Room; public nint At; }
+    [DllImport("kernel32.dll")] static extern nint OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(nint h);
+    [DllImport("ntdll.dll")] static extern int NtQueryInformationProcess(nint process, int what, nint buffer, int size, out int needed);
+
+    /// Straight from Windows in well under a millisecond. The usual way (WMI) can take seconds.
+    static string? CommandLine(int pid)
+    {
+        var h = OpenProcess(0x1000, false, pid); // may only ask about it
+        if (h == 0) return null;
+        var size = 70_000; // a command line is at most 65,534 bytes
+        var b = Marshal.AllocHGlobal(size);
+        try { return NtQueryInformationProcess(h, 60, b, size, out _) == 0 && Marshal.PtrToStructure<NativeText>(b) is { At: not 0 } t ? Marshal.PtrToStringUni(t.At, t.Bytes / 2) : null; }
+        finally { Marshal.FreeHGlobal(b); CloseHandle(h); }
     }
 }
