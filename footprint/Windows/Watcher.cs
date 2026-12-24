@@ -19,6 +19,7 @@ public sealed class Watcher(Store store, Func<string> installers, Func<string?> 
     List<(string Device, string Drive)> drives = Drives();
     DateTime drivesRead;
     BlockingCollection<Action<Engine>> queue = [];
+    WindowsPc? pc;
     int count; // events handled, for the log
 
     public static bool Verbose { get; set; }
@@ -56,7 +57,7 @@ public sealed class Watcher(Store store, Func<string> installers, Func<string?> 
     void Watch(CancellationToken stop)
     {
         queue = [];
-        var pc = new WindowsPc(store, keepIn);
+        var pc = this.pc = new WindowsPc(store, keepIn);
         var engine = new Engine(store, pc) { Installers = installers };
         engine.Notice += m => Notice?.Invoke(m);
         engine.Downloaded += f => Downloaded?.Invoke(f);
@@ -116,6 +117,7 @@ public sealed class Watcher(Store store, Func<string> installers, Func<string?> 
                 int child = Convert.ToInt32(e.PayloadByName("ProcessID")), parent = Convert.ToInt32(e.PayloadByName("ParentProcessID"));
                 var exe = Dos(e.PayloadByName("ImageName") as string) ?? Dos(DevicePath(e.EventData())) ?? Ask(child);
                 if (Verbose) Console.WriteLine($"  start {child} <- {parent} {exe ?? $"no path: v{e.Version} {string.Join(',', e.PayloadNames)}"}");
+                if (exe != null && Rules.IsMsi(exe)) pc?.RememberCommand(child);
                 if (exe != null) queue.Add(x => x.Started(child, parent, exe, t));
             }
             else if (id == Stopped) { var gone = Convert.ToInt32(e.PayloadByName("ProcessID")); queue.Add(x => x.Stopped(gone, t)); }
