@@ -39,14 +39,14 @@ main{padding:40px clamp(18px,4.5vw,60px) 80px;max-width:1080px;width:100%}
 .row{display:flex;gap:16px;align-items:center;padding:12px 0;width:100%;background:none;border:0;text-align:left}
 button.row{padding:14px 10px;margin:0 -10px;width:calc(100% + 20px);border-radius:5px}button.row:hover{background:var(--drift)}
 .row .btn+.btn{margin-left:-6px}
-.kid{margin:0 0 8px 6px;padding-left:18px;border-left:3px solid var(--line)}
+.kid{margin:0 0 18px 6px;padding-left:18px;border-left:3px solid var(--line)}
 .path{display:flex;flex-direction:column;overflow-wrap:anywhere;line-height:1.35}.path b{font-weight:600}.path span{color:var(--mut);font-size:14px}
 .tag{display:inline-block;font:600 13px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;border-radius:4px;padding:1px 8px;background:var(--drift);color:var(--mut);flex:none;max-width:210px}
 .tag.hot{background:var(--berrybg);color:#fff}
 .note{background:var(--drift);border-radius:5px;padding:16px 18px;margin:16px 0}.note p{margin:4px 0 12px}.note p:last-child{margin-bottom:0}.note.hot{background:var(--berrytint)}.note .row{padding-top:0}
 
 /* The five marks for who made a thing. */
-.Setup{--c:var(--print)}.Program{--c:repeating-linear-gradient(115deg,var(--print) 0 3px,transparent 3px 7px)}.You{--c:var(--lamp)}.Other{--c:color-mix(in srgb,var(--mut) 55%,transparent)}.Unsure{--c:radial-gradient(circle,var(--mut) 1.3px,transparent 1.7px) 0 0/6px 6px}
+.Setup,.Self{--c:var(--print)}.Program{--c:repeating-linear-gradient(115deg,var(--print) 0 3px,transparent 3px 7px)}.You{--c:var(--lamp)}.Other{--c:color-mix(in srgb,var(--mut) 55%,transparent)}.Unsure{--c:radial-gradient(circle,var(--mut) 1.3px,transparent 1.7px) 0 0/6px 6px}
 .mk{display:inline-block;width:14px;height:10px;border-radius:2px;margin-right:7px;background:var(--c);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--mut) 45%,transparent)}.mk.lock{--c:var(--ink);flex:none;width:22px;height:22px;margin:0 1px;border-radius:4px}
 .trace{display:flex;gap:2px;width:min(100%,430px);height:9px;margin-top:4px}.trace i{background:var(--c);border-radius:2px;min-width:5px}
 .legend{display:flex;flex-wrap:wrap;gap:4px 20px;margin-top:16px;color:var(--mut);font-size:14px;max-width:none}

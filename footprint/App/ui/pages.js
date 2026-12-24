@@ -5,9 +5,9 @@ const oldTag = p => p.old ? '<span class="tag">Old records</span>' : !p.complete
 const row = p => `<li><button class="row" data-a="open" data-v="${p.id}"><span class="grow"><h3>${esc(p.name)} ${oldTag(p)}</h3>${trace(origins(p))}</span><span class="r"><b>${size(tot(p)) || 'No files'}</b><span>${day(p.at)}</span></span></button></li>`;
 const legend = () => `<p class="legend">${Object.entries(FROM).map(([k, [t]]) => `<span>${mark(k)}${t}</span>`).join('')}</p>`;
 const nested = l => list(l.map(c => `<li><div class="row"><span class="grow"><h3>${esc(c.name)}</h3><span class="mut">${c.kind}, ${size(tot(c)) || 'empty'}, added by ${c.addedBy === 'You' ? 'you' : esc(c.addedBy)}</span></span>${B('open', 'Details', 'alt', c.id)}${c.old ? '' : B('un', 'Remove', 'alt', c.id)}</div>${kids(c.id).length ? nested(kids(c.id)) : ''}</li>`), 'kid');
-/// Games, mods and addons in this program, under a heading that says who put them there.
-const added = p => [['Added by other programs', c => c.addedBy !== 'You' && c.addedBy !== p.name], [`Added by ${esc(p.name)}`, c => c.addedBy === p.name], ['Added by you', c => c.addedBy === 'You']]
-  .map(([t, f]) => [t, kids(p.id).filter(f)]).filter(([, l]) => l.length).map(([t, l]) => `<h2>${t}</h2>${nested(l)}`).join('');
+/// Games, mods and addons inside a program are part of what it left. This says which box they go in.
+const boxOf = (c, p) => c.addedBy === 'You' ? 'You' : c.addedBy === p.name ? 'Self' : 'Other';
+const boxes = p => Object.entries({ Setup: FROM.Setup[0], Self: `Added by ${esc(p.name)}`, You: FROM.You[0], Other: FROM.Other[0], Program: FROM.Program[0], Unsure: FROM.Unsure[0] });
 const item = x => `<li class="row"><span class="grow">${pathLink(x.path)}<span class="mut">${mark(x.origin)}${x.origin === 'You' ? 'Added by you' : x.origin === 'Unsure' ? 'Not sure who made it' : 'By ' + esc(x.by)}, ${when(x.at)}</span></span>${x.keep ? `<span class="tag lock" title="Footprint never deletes this">${esc(x.keep)}</span>` : ''}</li>`;
 
 const V = {
@@ -30,8 +30,7 @@ const V = {
       + head(esc(p.name), `${size(tot(p)) || 'No files left'}, installed ${day(p.at)}${p.addedBy === 'You' ? '' : `, added by ${esc(p.addedBy)}`}${p.used ? `, last opened ${day(p.used)}` : ''}`)
       + (p.old ? box('Recorded by the old Footprint', 'It could mix programs up, so this list is only for looking. Remove the program in Windows Settings. Install it again and the new Footprint records it properly.') : !p.complete ? box('This list may have gaps', 'Part of it was already installed, or Footprint was not watching the whole time.') : '')
       + `<div class="bar">${p.old ? B('forget', 'Take it off the list', 'alt', p.id) : B('un', 'Uninstall completely', 'del', p.id)}${p.folder ? B('show', 'Open its folder', 'alt', p.folder + '\\') : ''}</div>`
-      + added(p)
-      + `<h2>Everything it left</h2><div class="prints">${Object.keys(FROM).filter(k => n(x => x.origin === k)).map(k => `<button data-a="from" data-v="${k}" aria-pressed="${S.from === k}" class="${k}" style="flex:${Math.max(n(x => x.origin === k) / (l.length || 1), .12)}"><b>${num(n(x => x.origin === k))}</b><span>${FROM[k][0]}</span></button>`).join('')}</div>`
+      + `<h2>Everything it left</h2><div class="prints">${boxes(p).map(([k, t]) => [k, t, n(x => x.origin === k) + kids(p.id).filter(c => boxOf(c, p) === k).length]).filter(([, , c]) => c).map(([k, t, c]) => `<button data-a="from" data-v="${k}" aria-pressed="${S.from === k}" class="${k}" style="flex:${Math.max(c / (l.length || 1), .12)}"><b>${num(c)}</b><span>${t}</span></button>`).join('')}</div>`
       + `<div class="bar"><input type="search" id="f" placeholder="Filter by name" aria-label="Filter by name" value="${esc(S.f)}"><select id="kind" aria-label="Kind">${[['all', 'Every kind'], ...Object.entries(KIND)].filter(([k]) => k === 'all' || n(x => x.kind === k)).map(([k, t]) => `<option value="${k}"${S.kind === k ? ' selected' : ''}>${t}${k === 'all' ? '' : ` (${num(n(x => x.kind === k))})`}</option>`).join('')}</select></div><div id="items">${S.data ? itemList() : '<p class="mut">Loading…</p>'}</div>`;
   } },
   search: { draw: () => head('Find a file', 'Type part of a file, DLL or registry name to see which program left it.') + `<input type="search" id="q" aria-label="File, DLL or registry name" value="${esc(S.q)}"><div id="res"></div>`, after() { $('q').focus(); if (S.q) find().catch(fail); } },
@@ -62,8 +61,9 @@ const V = {
 };
 
 function itemList() {
-  const q = S.f.toLowerCase(), l = (S.data ?? []).filter(x => (S.kind === 'all' || x.kind === S.kind) && (S.from === 'all' || x.origin === S.from) && x.path.toLowerCase().includes(q));
-  return l.length ? list(l.slice(0, S.max).map(item)) + (l.length > S.max ? `<p>${B('max', `Show more (${num(l.length - S.max)} left)`, 'alt')}</p>` : '') : '<p class="mut">Nothing matches.</p>';
+  const q = S.f.toLowerCase(), p = get(S.id), inside = S.kind !== 'all' ? [] : kids(S.id).filter(c => (S.from === 'all' || boxOf(c, p) === S.from) && c.name.toLowerCase().includes(q));
+  const l = (S.data ?? []).filter(x => (S.kind === 'all' || x.kind === S.kind) && (S.from === 'all' || x.origin === S.from) && x.path.toLowerCase().includes(q));
+  return (inside.length ? nested(inside) : '') + (l.length ? list(l.slice(0, S.max).map(item)) + (l.length > S.max ? `<p>${B('max', `Show more (${num(l.length - S.max)} left)`, 'alt')}</p>` : '') : inside.length ? '' : '<p class="mut">Nothing matches.</p>');
 }
 let asked = 0;
 async function find() {

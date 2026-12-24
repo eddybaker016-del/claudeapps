@@ -23,7 +23,7 @@ const NAV = [['', [['home', 'This PC'], ['programs', 'Programs'], ['search', 'Fi
   ['Look back', [['compare', 'Before and after'], ['downloads', 'Downloads'], ['installers', 'Saved installers'], ['space', 'Disk space']]]];
 const KIND = { File: 'Files', Dll: 'DLLs', Registry: 'Registry', Service: 'Services', Startup: 'Startup', Task: 'Scheduled tasks' };
 // How Footprint knows who a thing belongs to. The same five marks are used on every page.
-const FROM = { Setup: ['Its setup made it', 'made by the setup'], Program: ['Made while using it', 'made later'], You: ['Added by you', 'added by you'], Other: ['Made by another program', 'from another program'], Unsure: ['Not sure', 'not sure'] };
+const FROM = { Setup: ['Its setup made it', 'made by the setup'], Program: ['Made while using it', 'made later'], You: ['Added by you', 'added by you'], Other: ['Added by other programs', 'added by other programs'], Unsure: ['Not sure', 'not sure'] };
 
 const size = b => b >= 1 << 30 ? (b / (1 << 30)).toFixed(1) + ' GB' : b >= 1 << 20 ? Math.round(b / (1 << 20)) + ' MB' : b >= 1024 ? Math.round(b / 1024) + ' KB' : b > 0 ? b + ' bytes' : '';
 const num = n => n.toLocaleString('en-US'), many = (n, w) => `${num(n)} ${w}${n === 1 ? '' : 's'}`;
