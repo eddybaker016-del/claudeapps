@@ -12,20 +12,15 @@ public sealed class WindowsItems : ISystemItems
     const string Services = @"SYSTEM\CurrentControlSet\Services\";
     sealed record Value(RegistryValueKind Kind, string Text);
 
-    static (RegistryKey Root, string Sub) Split(string path)
-    {
-        var i = path.IndexOf('\\');
-        return (path[..i] switch { "HKLM" => Registry.LocalMachine, "HKU" => Registry.Users, _ => throw new InvalidOperationException("Unknown registry root") }, path[(i + 1)..]);
-    }
     static string TaskFile(string name) => Path.Combine(Environment.SystemDirectory, "Tasks") + name;
 
     public bool Exists(Item x)
     {
         if (x.Kind == ItemKind.Task) return File.Exists(TaskFile(x.Path));
-        if (x.Kind == ItemKind.Service) { using var s = Registry.LocalMachine.OpenSubKey(Services + x.Path); return s != null; }
-        var (root, sub) = Split(x.Path);
-        if (x.Kind == ItemKind.Startup) { using var r = root.OpenSubKey(WinPath.Parent(sub)!); return r?.GetValue(WinPath.Name(sub)) != null; }
-        using var k = root.OpenSubKey(sub);
+        if (x.Kind == ItemKind.Service) { using var s = Reg.Open(Registry.LocalMachine, Services + x.Path); return s != null; }
+        var (root, sub) = Reg.Split(x.Path);
+        if (x.Kind == ItemKind.Startup) { using var r = Reg.Open(root, WinPath.Parent(sub)!); return r?.GetValue(WinPath.Name(sub)) != null; }
+        using var k = Reg.Open(root, sub);
         return k != null;
     }
 
@@ -34,7 +29,7 @@ public sealed class WindowsItems : ISystemItems
         if (x.Kind == ItemKind.Task) return File.ReadAllText(TaskFile(x.Path));
         if (x.Kind == ItemKind.Startup)
         {
-            var (root, sub) = Split(x.Path);
+            var (root, sub) = Reg.Split(x.Path);
             using var r = root.OpenSubKey(WinPath.Parent(sub)!) ?? throw new InvalidOperationException("Startup entry is gone");
             var n = WinPath.Name(sub);
             return JsonSerializer.Serialize(new Value(r.GetValueKind(n), r.GetValue(n, "", RegistryValueOptions.DoNotExpandEnvironmentNames)!.ToString()!));
@@ -54,7 +49,7 @@ public sealed class WindowsItems : ISystemItems
             Run("sc.exe", "delete", x.Path);
             return;
         }
-        var (root, sub) = Split(x.Path);
+        var (root, sub) = Reg.Split(x.Path);
         if (x.Kind == ItemKind.Startup) { using var r = root.OpenSubKey(WinPath.Parent(sub)!, true); r?.DeleteValue(WinPath.Name(sub), false); return; }
         if (!Rules.SafeRegistry(x.Path)) throw new InvalidOperationException("Belongs to Windows");
         root.DeleteSubKeyTree(sub, false);
@@ -64,7 +59,7 @@ public sealed class WindowsItems : ISystemItems
     {
         if (x.Kind == ItemKind.Startup)
         {
-            var (root, sub) = Split(x.Path);
+            var (root, sub) = Reg.Split(x.Path);
             var v = JsonSerializer.Deserialize<Value>(saved)!;
             using var r = root.CreateSubKey(WinPath.Parent(sub)!);
             r.SetValue(WinPath.Name(sub), v.Text, v.Kind);

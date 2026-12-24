@@ -23,12 +23,12 @@ Start-Process $npp.FullName '/S' -Wait
 Check 'setup exe noticed' (Until 90 { (Log) -match 'Installed: Notepad\+\+' })
 $show = & $Exe show 'Notepad++'
 "$($show.Count) things from Notepad++"; $show | Select-Object -First 15
-Check 'its exe'       ($show -match 'File +C:\\Program Files\\Notepad\+\+\\notepad\+\+\.exe')
+Check 'its exe'       ($show -match 'File +Setup +C:\\Program Files\\Notepad\+\+\\notepad\+\+\.exe')
 Check 'its DLLs'      ($show -match '^Dll .*\.dll')
 Check 'its registry'  ($show -match '^Registry .*\\Uninstall\\Notepad\+\+')
 $real = (Get-ChildItem 'C:\Program Files\Notepad++' -Recurse -File).Count
-$seen = ($show -match 'C:\\Program Files\\Notepad\+\+\\').Count
-Check "every file seen ($seen of $real)" ($seen -eq $real)
+$seen = ($show -match '^\S+ +Setup +C:\\Program Files\\Notepad\+\+\\').Count
+Check "every file seen and proven ($seen of $real)" ($seen -eq $real)
 Check 'setup kept'    (Test-Path "C:\Installers\$($npp.Name)")
 
 Start-Process msiexec.exe "/i `"$($msi.FullName)`" /qn ALLUSERS=1" -Wait
@@ -38,6 +38,7 @@ Check 'msi kept'    (Test-Path "C:\Installers\$($msi.Name)")
 
 'mine' | Set-Content 'C:\Program Files\Notepad++\mine.txt'
 Check 'file added by hand' (Until 30 { (& $Exe find mine.txt) -match 'Notepad\+\+.*mine\.txt.*\[You' })
+
 
 & $Exe uninstall 'Notepad++' --silent --yes
 Check 'own uninstaller ran' (-not (Test-Path 'C:\Program Files\Notepad++\notepad++.exe'))
@@ -56,12 +57,16 @@ Set-ItemProperty HKLM:\Software\DemoApp\Deep Answer 42
 sc.exe create DemoSvc binPath= 'C:\Program Files\DemoApp\demo.exe' start= demand
 reg.exe add HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v DemoApp /d 'C:\Program Files\DemoApp\demo.exe' /f
 schtasks.exe /Create /TN DemoTask /TR 'C:\Program Files\DemoApp\demo.exe' /SC DAILY /F
+Set-Content 'C:\Program Files\DemoData\yours.txt' new
 '@ | Set-Content "$dl\demo.ps1"
+# A file that was there first, which the setup writes over.
+New-Item -ItemType Directory 'C:\Program Files\DemoData' | Out-Null; 'old' | Set-Content 'C:\Program Files\DemoData\yours.txt'; Start-Sleep 5
 Start-Process $setup "-NoProfile -ExecutionPolicy Bypass -File `"$dl\demo.ps1`"" -Wait
 Check 'demo noticed' (Until 60 { (Test-Path 'C:\Program Files\DemoApp') -and ((& $Exe find DemoApp) -match 'demo\.dll') })
 $name = ((& $Exe find 'sub\demo.dll') -split ': ')[0]
 $show = & $Exe show $name; $show
-foreach ($k in 'File', 'Dll', 'Registry', 'Service', 'Startup', 'Task') { Check "found $k" ($show -match "^$k ") }
+foreach ($k in 'File', 'Dll', 'Registry', 'Service', 'Startup', 'Task') { Check "found $k" ($show -match "^$k +Setup ") }
+Check 'file from before is not its own' (-not ($show -match 'Setup +C:\\Program Files\\DemoData'))
 function There() { @((Test-Path 'C:\Program Files\DemoApp\sub\demo.dll'), (Test-Path HKLM:\Software\DemoApp\Deep), (Test-Path HKLM:\SYSTEM\CurrentControlSet\Services\DemoSvc),
     [bool](Get-ItemProperty HKCU:\Software\Microsoft\Windows\CurrentVersion\Run -ErrorAction SilentlyContinue).DemoApp, (Test-Path C:\Windows\System32\Tasks\DemoTask)) }
 Check 'all there before' ((There) -notcontains $false)
@@ -73,6 +78,38 @@ $backup = Split-Path (($out -match 'Backup: ') -replace '.*Backup: ', '')[0] -Le
 & $Exe restore $backup
 Check 'all put back'     ((There) -notcontains $false)
 Check 'value put back'   ((Get-ItemProperty HKLM:\Software\DemoApp\Deep).Answer -eq 42)
+
+# Two setups of one company, running at the same moment, each with its own key and entry.
+function Pair($n) { @"
+Start-Sleep 2
+New-Item -ItemType Directory 'C:\Program Files\Vendo\$n' -Force | Out-Null
+Copy-Item C:\Windows\System32\where.exe 'C:\Program Files\Vendo\$n\$n.exe'
+New-Item 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Vendo$n' -Force | Out-Null
+Set-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Vendo$n' DisplayName 'Vendo $n'
+Set-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Vendo$n' UninstallString '"C:\Program Files\Vendo\$n\unins000.exe"'
+New-Item HKLM:\Software\$n -Force | Out-Null
+Start-Sleep 3
+"@ | Set-Content "$dl\$n.ps1"; Copy-Item $setup "$dl\$n-setup.exe" -Force; Start-Process "$dl\$n-setup.exe" "-NoProfile -ExecutionPolicy Bypass -File `"$dl\$n.ps1`"" -PassThru }
+$a = Pair 'Photon'; $b = Pair 'Videon'; $a, $b | Wait-Process
+Check 'two at once noticed' (Until 90 { ((Log) -match 'Installed: Vendo Photon') -and ((Log) -match 'Installed: Vendo Videon') })
+$pa = & $Exe show 'Vendo Photon'; $pa
+Check 'first has its own things'  (($pa -match 'Photon\.exe') -and ($pa -match 'Setup +HKLM\\Software\\Photon'))
+Check 'and none of the other'     (-not ($pa -match 'Videon'))
+& $Exe uninstall 'Vendo Photon' --leftovers-only --yes
+Check 'only the first is gone'    ((-not (Test-Path 'C:\Program Files\Vendo\Photon')) -and (Test-Path 'C:\Program Files\Vendo\Videon\Videon.exe'))
+
+# A program saves a document on its own and a setting where settings belong.
+Copy-Item "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" 'C:\Program Files\Vendo\Videon\editor.exe'
+New-Item -ItemType Directory C:\Family, "$env:APPDATA\Videon" -Force | Out-Null
+Start-Process 'C:\Program Files\Vendo\Videon\editor.exe' "-NoProfile -Command `"Set-Content C:\Family\letter.docx hi; Set-Content '$env:APPDATA\Videon\set.ini' hi`"" -Wait
+Check 'setting recorded'      (Until 30 { (& $Exe find set.ini) -match 'Vendo Videon.*\[Program' })
+# The setting was written after the document, so the document was seen too.
+Check 'document left alone'   ((Test-Path C:\Family\letter.docx) -and ((Log) -match '30 \d+ C:\\Family\\letter\.docx') -and -not ((& $Exe find letter.docx) -match 'letter'))
+
+# A folder moved in by hand, the way people add addons.
+New-Item -ItemType Directory "$dl\Bars" -Force | Out-Null; 'x' | Set-Content "$dl\Bars\Bars.lua"
+Move-Item "$dl\Bars" 'C:\Program Files\Vendo\Videon\Bars'
+Check 'moved folder seen'     (Until 30 { (& $Exe find Bars.lua) -match 'Vendo Videon.*\[You' })
 
 Check 'still running' (-not $w.HasExited)
 Stop-Process $w -Force -ErrorAction SilentlyContinue

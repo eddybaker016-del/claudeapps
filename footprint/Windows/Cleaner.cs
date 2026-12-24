@@ -1,16 +1,17 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Footprint.Core;
 using Microsoft.Data.Sqlite;
 using Microsoft.Win32;
 
 namespace Footprint.Windows;
 
-public sealed record CleanSpot(string Id, string Name, string Note, bool On, long Bytes);
+public sealed record CleanSpot(string Id, string Name, string Note, bool On, bool Ask, long Bytes, long Count);
 
 /// Temp files, the Recycle Bin and history. Cleaning is final, so only things that rebuild themselves are ticked by default.
 public static class Cleaner
 {
-    sealed record Spot(string Id, string Name, string Note, bool On, Func<long> Size, Func<string?> Clean);
+    sealed record Spot(string Id, string Name, string Note, bool On, Func<long> Size, Func<string?> Clean, bool Ask = false, Func<long>? Count = null);
 
     static readonly string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), roaming = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
     static readonly System.IO.EnumerationOptions deep = new() { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
@@ -19,16 +20,17 @@ public static class Cleaner
     static IEnumerable<Spot> Spots()
     {
         var day = TimeSpan.FromDays(1);
-        string[] temp = [Path.GetTempPath(), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp")];
+        // Someone may have pointed TEMP at a folder with real work in it.
+        string[] temp = [.. new[] { Path.GetTempPath() }.Where(t => WinPath.Has(t, @"\Temp\")), Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Temp")];
         yield return new("temp", "Temporary files", "Windows and program temp folders, older than a day", true, () => temp.Sum(t => Size(Files(t, day))), () => Wipe(temp, day));
-        yield return new("bin", "Recycle Bin", "Files you deleted", true, BinSize, () => { SHEmptyRecycleBin(0, null, 7); return null; });
+        yield return new("bin", "Recycle Bin", "Files you deleted, in case you want one back", false, BinSize, () => { SHEmptyRecycleBin(0, null, 7); return null; }, Ask: true);
         if (Directory.Exists(Path.Combine(roaming, "discord")))
         {
             string[] d = [Path.Combine(roaming, @"discord\Cache"), Path.Combine(roaming, @"discord\Code Cache"), Path.Combine(roaming, @"discord\GPUCache")];
             yield return new("discord", "Discord cache", "Pictures and videos already seen", true, () => d.Sum(x => Size(Files(x))), () => Closed("Discord") ?? Wipe(d));
         }
         var vlc = Path.Combine(roaming, @"vlc\vlc-qt-interface.ini");
-        if (File.Exists(vlc)) yield return new("vlc", "VLC history", "Recently played list and where you stopped", false, () => VlcRecents(File.ReadAllLines(vlc)).Count(l => l.Drop), () => Closed("vlc") ?? CleanVlc(vlc));
+        if (File.Exists(vlc)) yield return new("vlc", "VLC history", "Recently played list and where you stopped", false, () => 0, () => Closed("vlc") ?? CleanVlc(vlc), Count: () => VlcTitles(File.ReadAllLines(vlc)));
         foreach (var (id, name, exe, dir) in new[] { ("chrome", "Chrome", "chrome", @"Google\Chrome\User Data"), ("edge", "Edge", "msedge", @"Microsoft\Edge\User Data"), ("brave", "Brave", "brave", @"BraveSoftware\Brave-Browser\User Data") })
         {
             var root = Path.Combine(local, dir);
@@ -53,7 +55,7 @@ public static class Cleaner
         });
     }
 
-    public static List<CleanSpot> Scan() => [.. Spots().Select(s => new CleanSpot(s.Id, s.Name, s.Note, s.On, Try(s.Size)))];
+    public static List<CleanSpot> Scan() => [.. Spots().Select(s => new CleanSpot(s.Id, s.Name, s.Note, s.On, s.Ask, Try(s.Size), s.Count == null ? 0 : Try(s.Count)))];
 
     /// Cleans the chosen spots. Returns the bytes freed and a line for each one that could not be cleaned.
     public static (long Freed, List<string> Problems) Clean(IEnumerable<string> ids)
@@ -80,7 +82,8 @@ public static class Cleaner
 
     static IEnumerable<string> Files(string dir, TimeSpan? older = null) =>
         !Directory.Exists(dir) ? [] : Directory.EnumerateFiles(dir, "*", deep).Where(f => older == null || DateTime.UtcNow - Written(f) > older);
-    static DateTime Written(string f) { try { return File.GetLastWriteTimeUtc(f); } catch (IOException) { return DateTime.UtcNow; } catch (UnauthorizedAccessException) { return DateTime.UtcNow; } }
+    // A setup may unpack files that carry an old date, so the day it arrived counts too.
+    static DateTime Written(string f) { try { return new[] { File.GetLastWriteTimeUtc(f), File.GetCreationTimeUtc(f) }.Max(); } catch (IOException) { return DateTime.UtcNow; } catch (UnauthorizedAccessException) { return DateTime.UtcNow; } }
     static long Size(IEnumerable<string> files) => files.Sum(f => { try { var i = new FileInfo(f); return i.Exists ? i.Length : 0; } catch (IOException) { return 0; } catch (UnauthorizedAccessException) { return 0; } });
 
     static string? Delete(IEnumerable<string> files)
@@ -109,6 +112,7 @@ public static class Cleaner
             yield return (l, inside && (l.StartsWith("list=") || l.StartsWith("times=")) && !l.EndsWith("@Invalid()"));
         }
     }
+    static long VlcTitles(IEnumerable<string> lines) => VlcRecents(lines).Where(l => l.Drop && l.Line.StartsWith("list=")).Sum(l => l.Line.Split(',').Length);
     static string? CleanVlc(string f)
     {
         File.WriteAllLines(f, VlcRecents(File.ReadAllLines(f)).Where(l => !l.Drop).Select(l => l.Line).ToList());
