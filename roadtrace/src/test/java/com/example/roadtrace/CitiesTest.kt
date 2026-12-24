@@ -111,6 +111,19 @@ class CitiesTest {
         assertTrue(c.contains(0.015, 0.0))
     }
 
+    @Test fun readsPlacesFoundByName() {
+        fun place(id: Int, name: String, shape: String) = "{\"osm_id\":$id,\"name\":\"$name\",\"addresstype\":\"town\",\"lat\":\"0.015\",\"lon\":\"0.01\"," +
+            "\"boundingbox\":[\"0.01\",\"0.02\",\"-0.05\",\"0.05\"],\"address\":{\"state\":\"Ocean\",\"country\":\"Sea\"},\"geojson\":$shape}"
+        val square = "{\"type\":\"Polygon\",\"coordinates\":[[[-0.05,0.01],[0.05,0.01],[0.05,0.02],[-0.05,0.02],[-0.05,0.01]]]}"
+        val point = "{\"type\":\"Point\",\"coordinates\":[0.01,0.015]}"
+        val r = CityBorders.readSearch(org.json.JSONArray("[${place(7, "Town of Paris", square)},${place(8, "Oka", point)}]"))
+        assertEquals(listOf("Paris", "Oka"), r.map { it.city.name })
+        assertEquals("Ocean, Sea", r[0].where)
+        assertTrue(r[0].city.contains(0.015, 0.0))
+        assertFalse(r[0].city.contains(0.025, 0.0))
+        assertTrue("only a name, no border", r[1].city.border.isEmpty())
+    }
+
     @Test fun aBorderWithAMissingPieceIsRefused() {
         val stub = CityStub(7, "Laval", 8, Box(0.01, -0.05, 0.02, 0.05), null)
         assertTrue(CityBorders.readBorders(answer(way(0.01, -0.05, 0.01, 0.05, 0.02, 0.05)), listOf(stub)).isEmpty())

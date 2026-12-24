@@ -216,6 +216,30 @@ object Cities {
         return here().let { l -> l.firstOrNull { it.name == name } ?: l.minByOrNull { it.box.area } }
     }
 
+    /**
+     * Cities and towns anywhere with this name, visited or not, from OpenStreetMap's own search.
+     * Only asked when Eddy presses search: that free service doesn't allow asking on every letter.
+     * Places within a few hundred km of [near] come first.
+     */
+    fun lookUp(name: String, near: GeoPoint): List<FoundCity> {
+        // Rounded to whole degrees: enough to prefer nearby places without saying where the phone is.
+        val la = Math.round(near.latitude)
+        val lo = Math.round(near.longitude)
+        val url = "https://nominatim.openstreetmap.org/search?format=jsonv2&featureType=city&addressdetails=1&limit=8" +
+            "&polygon_geojson=1&polygon_threshold=0.0005&viewbox=${lo - 5},${la + 3},${lo + 5},${la - 3}" +
+            "&q=" + java.net.URLEncoder.encode(name, "UTF-8")
+        val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+        try {
+            conn.connectTimeout = 15000
+            conn.readTimeout = 30000
+            conn.setRequestProperty("User-Agent", "RoadTrace-Android")
+            if (conn.responseCode != 200) throw IOException("error ${conn.responseCode}")
+            return CityBorders.readSearch(JSONArray(conn.inputStream.bufferedReader().use { it.readText() }))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     // ---- Working out the visits
 
     private fun flat(path: List<Piece>): List<DoubleArray> = path.flatMap { it.geo }

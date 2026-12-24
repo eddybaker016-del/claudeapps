@@ -440,10 +440,12 @@ private fun Screen(holder: MapHolder) {
         }
     }
 
-    if (showSearch) CitySearchDialog(visited, data?.waiting?.size ?: 0, { showSearch = false }) { city ->
+    if (showSearch) CitySearchDialog(visited, data?.waiting?.size ?: 0, { holder.here() }, { showSearch = false }) { city ->
         showSearch = false
         viewPin = null
-        cityCard = CityCard(city.name, city, searched = true)
+        cityCard = CityCard(
+            city.name, city, if (city.border.isEmpty()) "The map has no border for this place, so visits can't be counted." else null, searched = true,
+        )
         holder.fit(city)
     }
     if (showDrives) DrivesDialog({ showDrives = false }, { reload++ })
@@ -508,7 +510,7 @@ private fun CityPanel(card: CityCard, visits: List<Visit>, onWhole: (City) -> Un
                 IconButton(onClose) { Icon(Icons.Outlined.Close, "Close", tint = Color.White) }
             }
             card.note?.let { Text(it, Modifier.padding(end = 12.dp), color = Color.White, style = MaterialTheme.typography.bodySmall) }
-            if (card.city != null) {
+            if (card.city != null && card.city.border.isNotEmpty()) {
                 Text(
                     when (visits.size) {
                         0 -> "Not visited yet"
@@ -527,15 +529,44 @@ private fun CityPanel(card: CityCard, visits: List<Visit>, onWhole: (City) -> Un
     }
 }
 
-/** "Have you been to that city?": type its name and get yes with the visits, or no. */
+/** "Have you been to that city?": type any city or town and get yes with the visits, or no. */
 @Composable
-private fun CitySearchDialog(visited: List<VisitedCity>, waitingDrives: Int, onClose: () -> Unit, onPick: (City) -> Unit) {
+private fun CitySearchDialog(visited: List<VisitedCity>, waitingDrives: Int, near: () -> GeoPoint, onClose: () -> Unit, onPick: (City) -> Unit) {
     val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var typed by remember { mutableStateOf("") }
     val found = remember(typed, visited) { CityLogic.search(typed, visited) { it.city.name } }
+    // Places looked up on the map for what's typed now; null until search is pressed.
+    var others by remember(typed) { mutableStateOf<List<FoundCity>?>(null) }
+    var looking by remember(typed) { mutableStateOf(false) }
+    var problem by remember(typed) { mutableStateOf<String?>(null) }
     val unfinished = remember(visited) { Cities.unfinished(ctx) }
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
+    val asking = typed.isNotBlank()
+
+    fun lookUp() {
+        if (!asking || looking || others != null) return
+        looking = true
+        problem = null
+        val asked = typed
+        scope.launch {
+            val answer = try {
+                withContext(Dispatchers.IO) { Cities.lookUp(asked.trim(), near()) }
+            } catch (e: Exception) {
+                null
+            }
+            if (typed != asked) return@launch // something else was typed meanwhile
+            others = answer
+            if (answer == null) problem = "Couldn't look it up. Looking up places you haven't visited needs internet."
+            looking = false
+        }
+    }
+
+    // A looked-up place that was visited shows with its visits, even if its name is spelled another way.
+    val lookedUp = others.orEmpty()
+    val shown = found + visited.filter { v -> lookedUp.any { it.city.id == v.city.id } && found.none { it.city.id == v.city.id } }
+    val notVisited = lookedUp.filter { o -> visited.none { it.city.id == o.city.id } }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Have I been there?") },
@@ -547,12 +578,14 @@ private fun CitySearchDialog(visited: List<VisitedCity>, waitingDrives: Int, onC
                     placeholder = { Text("City or town") },
                     leadingIcon = { Icon(Icons.Outlined.Search, null) },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { lookUp() }),
                 )
-                val asking = typed.isNotBlank()
                 Text(
                     when {
-                        asking && found.isEmpty() -> "No visit to \"${typed.trim()}\" in your drives."
-                        asking -> "Yes. Tap to see it on the map."
+                        asking && shown.isNotEmpty() -> "Yes. Tap to see it on the map."
+                        asking && others?.isEmpty() == true -> "No city or town found with that name."
+                        asking -> "No visit to \"${typed.trim()}\" in your drives."
                         visited.isEmpty() -> "No visited cities yet."
                         else -> "${visited.size} visited so far"
                     },
@@ -560,27 +593,28 @@ private fun CitySearchDialog(visited: List<VisitedCity>, waitingDrives: Int, onC
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 // A "no" is only as good as what's been worked out so far.
-                if (found.isEmpty() && (unfinished || waitingDrives > 0)) {
+                if (shown.isEmpty() && (unfinished || waitingDrives > 0)) {
                     Text(
                         if (unfinished) "Some city borders are still to be downloaded, so this can change after the next sync."
                         else "Some drives aren't matched to roads yet, so this can change.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
-                LazyColumn(Modifier.heightIn(max = 320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(found, key = { it.city.id }) { v ->
-                        Card(Modifier.fillMaxWidth().clickable { onPick(v.city) }) {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                Row {
-                                    Text(v.city.name, Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                                    Text(
-                                        if (v.visits.size == 1) "1 visit" else "${v.visits.size} visits",
-                                        color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
-                                    )
-                                }
-                                // All the times are on the map's panel; here the newest few are enough.
-                                v.visits.take(if (asking) 3 else 1).forEach { Text(visitText(ctx, it), style = MaterialTheme.typography.bodySmall) }
-                            }
+                problem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                LazyColumn(Modifier.heightIn(max = 300.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(shown, key = { it.city.id }) { v ->
+                        // All the times are on the map's panel; here the newest few are enough.
+                        CityRow(
+                            v.city.name, if (v.visits.size == 1) "1 visit" else "${v.visits.size} visits",
+                            v.visits.take(if (asking) 3 else 1).map { visitText(ctx, it) },
+                        ) { onPick(v.city) }
+                    }
+                    items(notVisited, key = { it.city.id }) { o ->
+                        CityRow(o.city.name, "Not visited", listOf(o.where)) { onPick(o.city) }
+                    }
+                    if (asking && others == null) item {
+                        TextButton({ lookUp() }, enabled = !looking) {
+                            Text(if (looking) "Looking…" else "Find \"${typed.trim()}\" on the map")
                         }
                     }
                 }
@@ -588,6 +622,19 @@ private fun CitySearchDialog(visited: List<VisitedCity>, waitingDrives: Int, onC
         },
         confirmButton = { TextButton(onClose) { Text("Close") } },
     )
+}
+
+@Composable
+private fun CityRow(name: String, right: String, lines: List<String>, onClick: () -> Unit) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row {
+                Text(name, Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                Text(right, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall)
+            }
+            lines.filter { it.isNotEmpty() }.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
+    }
 }
 
 /** "Dec 22, 2026, 11:20 AM to 11:34 AM", with the second date only when it's another day. */
