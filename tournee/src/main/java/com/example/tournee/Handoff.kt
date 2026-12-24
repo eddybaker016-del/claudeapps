@@ -77,6 +77,15 @@ object Handoff {
         }
     }
 
+    /** Opens the messages app on a new message to this number. Nothing is sent. */
+    fun text(ctx: Context, number: String) {
+        try {
+            ctx.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + number.filter { it.isDigit() })).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: Exception) {
+            toast(ctx, "Aucune app pour les messages.")
+        }
+    }
+
     private fun start(ctx: Context, intent: Intent) {
         try {
             ctx.startActivity(intent)
