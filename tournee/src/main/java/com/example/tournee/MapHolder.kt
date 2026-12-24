@@ -218,11 +218,6 @@ class MapHolder(ctx: Context) {
         mm.easeCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lon), zoom), 500)
     }
 
-    /** Moves the map to a stop without changing the zoom. */
-    fun panTo(lat: Double, lon: Double) {
-        m?.easeCamera(CameraUpdateFactory.newLatLng(LatLng(lat, lon)), 400)
-    }
-
     private fun pinBitmap(label: String, color: Int, approx: Boolean, selected: Boolean): Bitmap {
         val size = ((if (selected) 40 else 30) * dp).toInt()
         val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
