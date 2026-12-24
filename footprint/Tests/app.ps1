@@ -52,7 +52,7 @@ $pics = "$env:RUNNER_TEMP\pages"
 $p = Start-Process $app '--smoke', $pics -PassThru
 if (-not $p.WaitForExit(120000)) { $p.Kill(); Check 'finished in time' $false }
 Get-Content "$pics\pages.txt" -ErrorAction SilentlyContinue
-Check 'every page opens' ($p.ExitCode -eq 0 -and (Get-Content "$pics\pages.txt").Count -eq 14)
+Check 'every page opens' ($p.ExitCode -eq 0 -and (Get-Content "$pics\pages.txt").Count -eq 13)
 Check 'recorded programs are shown' ((Get-Content "$pics\pages.txt") -match '^home: .*\| [1-9]\d* programs, [1-9]\d* alerts')
 Check 'their files are shown'       ((Get-Content "$pics\pages.txt") -match '^program: .*, [1-9]\d* rows')
 # Small copies in the log, so the look can be checked without downloading anything.

@@ -21,10 +21,7 @@ const V = {
       + (D.alerts.length ? `<div class="note hot"><h3>${alertText(D.alerts[0])}</h3><p>${D.alerts.length > 1 ? `And ${many(D.alerts.length - 1, 'more alert')}.` : 'Check whether you want that.'}</p>${B('go', D.alerts.length > 1 ? 'See all alerts' : 'See the alert', '', 'alerts')}</div>` : '')
       + `<h2>Lately</h2>${D.history.length ? list(D.history.slice(0, 12).map(h => `<li class="row"><span class="grow"><h3>${esc(h.program)}</h3><span class="mut">${esc(h.what)}</span></span><span class="r"><span>${when(h.at)}</span></span></li>`)) : '<p class="mut">Nothing yet.</p>'}`;
   } },
-  programs: { draw() {
-    const s = [...tops()].sort(S.sort === 'size' ? (a, b) => tot(b) - tot(a) : S.sort === 'new' ? (a, b) => b.at.localeCompare(a.at) : (a, b) => a.name.localeCompare(b.name));
-    return head('Programs', 'Open one to see every file, DLL and registry key it left.') + (s.length ? `<div class="bar"><label for="sort">Sort by</label><select id="sort">${[['new', 'Newest'], ['size', 'Size'], ['name', 'Name']].map(([v, n]) => `<option value="${v}"${S.sort === v ? ' selected' : ''}>${n}</option>`).join('')}</select></div>${list(s.map(row))}${legend()}` : empty());
-  } },
+  programs: { draw: () => head('Programs', 'Open one to see every file, DLL and registry key it left.') + (D.programs.length ? `<input type="search" id="q" placeholder="Search programs and files" aria-label="Search programs and files" value="${esc(S.q)}"><div id="res">${S.q.trim() ? '' : programList()}</div>` : empty()), after() { if (S.q.trim() && $('q')) find().catch(fail); } },
   program: { load: () => call('items', { id: S.id }), draw() {
     const p = get(S.id); if (!p) return head('This program is gone') + B('go', 'Back to programs', '', 'programs');
     const l = S.data ?? [], up = get(p.parentId), n = f => l.filter(f).length;
@@ -35,7 +32,6 @@ const V = {
       + `<h2>Everything it left</h2><div class="prints">${boxes(p).map(([k, t]) => [k, t, n(x => x.origin === k) + kids(p.id).filter(c => boxOf(c, p) === k).length]).filter(([, , c]) => c).map(([k, t, c]) => `<button data-a="from" data-v="${k}" aria-pressed="${S.from === k}" class="${k}" style="flex:${Math.max(c / (l.length || 1), .12)}"><b>${num(c)}</b><span>${t}</span></button>`).join('')}</div>`
       + `<div class="bar"><input type="search" id="f" placeholder="Filter by name" aria-label="Filter by name" value="${esc(S.f)}"><select id="kind" aria-label="Kind">${[['all', 'Every kind'], ...Object.entries(KIND)].filter(([k]) => k === 'all' || n(x => x.kind === k)).map(([k, t]) => `<option value="${k}"${S.kind === k ? ' selected' : ''}>${t}${k === 'all' ? '' : ` (${num(n(x => x.kind === k))})`}</option>`).join('')}</select></div><div id="items">${S.data ? itemList() : '<p class="mut">Loading…</p>'}</div>`;
   } },
-  search: { draw: () => head('Find a file', 'Type part of a file, DLL or registry name to see which program left it.') + `<input type="search" id="q" aria-label="File, DLL or registry name" value="${esc(S.q)}"><div id="res"></div>`, after() { $('q').focus(); if (S.q) find().catch(fail); } },
   cleanup: { load: () => call('cleanScan'), draw() {
     const l = S.data; if (!l) return head('Cleanup') + '<p class="mut">Adding up sizes…</p>';
     const b = l.filter(c => c.on).reduce((a, c) => a + c.bytes, 0);
@@ -59,7 +55,7 @@ const V = {
   unused: { draw() { const u = tops().filter(p => !p.old && Date.now() - new Date(p.used ?? p.at) > 30 * 864e5); return head('Not used lately', 'Programs Footprint has not seen you open for 30 days or more.') + (u.length ? list(u.map(p => `<li class="row"><span class="grow"><h3>${esc(p.name)}</h3><span class="mut">${p.used ? 'Last opened ' + day(p.used) : 'Not opened since it was installed'}</span></span><span class="r"><b>${size(tot(p))}</b></span>${B('un', 'Remove', 'alt', p.id)}</li>`)) : box('Nothing to show', 'You opened everything on the list in the last 30 days.')); } },
   internet: { load: () => call('traffic'), draw() { const l = S.data ?? [], mx = l[0]?.bytes || 1; return head('Internet use', 'What each program sent and received this month while Footprint was watching. Your home network is not counted.') + (S.data?.length === 0 ? box('Nothing counted yet', 'Numbers show up after about a minute.') : list(l.map(p => `<li class="row"><span class="grow"><h3>${esc(p.name)}</h3><span class="hb"><i style="width:${Math.max(p.bytes / mx * 100, .5)}%"></i></span></span><span class="r"><b>${size(p.bytes)}</b></span></li>`))); } },
   backups: { load: () => call('backups'), draw: () => head('Undo a removal', 'Everything Footprint deletes is copied first. Delete a copy when you are sure, to free its space.') + (S.data?.length === 0 ? box('Nothing removed yet', 'What you delete with Uninstall completely can be put back from here.') : list((S.data ?? []).map(b => `<li class="row"><span class="grow"><h3>${esc(b.name)}</h3><span class="mut">${b.broken ? 'It stopped halfway, so nothing was deleted then and there is nothing to put back' : many(b.count, 'thing')}, ${size(b.bytes) || 'empty'}, ${when(b.at)}</span></span>${b.broken ? '' : B('undo', 'Put it back', '', b.folder)}${B('delBackup', 'Delete', 'alt', b.folder)}</li>`))) },
-  more: { draw: () => head('More') + list(NAV.flatMap(g => g[1]).filter(([k]) => !['home', 'programs', 'search', 'cleanup'].includes(k)).map(([k, n]) => `<li><button class="row" data-a="go" data-v="${k}">${ic(k)}<span class="grow"><h3>${n}</h3></span>${k === 'alerts' && D.alerts.length ? `<span class="tag hot">${D.alerts.length}</span>` : ''}</button></li>`)) },
+  more: { draw: () => head('More') + list(NAV.flatMap(g => g[1]).filter(([k]) => !['home', 'programs', 'cleanup'].includes(k)).map(([k, n]) => `<li><button class="row" data-a="go" data-v="${k}">${ic(k)}<span class="grow"><h3>${n}</h3></span>${k === 'alerts' && D.alerts.length ? `<span class="tag hot">${D.alerts.length}</span>` : ''}</button></li>`)) },
 };
 
 function itemList() {
@@ -67,10 +63,17 @@ function itemList() {
   const l = (S.data ?? []).filter(x => (S.kind === 'all' || x.kind === S.kind) && (S.from === 'all' || x.origin === S.from) && x.path.toLowerCase().includes(q));
   return (inside.length ? nested(inside) : '') + (l.length ? list(l.slice(0, S.max).map(item)) + (l.length > S.max ? `<p>${B('max', `Show more (${num(l.length - S.max)} left)`, 'alt')}</p>` : '') : inside.length ? '' : '<p class="mut">Nothing matches.</p>');
 }
+function programList() {
+  const l = [...tops()].sort(S.sort === 'size' ? (a, b) => tot(b) - tot(a) : S.sort === 'new' ? (a, b) => b.at.localeCompare(a.at) : (a, b) => a.name.localeCompare(b.name));
+  return `<div class="bar"><label for="sort">Sort by</label><select id="sort">${[['new', 'Newest'], ['size', 'Size'], ['name', 'Name']].map(([v, n]) => `<option value="${v}"${S.sort === v ? ' selected' : ''}>${n}</option>`).join('')}</select></div>${list(l.map(row))}${legend()}`;
+}
 let asked = 0;
+/// Search on the Programs page: programs, games, mods and addons by name at once, then every recorded file, DLL and registry key.
 async function find() {
-  const q = S.q.trim(); if (q.length < 2) { $('res').innerHTML = '<p class="mut">Type at least two letters.</p>'; return; }
-  const mine = ++asked, l = await call('find', { q }); if (mine !== asked || !$('res')) return;
-  $('res').innerHTML = l.length ? `<p class="mut">${l.length === 500 ? 'The first 500' : num(l.length) + ' found'}</p>` + list(l.map(o => `<li class="row"><span class="grow">${pathLink(o.item.path)}<span class="mut">${mark(o.item.origin)}Belongs to ${esc(o.program)}, ${o.item.origin === 'You' ? 'added by you' : 'by ' + esc(o.item.by)}, ${when(o.item.at)}</span></span>${B('open', 'Open', 'alt', o.id)}</li>`))
-    : box(`Nothing recorded for “${esc(S.q)}”`, 'It was there before Footprint, belongs to Windows, or came from a program Footprint did not see being installed.');
+  const q = S.q.trim(), mine = ++asked; if (!q) { $('res').innerHTML = programList(); return; }
+  const named = D.programs.filter(p => p.name.toLowerCase().includes(q.toLowerCase())), top = named.length ? `<h2>Programs</h2>${list(named.map(row))}` : '';
+  if (q.length < 2) { $('res').innerHTML = top + '<p class="mut">Type one more letter to search files too.</p>'; return; }
+  const l = await call('find', { q }); if (mine !== asked || S.pg !== 'programs' || !$('res')) return;
+  $('res').innerHTML = top + (l.length ? `<h2>Files and registry keys</h2><p class="mut">${l.length === 500 ? 'The first 500' : num(l.length) + ' found'}</p>` + list(l.map(o => `<li class="row"><span class="grow">${pathLink(o.item.path)}<span class="mut">${mark(o.item.origin)}Belongs to ${esc(o.program)}, ${o.item.origin === 'You' ? 'added by you' : 'by ' + esc(o.item.by)}, ${when(o.item.at)}</span></span>${B('open', 'Open', 'alt', o.id)}</li>`))
+    : named.length ? '' : box(`Nothing recorded for “${esc(q)}”`, 'It was there before Footprint, belongs to Windows, or came from a program Footprint did not see being installed.'));
 }
