@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 namespace Footprint.Core;
 
@@ -90,6 +91,22 @@ public static partial class WindowsNames
         ["Microsoft.WebpImageExtension"] = ("WebP pictures", "Opens WebP pictures"), ["Microsoft.VP9VideoExtensions"] = ("VP9 videos", "Plays web videos"), ["Microsoft.AV1VideoExtension"] = ("AV1 videos", "Plays newer web videos"), ["Microsoft.Windows.NarratorQuickStart"] = ("Narrator start", "Explains the screen reader"), ["Microsoft.Windows.PeopleExperienceHost"] = ("People on the taskbar", ""),
     };
     [GeneratedRegex(@"(?<=[a-z])(?=[A-Z])|[._-]+")] private static partial Regex Words();
+    [GeneratedRegex("^\\s*(?:\"(?<e>[^\"]+)\"|(?<e>.+?\\.exe)(?=\\s|$))", RegexOptions.IgnoreCase)] private static partial Regex Program();
+    /// The program that a service's command starts.
+    public static string Exe(string command) => Program().Match(command) is { Success: true } m ? m.Groups["e"].Value : command.Trim();
+
+    /// What a scheduled task says it is for, and whether it is on.
+    public static (string Note, bool On) Task(string xml)
+    {
+        try
+        {
+            var t = XDocument.Parse(xml).Root!;
+            XElement? In(XElement? e, string name) => e?.Elements().FirstOrDefault(x => x.Name.LocalName == name);
+            return (In(In(t, "RegistrationInfo"), "Description")?.Value.Trim() ?? "", In(In(t, "Settings"), "Enabled")?.Value.Trim() is not ("false" or "0"));
+        }
+        catch (System.Xml.XmlException) { return ("", true); }
+    }
+
     /// The name on the Start menu and what the app is for, or the technical name made readable.
     public static (string Name, string Note) App(string id) => known.TryGetValue(id, out var k) ? k
         : (string.Join(' ', Words().Replace(id.StartsWith("Microsoft.Windows.") ? id[18..] : id.StartsWith("Microsoft.") ? id[10..] : id, " ").Split(' ', StringSplitOptions.RemoveEmptyEntries)), "");
@@ -99,6 +116,8 @@ public static partial class WindowsNames
 public static partial class SfcLog
 {
     [GeneratedRegex("\\]\"(?<n>[^\"]+)\"")] private static partial Regex Quoted();
+    [GeneratedRegex(@"(\d{1,3})\s*%")] private static partial Regex Number();
+    public static int? Percent(string line) => Number().Match(line) is { Success: true } m ? int.Parse(m.Groups[1].Value) : null;
     public static (bool Finished, List<string> Damaged) Read(string log)
     {
         var (finished, damaged) = (false, new List<string>());
@@ -119,7 +138,7 @@ public enum Verdict { Good, Changed, Unsigned }
 public static partial class Signature
 {
     /// Windows keeps most of its signatures in separate lists. A Windows file that was changed is then not on any list, so it looks unsigned.
-    public static Verdict Judge(string status, bool windowsFile, bool saysMicrosoft) => status switch { "Valid" => Verdict.Good, "HashMismatch" => Verdict.Changed, _ => windowsFile && saysMicrosoft ? Verdict.Changed : Verdict.Unsigned };
+    public static Verdict Judge(string status, bool windowsFile, bool saysMicrosoft) => status switch { "Valid" => Verdict.Good, "HashMismatch" => Verdict.Changed, "NotSigned" when windowsFile && saysMicrosoft => Verdict.Changed, _ => Verdict.Unsigned };
 
     [GeneratedRegex(@"^\s*Threat\s+:|found [1-9]\d* threats", RegexOptions.IgnoreCase | RegexOptions.Multiline)] private static partial Regex Found();
     /// True for a threat, false for none, null when Defender could not scan: it answers 2 for both a threat and an error.

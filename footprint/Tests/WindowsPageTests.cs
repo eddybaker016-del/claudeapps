@@ -49,8 +49,22 @@ public class WindowsPageTests
     static (bool, int) Sfc(string s) => (SfcLog.Read(s).Finished, SfcLog.Read(s).Damaged.Count);
 
     [Theory] [InlineData("HashMismatch", false, false, Verdict.Changed)] [InlineData("Valid", true, true, Verdict.Good)] [InlineData("NotSigned", true, true, Verdict.Changed)] [InlineData("NotSigned", true, false, Verdict.Unsigned)]
-    [InlineData("NotSigned", false, true, Verdict.Unsigned)] [InlineData("NotTrusted", false, false, Verdict.Unsigned)] [InlineData("UnknownError", false, false, Verdict.Unsigned)]
+    [InlineData("NotSigned", false, true, Verdict.Unsigned)] [InlineData("NotTrusted", false, false, Verdict.Unsigned)] [InlineData("UnknownError", true, true, Verdict.Unsigned)]
     public void What_a_signature_says(string status, bool windowsFile, bool saysMicrosoft, Verdict v) => Assert.Equal(v, Signature.Judge(status, windowsFile, saysMicrosoft));
+
+    [Theory] [InlineData("Verification 12% complete.", 12)] [InlineData("La vérification 100 % est terminée.", 100)] [InlineData("Beginning system scan.", null)]
+    public void Progress_in_any_language(string line, int? percent) => Assert.Equal(percent, SfcLog.Percent(line));
+
+    [Theory] [InlineData("\"C:\\Windows\\a b.exe\" -x", "C:\\Windows\\a b.exe")] [InlineData("C:\\Windows\\system32\\svchost.exe -k netsvcs", "C:\\Windows\\system32\\svchost.exe")] [InlineData("C:\\Windows\\System32\\x.dll,Run", "C:\\Windows\\System32\\x.dll,Run")]
+    public void The_program_in_a_command(string cmd, string exe) => Assert.Equal(exe, WindowsNames.Exe(cmd));
+
+    [Fact] public void A_task_in_plain_words()
+    {
+        var x = "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><RegistrationInfo><Description>Cleans up</Description></RegistrationInfo><Triggers><LogonTrigger><Enabled>false</Enabled></LogonTrigger></Triggers><Settings><Enabled>true</Enabled></Settings></Task>";
+        Assert.Equal(("Cleans up", true), WindowsNames.Task(x));
+        Assert.Equal(("Cleans up", false), WindowsNames.Task(x.Replace("<Settings><Enabled>true", "<Settings><Enabled>false")));
+        Assert.Equal(("", true), WindowsNames.Task("not a task"));
+    }
 
     [Theory] [InlineData(0, "Scanning C:\\x found no threats.", false)] [InlineData(2, "Threat                  : Virus:DOS/EICAR_Test_File", true)] [InlineData(2, "CmdTool: Failed with hr = 0x80508023", null)] [InlineData(0, "found 1 threats.\nThreat : A", true)]
     public void What_defender_says(int code, string text, bool? threat) => Assert.Equal(threat, Signature.Threat(code, text));
