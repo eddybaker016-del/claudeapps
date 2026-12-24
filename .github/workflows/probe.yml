@@ -1,0 +1,27 @@
+name: Probe
+on:
+  push:
+    branches: [footprint-probe]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - shell: pwsh
+        run: |
+          $own = 'C:\Windows\System32\clip.exe'
+          (Get-Acl $own).Owner; fsutil hardlink list $own
+          takeown.exe /f $own /a | Out-Null; icacls.exe $own /grant '*S-1-5-32-544:F' | Out-Null
+          $b = [IO.File]::ReadAllBytes($own); $b[$b.Length / 2] = $b[$b.Length / 2] -bxor 255
+          Move-Item $own C:\Windows\Temp\clip.old; [IO.File]::WriteAllBytes($own, $b)
+          $log = 'C:\Windows\Logs\CBS\CBS.log'; $from = (Get-Item $log).Length; "log $from"
+          $p = Start-Process sfc.exe '/verifyonly' -PassThru -NoNewWindow -Wait -RedirectStandardOutput o.txt
+          "exit $($p.ExitCode)"
+          ([IO.File]::ReadAllText("$PWD\o.txt", [Text.Encoding]::Unicode) -split "[\r\n]+" | Where-Object { $_ -and $_ -notmatch '\d%' })
+          foreach ($w in 0, 3, 20, 60) { Start-Sleep $w; $s = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite'); $t = (New-Object IO.StreamReader $s).ReadToEnd(); $s.Close(); "after +$w s: length $($t.Length), SR lines $(([regex]::Matches($t, '\[SR\]')).Count), clip $(([regex]::Matches($t, 'clip\.exe')).Count)" }
+          Get-ChildItem C:\Windows\Logs\CBS | Format-Table Name, Length, LastWriteTime
+          $t -split "`n" | Where-Object { $_ -match '\[SR\]' -and $_ -notmatch 'Verifying|Verify complete|Beginning Verify' } | Select-Object -First 20
+          $t -split "`n" | Where-Object { $_ -match 'clip\.exe' } | Select-Object -First 20
+          '--- one file'; sfc.exe "/verifyfile=$own" | ForEach-Object { $_ -replace "`0", '' }; "exit $LASTEXITCODE"
