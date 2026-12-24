@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -93,6 +94,9 @@ import java.util.Date
 
 enum class Screen { Setup, Locked, List, Edit }
 
+/** How long a file picker, the share sheet or the installer may stay open before the notes lock anyway. */
+private const val AWAY_MS = 2 * 60_000L
+
 /** Lives as long as the app process, so turning the phone doesn't lock it. Closing the app does. */
 object Session {
     var vault: Vault? = null
@@ -110,6 +114,22 @@ object Session {
 
     /** True while a file picker or the installer is open, so leaving for it doesn't lock. */
     var away = false
+    /** When the app was left for one of those, in ms since the phone started. 0 while the app is open. */
+    private var leftAt = 0L
+    private var visible = false
+
+    /** Leaving the app (home button, screen off, another app) locks it straight away. */
+    fun left() {
+        visible = false
+        if (away) leftAt = SystemClock.elapsedRealtime() else lock()
+    }
+
+    fun back() {
+        visible = true
+        if (away && leftAt > 0 && SystemClock.elapsedRealtime() - leftAt > AWAY_MS) lock()
+        away = false
+        leftAt = 0
+    }
 
     /** An encrypted note or backup file that was opened from Files/Drive, waiting to be unlocked. */
     var pendingFile by mutableStateOf<ByteArray?>(null)
@@ -118,8 +138,9 @@ object Session {
         val v = vault ?: return
         val id = editId ?: return
         if (!dirty || !v.unlocked) return
-        if (editTitle.isBlank() && editBody.isBlank()) return
         val old = notes.firstOrNull { it.id == id }
+        // A new note without text is not kept. One that had text and was emptied is saved empty.
+        if (old == null && editTitle.isBlank() && editBody.isBlank()) return
         val n = Note(id, editTitle, editBody, editCreated, System.currentTimeMillis(), editPinned)
         v.save(n)
         if (old == null) notes.add(n) else notes[notes.indexOf(old)] = n
@@ -142,10 +163,18 @@ object Session {
 
     var shareDir: java.io.File? = null
 
-    fun opened() {
+    /** Shows the notes. False if the app was left while the password was being checked: then it stays locked. */
+    fun opened(): Boolean {
+        if (!visible && !away) {
+            vault!!.lock()
+            screen = Screen.Locked
+            lockCount++
+            return false
+        }
         notes.clear()
         notes.addAll(vault!!.loadAll())
         screen = Screen.List
+        return true
     }
 }
 
@@ -185,13 +214,12 @@ class MainActivity : FragmentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // Leaving the app (home button, screen off, another app) locks it straight away.
-        if (!isChangingConfigurations && !Session.away) Session.lock()
+        if (!isChangingConfigurations) Session.left()
     }
 
     override fun onStart() {
         super.onStart()
-        Session.away = false
+        Session.back()
     }
 }
 
@@ -317,8 +345,7 @@ fun SetupScreen(activity: FragmentActivity) {
                             withContext(Dispatchers.Default) { Session.vault!!.create(pw) }
                             pw.fill(' ')
                             p1 = ""; p2 = ""
-                            Session.opened()
-                            offerFingerprint(activity) { }
+                            if (Session.opened()) offerFingerprint(activity) { }
                         }
                     }
                 }
@@ -333,7 +360,7 @@ fun SetupScreen(activity: FragmentActivity) {
             title = "Restore backup",
             onDismiss = { restoreBytes = null },
             run = { pw -> Session.vault!!.importBackup(bytes, pw) },
-            onDone = { restoreBytes = null; Session.opened(); offerFingerprint(activity) { } },
+            onDone = { restoreBytes = null; if (Session.opened()) offerFingerprint(activity) { } },
         )
     }
 }
@@ -430,8 +457,7 @@ fun LockScreen(activity: FragmentActivity) {
                 chars.fill(' ')
                 r.onSuccess {
                     pw = ""
-                    Session.opened()
-                    if (v.bioBlob == null && Biometrics.available(activity)) offerFingerprint(activity) { }
+                    if (Session.opened() && v.bioBlob == null && Biometrics.available(activity)) offerFingerprint(activity) { }
                 }.onFailure {
                     fails++
                     // Each wrong guess waits longer, on top of Argon2's own cost.
@@ -684,10 +710,15 @@ fun EditScreen() {
     val v = Session.vault!!
     var confirmDelete by remember { mutableStateOf(false) }
 
-    fun close() {
-        runCatching { Session.saveEditing() }
+    var saveError by remember { mutableStateOf<String?>(null) }
+
+    fun leave() {
+        Session.dirty = false
         Session.editId = null
         Session.screen = Screen.List
+    }
+    fun close() {
+        runCatching { Session.saveEditing() }.onSuccess { leave() }.onFailure { saveError = it.message ?: "Unknown error" }
     }
     BackHandler { close() }
 
@@ -736,6 +767,15 @@ fun EditScreen() {
         }
     }
 
+    saveError?.let { why ->
+        AlertDialog(
+            onDismissRequest = { saveError = null },
+            title = { Text("This note couldn't be saved") },
+            text = { Text("The phone may be full. Free some space, then try again.\n\n$why") },
+            confirmButton = { TextButton(onClick = { saveError = null; close() }) { Text("Try again") } },
+            dismissButton = { TextButton(onClick = { saveError = null; leave() }) { Text("Leave without saving") } },
+        )
+    }
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text("Delete this note?") },

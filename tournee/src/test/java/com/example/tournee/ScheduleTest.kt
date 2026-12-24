@@ -100,4 +100,13 @@ class ScheduleTest {
         val s = stop(1, "13-17", phones = listOf(Phone("450-555-0142", "maison"), Phone("450-555-0142", "autre"), Phone("450-555-0178", null)))
         assertEquals(listOf(Phone("450-555-0142", "maison, autre"), Phone("450-555-0178", null)), s.uniquePhones())
     }
+
+    @Test
+    fun onlyTheNumberItselfIsDialed() {
+        assertEquals("4185550123", dialable("418-555-0123 poste 22"))
+        assertEquals("4185550123", dialable("Cell. : (418) 555-0123 #4"))
+        assertEquals("4185550123", dialable("418.555.0123 / 418.555.0199"))
+        assertEquals("+14185550123", dialable("+1 418 555 0123"))
+        assertEquals("", dialable("aucun"))
+    }
 }

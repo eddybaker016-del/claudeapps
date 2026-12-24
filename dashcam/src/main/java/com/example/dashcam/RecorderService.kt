@@ -54,6 +54,8 @@ class RecorderService : Service() {
         const val EXTRA_MODE = "mode"
         private const val CHANNEL = "recording"
         private const val NOTIFICATION_ID = 1
+        private const val STOPPED_CHANNEL = "stopped"
+        private const val STOPPED_ID = 2
         private const val HOUSEKEEPING_MS = 20_000L
 
         private val _state = MutableStateFlow(RecState())
@@ -162,6 +164,7 @@ class RecorderService : Service() {
             finish("Allow camera access to record")
             return
         }
+        getSystemService(NotificationManager::class.java).cancel(STOPPED_ID)
         settings = s
         stopping = false
         wakeLock = getSystemService(PowerManager::class.java)
@@ -411,9 +414,35 @@ class RecorderService : Service() {
             it.copy(recording = false, previews = emptyMap(), recordingTags = emptySet(), message = message, clipsVersion = it.clipsVersion + 1)
         }
         DashcamWidget.updateAll(this)
+        if (message != null) tellStopped(message)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
+
+    /** Recording ended by itself: say so with a sound, because nobody may be looking at the app. */
+    private fun tellStopped(why: String) {
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(STOPPED_CHANNEL, "Recording stopped by itself", NotificationManager.IMPORTANCE_HIGH),
+        )
+        nm.notify(
+            STOPPED_ID,
+            NotificationCompat.Builder(this, STOPPED_CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_rec)
+                .setContentTitle("The dashcam stopped recording")
+                .setContentText(why)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(why))
+                .setContentIntent(openApp())
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
+    private fun openApp(): PendingIntent = PendingIntent.getActivity(
+        this, 0,
+        Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
 
     private fun releaseWakeLock() {
         wakeLock?.let { if (it.isHeld) it.release() }
@@ -430,11 +459,6 @@ class RecorderService : Service() {
                 description = "Shown while the dashcam is filming"
                 setShowBadge(false)
             },
-        )
-        val open = PendingIntent.getActivity(
-            this, 0,
-            Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val stop = PendingIntent.getService(
             this, 1,
@@ -455,7 +479,7 @@ class RecorderService : Service() {
             .setWhen(startedAt)
             .setUsesChronometer(true)
             .setShowWhen(true)
-            .setContentIntent(open)
+            .setContentIntent(openApp())
             .addAction(0, "Stop", stop)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)

@@ -106,7 +106,7 @@ fun PhotosApp(vm: AppViewModel) {
     var pdfTarget by remember { mutableStateOf<List<Photo>?>(null) }
     val pdf by vm.pdf.collectAsState()
     val restoring by vm.restoreProgress.collectAsState()
-    val restoreMessage by vm.restoreMessage.collectAsState()
+    val message by vm.message.collectAsState()
     var confirmRestore by remember { mutableStateOf<List<Photo>?>(null) }
     val claude by vm.claude.collectAsState()
     var confirmShare by remember { mutableStateOf(false) }
@@ -133,10 +133,10 @@ fun PhotosApp(vm: AppViewModel) {
             vm.restore(items)
         }
     }
-    LaunchedEffect(restoreMessage) {
-        restoreMessage?.let {
+    LaunchedEffect(message) {
+        message?.let {
             Toast.makeText(ctx, it, Toast.LENGTH_LONG).show()
-            vm.restoreMessage.value = null
+            vm.message.value = null
         }
     }
 
@@ -145,11 +145,16 @@ fun PhotosApp(vm: AppViewModel) {
     var confirmPhoneDelete by remember { mutableStateOf<List<Photo>?>(null) }
     var legacyLeft by remember { mutableStateOf<List<Uri>>(emptyList()) }
     lateinit var runLegacy: (List<Uri>) -> Unit
+    var systemLeft by remember { mutableStateOf<List<Uri>>(emptyList()) } // Android 11+: groups still to ask for
+    lateinit var runSystem: (List<Uri>) -> Unit
     val deleteLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
         if (res.resultCode == Activity.RESULT_OK && legacyLeft.isNotEmpty()) {
             runLegacy(legacyLeft) // Android 10: permission given for one file, carry on.
+        } else if (res.resultCode == Activity.RESULT_OK && systemLeft.isNotEmpty()) {
+            runSystem(systemLeft)
         } else {
             legacyLeft = emptyList()
+            systemLeft = emptyList()
             vm.refresh(force = true)
         }
     }
@@ -164,6 +169,17 @@ fun PhotosApp(vm: AppViewModel) {
             }
         }
     }
+    runSystem = { uris ->
+        systemLeft = uris.drop(PhoneDelete.GROUP)
+        val request = if (PhoneDelete.systemAsks) PhoneDelete.systemRequest(ctx, uris.take(PhoneDelete.GROUP)) else null
+        if (request != null) {
+            deleteLauncher.launch(IntentSenderRequest.Builder(request).build()) // Android asks to confirm.
+        } else {
+            systemLeft = emptyList()
+            Toast.makeText(ctx, "Some of these are already gone from the phone. Choose again.", Toast.LENGTH_LONG).show()
+            vm.refresh(force = true)
+        }
+    }
     fun deleteFromPhone(items: List<Photo>) {
         val uris = PhoneDelete.phoneUris(items)
         if (uris.isEmpty()) return
@@ -173,10 +189,9 @@ fun PhotosApp(vm: AppViewModel) {
             return
         }
         selected = emptySet()
-        val request = PhoneDelete.systemRequest(ctx, uris)
-        if (request != null) {
+        if (PhoneDelete.systemAsks) {
             legacyLeft = emptyList()
-            deleteLauncher.launch(IntentSenderRequest.Builder(request).build()) // Android asks to confirm.
+            runSystem(uris)
         } else {
             confirmPhoneDelete = items // Older Android: ask in the app first.
         }

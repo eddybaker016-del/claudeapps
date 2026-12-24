@@ -1002,6 +1002,7 @@ private fun SettingsScreen(onClose: () -> Unit, onSaved: (String, Truck) -> Unit
     var axleWeight by remember { mutableStateOf(f(t0.axleWeight)) }
     var axles by remember { mutableStateOf(t0.axles?.toString() ?: "") }
     var maxSpeed by remember { mutableStateOf(t0.maxSpeed?.toString() ?: "") }
+    BackHandler(onBack = onClose)
     fun num(s: String) = s.trim().replace(',', '.').toDoubleOrNull()?.takeIf { it > 0 }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

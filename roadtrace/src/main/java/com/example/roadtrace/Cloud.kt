@@ -69,6 +69,13 @@ object SyncLog {
     }
 }
 
+/** The files in GitHub's answer about one folder: name to sha. */
+internal fun treeFiles(json: String): Map<String, String> {
+    val arr = JSONObject(json).getJSONArray("tree")
+    return (0 until arr.length()).map { arr.getJSONObject(it) }.filter { it.getString("type") == "blob" }
+        .associate { it.getString("path") to it.getString("sha") }
+}
+
 /** The few GitHub calls the app needs: put a file, list a folder, read a file. */
 class GitHub(private val token: String, private val repo: String) {
     private fun call(method: String, path: String, body: String? = null, raw: Boolean = false): Pair<Int, ByteArray> {
@@ -136,16 +143,15 @@ class GitHub(private val token: String, private val repo: String) {
         if (code !in 200..299) fail("Uploading $path", code, resp)
     }
 
-    /** Files in a folder: name to sha. Empty when the folder doesn't exist yet. */
+    /**
+     * Files in a folder: name to sha. Empty when the folder doesn't exist yet.
+     * Asks for the git tree, because GitHub's folder listing stops at 1000 files.
+     */
     fun list(folder: String): Map<String, String> {
-        val (code, body) = call("GET", "contents/$folder")
-        if (code == 404) return emptyMap()
+        val (code, body) = call("GET", "git/trees/HEAD:$folder")
+        if (code == 404 || code == 409) return emptyMap() // 409: the repo is still empty
         if (code != 200) fail("Reading $folder", code, body)
-        val arr = JSONArray(String(body))
-        return (0 until arr.length()).associate { i ->
-            val o = arr.getJSONObject(i)
-            o.getString("name") to o.getString("sha")
-        }
+        return treeFiles(String(body))
     }
 
     fun read(path: String): ByteArray {
@@ -356,40 +362,39 @@ object Sync {
 
         val uploaded = Settings.uploaded(ctx)
         val todo = Storage.drives(ctx).filter { it.id !in uploaded }.sortedBy { it.id }
-        todo.forEachIndexed { n, d ->
+        var sent = 0
+        var problem: Exception? = null
+        for ((n, d) in todo.withIndex()) {
             val label = "drive ${n + 1} of ${todo.size}"
             val points = Storage.rawPoints(ctx, d.id)
-            if (points.size < 2) return@forEachIndexed
-            val roads = File(ctx.cacheDir, "roads-${d.id}.json.gz")
-            val partsDir = File(ctx.filesDir, "roads-parts/${d.id}")
-            Roads.fetch(points, roads, partsDir) { i, total -> status("Getting the roads for $label ($i of $total)") }
-            status("Uploading $label")
-            gh.put("roads/${d.id}.json.gz", roads.readBytes(), "Roads for drive ${d.id}")
-            roads.delete()
-            // The drive goes up last, so Claude never sees a drive without its roads.
-            gh.put("drives/${d.id}.json.gz", Storage.driveFile(ctx, d.id).readBytes(), "Drive ${d.id}")
-            Settings.markUploaded(ctx, d.id)
-            partsDir.deleteRecursively()
-            SyncLog.add(
-                ctx,
-                "Uploaded the drive of " +
-                    java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
-                        .format(java.util.Date(d.start)) + " with its streets",
-            )
+            if (points.size < 2) continue
+            try {
+                upload(ctx, gh, d, points, label, status)
+                sent++
+            } catch (e: Exception) {
+                problem = e // still bring back the red lines that are ready, then report this
+                break
+            }
         }
 
-        if (todo.isNotEmpty()) SyncWorker.later(ctx) // fetch the red lines once GitHub has matched them
+        if (sent > 0) SyncWorker.later(ctx) // fetch the red lines once GitHub has matched them
         status("Checking for new red lines")
+        val onPhone = Storage.drives(ctx).map { it.id }.toSet() // not the ones deleted from the phone
         var fresh = 0
         for ((name, sha) in gh.list("matched")) {
             if (!name.endsWith(".json")) continue
             val id = name.removeSuffix(".json")
+            if (id !in onPhone) continue
             val local = Storage.matchedFile(ctx, id)
             if (local.exists() && Settings.matchedSha(ctx, name) == sha) continue
             status("Downloading red lines for $id")
             local.writeBytes(gh.read("matched/$name"))
             Settings.setMatchedSha(ctx, name, sha)
             fresh++
+        }
+        if (problem != null) {
+            if (fresh > 0) Events.changed()
+            throw problem
         }
         // City borders come last: a busy border server must never hold up the red lines.
         Events.changed()
@@ -398,13 +403,32 @@ object Sync {
         } catch (e: Exception) {
             " City borders aren't all here yet; the next sync carries on."
         }
-        val waiting = Settings.uploaded(ctx).count { !Storage.matchedFile(ctx, it).exists() }
+        val waiting = Settings.uploaded(ctx).count { it in onPhone && !Storage.matchedFile(ctx, it).exists() }
         return buildString {
-            append(if (todo.isEmpty()) "Nothing new to upload." else "Uploaded ${todo.size} drive(s).")
+            append(if (sent == 0) "Nothing new to upload." else "Uploaded $sent drive(s).")
             if (fresh > 0) append(" $fresh drive(s) now on the map.")
             if (waiting > 0) append(" $waiting being matched, usually ready in 1 to 2 minutes.")
             append(cities)
         }
+    }
+
+    private fun upload(ctx: Context, gh: GitHub, d: DriveInfo, points: List<DoubleArray>, label: String, status: (String) -> Unit) {
+        val roads = File(ctx.cacheDir, "roads-${d.id}.json.gz")
+        val partsDir = File(ctx.filesDir, "roads-parts/${d.id}")
+        Roads.fetch(points, roads, partsDir) { i, total -> status("Getting the roads for $label ($i of $total)") }
+        status("Uploading $label")
+        gh.put("roads/${d.id}.json.gz", roads.readBytes(), "Roads for drive ${d.id}")
+        roads.delete()
+        // The drive goes up last, so Claude never sees a drive without its roads.
+        gh.put("drives/${d.id}.json.gz", Storage.driveFile(ctx, d.id).readBytes(), "Drive ${d.id}")
+        Settings.markUploaded(ctx, d.id)
+        partsDir.deleteRecursively()
+        SyncLog.add(
+            ctx,
+            "Uploaded the drive of " +
+                java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+                    .format(java.util.Date(d.start)) + " with its streets",
+        )
     }
 }
 

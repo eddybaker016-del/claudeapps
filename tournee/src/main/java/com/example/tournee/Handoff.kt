@@ -7,6 +7,12 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 
+private val PHONE_NUMBER = Regex("""\+?\(?\d[\d\s().\u2010-\u2015-]*""")
+
+/** The number itself, as the phone wants it: without the "poste 22" or second number written after it. */
+fun dialable(number: String): String =
+    PHONE_NUMBER.find(number)?.value.orEmpty().filter { it in '0'..'9' || it == '+' }
+
 /** Sends a stop (or a whole block) to a real navigation app for the turn-by-turn driving. */
 object Handoff {
     /**
@@ -71,7 +77,7 @@ object Handoff {
     /** Opens the phone's dialer with this number. */
     fun call(ctx: Context, number: String) {
         try {
-            ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + number.filter { it.isDigit() })).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + dialable(number))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {
             toast(ctx, "Aucune app pour téléphoner.")
         }
@@ -80,7 +86,7 @@ object Handoff {
     /** Opens the messages app on a new message to this number. Nothing is sent. */
     fun text(ctx: Context, number: String) {
         try {
-            ctx.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + number.filter { it.isDigit() })).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            ctx.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + dialable(number))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         } catch (e: Exception) {
             toast(ctx, "Aucune app pour les messages.")
         }
