@@ -53,10 +53,30 @@ data class Stop(
     val fullAddress get() = if (street == null) "" else "$address, QC" + (postal?.let { " $it" } ?: "")
 }
 
-/** "8-13" -> "8 h – 13 h". */
+private val URGENT = Regex("\\bcash\\b|comptant|\\bcc\\b|\\$|\\bappel", RegexOption.IGNORE_CASE)
+private val APARTMENT = Regex("^app\\b", RegexOption.IGNORE_CASE)
+
+private fun Stop.noteParts() = note.orEmpty().split(" · ").map { it.trim() }.filter { it.isNotEmpty() }
+
+/** What must be seen before driving there: money to collect, a call to make first, a missing address. As written on the papers. */
+fun Stop.urgent(): List<String> =
+    noteParts().filter { URGENT.containsMatchIn(it) } + listOfNotNull("Adresse manquante".takeIf { street == null })
+
+fun Stop.apartment(): String? = noteParts().firstOrNull { APARTMENT.containsMatchIn(it) }
+
+/** The rest of the note: type, order number, which delivery... */
+fun Stop.details(): List<String> = noteParts().filter { !URGENT.containsMatchIn(it) && !APARTMENT.containsMatchIn(it) }
+
+fun Stop.checks(): List<String> = check.orEmpty().split("|").map { it.trim() }.filter { it.isNotEmpty() }
+
+/** The phone numbers, each once: the receipts often print the same one twice. */
+fun Stop.uniquePhones(): List<Phone> = phones.groupBy { p -> p.number.filter { it.isDigit() } }.values
+    .map { same -> Phone(same[0].number, same.mapNotNull { it.label }.distinct().joinToString(", ").ifBlank { null }) }
+
+/** "8-13" -> "8 h à 13 h". */
 fun blockLabel(block: String): String {
     val p = block.split("-")
-    return if (p.size == 2) "${p[0]} h – ${p[1]} h" else block
+    return if (p.size == 2) "${p[0]} h à ${p[1]} h" else block.ifBlank { "Sans heure" }
 }
 
 private val BLOCK_ORDER = listOf("8-13", "13-17", "17-21")

@@ -8,19 +8,17 @@ import android.os.Build
 import android.os.Bundle
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,9 +32,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -47,51 +43,54 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Receipt
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -108,9 +107,7 @@ val BLUE = Color(0xFF1E6FD9)
 val ORANGE = Color(0xFFF28C28)
 val PURPLE = Color(0xFF8E44AD)
 val GREEN = Color(0xFF17703C)
-val GREEN_SOFT = Color(0xFFE8F2EA)
 val AMBER = Color(0xFF8A5A00)
-val AMBER_SOFT = Color(0xFFFDF3DD)
 val GREY = Color(0xFF5C6168)
 val LINE = Color(0xFFE3E5E1)
 
@@ -121,14 +118,13 @@ fun blockColor(block: String): Color = when (block) {
     else -> GREY
 }
 
-private fun Color.argb(): Int =
-    (0xFF shl 24) or ((red * 255).toInt() shl 16) or ((green * 255).toInt() shl 8) or (blue * 255).toInt()
-
 class MainActivity : ComponentActivity() {
     private lateinit var holder: MapHolder
     private val imported = mutableStateOf<Uri?>(null)
     /** Goes up each time the app comes to the front, to look for new tours. */
     private val opened = mutableIntStateOf(0)
+    /** On screen: the clock and the live traffic only run then. */
+    private val visible = mutableStateOf(false)
     private val openFile = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> imported.value = uri }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -141,11 +137,12 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(
                 colorScheme = lightColorScheme(
                     primary = GREEN,
-                    background = Color(0xFFF4F5F3),
+                    background = Color.White,
                     surface = Color.White,
                 ),
+                typography = overpassTypography(),
             ) {
-                App(holder, imported, opened.intValue) { openFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+                App(holder, imported, opened.intValue, visible.value) { openFile.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
             }
         }
     }
@@ -170,13 +167,33 @@ class MainActivity : ComponentActivity() {
         if (uri != null) imported.value = uri
     }
 
-    override fun onStart() { super.onStart(); holder.onStart(); opened.intValue++ }
+    override fun onStart() { super.onStart(); holder.onStart(); opened.intValue++; visible.value = true }
     override fun onResume() { super.onResume(); holder.onResume() }
     override fun onPause() { holder.onPause(); super.onPause() }
-    override fun onStop() { holder.onStop(); super.onStop() }
+    override fun onStop() { visible.value = false; holder.onStop(); super.onStop() }
     override fun onLowMemory() { super.onLowMemory(); holder.onLowMemory() }
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); holder.onSaveInstanceState(outState) }
     override fun onDestroy() { holder.onDestroy(); super.onDestroy() }
+}
+
+/** Overpass, made from the lettering of road signs: big, wide figures that read well at arm's length. */
+@OptIn(ExperimentalTextApi::class)
+private val OVERPASS = FontFamily(
+    listOf(FontWeight.Normal, FontWeight.Medium, FontWeight.SemiBold, FontWeight.Bold, FontWeight.ExtraBold).map {
+        Font(R.font.overpass, it, variationSettings = FontVariation.Settings(FontVariation.weight(it.weight)))
+    },
+)
+
+private fun overpassTypography(): Typography = Typography().run {
+    copy(
+        headlineSmall = headlineSmall.copy(fontFamily = OVERPASS),
+        titleLarge = titleLarge.copy(fontFamily = OVERPASS),
+        titleMedium = titleMedium.copy(fontFamily = OVERPASS),
+        bodyLarge = bodyLarge.copy(fontFamily = OVERPASS),
+        bodyMedium = bodyMedium.copy(fontFamily = OVERPASS),
+        bodySmall = bodySmall.copy(fontFamily = OVERPASS),
+        labelLarge = labelLarge.copy(fontFamily = OVERPASS),
+    )
 }
 
 private fun loadSaved(ctx: android.content.Context): Tour? =
@@ -187,6 +204,9 @@ private const val REQUEST_LIMIT_MS = 60 * 60 * 1000L
 
 private fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
 
+/** How often the traffic is asked again while the app is on screen. */
+private const val TRAFFIC_EVERY_MS = 5 * 60 * 1000L
+
 /** Today's day if the tour has it, else the first day with something left to deliver. */
 private fun startDay(t: Tour, done: Map<Int, Long>): String {
     val today = today()
@@ -195,7 +215,7 @@ private fun startDay(t: Tour, done: Map<Int, Long>): String {
 }
 
 @Composable
-fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile: () -> Unit) {
+fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: Boolean, onOpenFile: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -211,6 +231,10 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
     var tomtomKey by remember { mutableStateOf(Store.tomtomKey(ctx)) }
     var truck by remember { mutableStateOf(Store.truck(ctx)) }
     var route by remember { mutableStateOf<TruckRoute?>(null) }
+    // The day's map, opened with the Carte button; the list otherwise.
+    var showMap by rememberSaveable { mutableStateOf(false) }
+    // The real time, kept going while the app is on screen.
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var routeMsg by remember { mutableStateOf<String?>(null) }
     var update by remember { mutableStateOf<UpdateInfo?>(null) }
     var githubKey by remember { mutableStateOf(Store.githubKey(ctx)) }
@@ -469,9 +493,23 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
     val dayStops = remember(t, day) { t?.stops?.filter { it.day == day }.orEmpty() }
     LaunchedEffect(tomtomKey) { holder.setTomtomKey(tomtomKey) }
     val current = dayStops.firstOrNull { it.n == cur } ?: dayStops.firstOrNull { it.n !in done } ?: dayStops.firstOrNull()
-    val pos = dayStops.indexOf(current)
-    // Estimated arrival at each stop and each block's start / end, from the truck route + 16 min per client.
-    val arr = remember(dayStops, done, route) { arrivals(dayStops, done, route?.legSeconds) }
+    LaunchedEffect(visible) {
+        while (visible) {
+            nowMs = System.currentTimeMillis()
+            delay(15_000)
+        }
+    }
+    // Minutes after midnight when the day on screen is today, else null: only today follows the real time.
+    val now = minutesOfDay(nowMs, day)
+    val isToday = now != null
+    var live by remember(dayStops, tomtomKey, truck) { mutableStateOf<LiveRoute?>(null) }
+    var liveFailed by remember(dayStops, tomtomKey, truck) { mutableStateOf(false) }
+    // Estimated arrivals: the real time, the drives (live traffic when there is some) and 16 min per client.
+    val legs = remember(dayStops, route, live) {
+        legTimes(dayStops.filter { it.hasPlace }, route?.legSeconds.orEmpty()) +
+            (live?.let { legTimes(it.stops, it.route.legSeconds) } ?: emptyMap())
+    }
+    val arr = remember(dayStops, done, legs, now) { arrivals(dayStops, done, legs, now) }
     // Numbers on the map and the card restart at 1 in each time block.
     val inBlock = remember(dayStops) {
         dayStops.groupBy { it.block }.values.flatMap { ss -> ss.mapIndexed { i, s -> s.n to i + 1 } }.toMap()
@@ -483,19 +521,16 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
         if (s.hasPlace) holder.panTo(s.lat!!, s.lon!!)
     }
 
-    LaunchedEffect(dayStops, done, route, current?.n) {
+    LaunchedEffect(dayStops, done, route, live, current?.n) {
         holder.show(
             dayStops.filter { it.hasPlace }.map {
                 MapPin(
-                    it.n, it.lat!!, it.lon!!, (if (it.n in done) GREEN else blockColor(it.block)).argb(), it.approx,
+                    it.n, it.lat!!, it.lon!!, (if (it.n in done) GREEN else blockColor(it.block)).toArgb(), it.approx,
                     it.n == current?.n, (inBlock[it.n] ?: it.n).toString(),
                 )
             },
-            route?.legs,
+            routeLines(dayStops, done, route, live),
         )
-    }
-    LaunchedEffect(t?.id, day) {
-        holder.fit(dayStops.filter { it.hasPlace }.map { MapPin(it.n, it.lat!!, it.lon!!, 0, false, false) })
     }
     // The truck route for the day, once a TomTom key is entered.
     LaunchedEffect(dayStops, tomtomKey, truck) {
@@ -522,21 +557,53 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
         }
     }
 
+    // Today: the drives still to do, with the traffic of this moment. Asked when the app opens, after each
+    // Livré and every 5 minutes while it's on screen. Without network the last known times stay.
+    LaunchedEffect(visible, isToday, dayStops, done, tomtomKey, truck) {
+        if (!visible || !isToday || tomtomKey.isBlank()) return@LaunchedEffect
+        val left = liveStops(dayStops, done)
+        if (left.size < 2 || dayStops.all { it.n in done }) return@LaunchedEffect
+        while (true) {
+            try {
+                val r = Routing.truckRoute(tomtomKey, truck, left.map { doubleArrayOf(it.lat!!, it.lon!!) }, live = true)
+                minutesOfDay(System.currentTimeMillis(), day)?.let { live = LiveRoute(left, r, it) }
+                liveFailed = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                liveFailed = true
+            }
+            delay(TRAFFIC_EVERY_MS)
+        }
+    }
+    // Says what the arrival times are made of.
+    val timesMsg = when {
+        dayStops.isEmpty() || dayStops.all { it.n in done } -> null
+        tomtomKey.isBlank() -> "Pour les heures d'arrivée, ajoutez la clé TomTom dans les réglages."
+        !isToday -> if (route != null) "Heures prévues, sans le trafic." else routeMsg
+        live != null && !liveFailed -> "Trafic en direct, reçu à ${clock(live!!.at)}."
+        live != null -> "TomTom ne répond pas. Trafic de ${clock(live!!.at)}."
+        liveFailed && route != null -> "TomTom ne répond pas. Heures sans le trafic."
+        route != null -> "Heures sans le trafic."
+        else -> routeMsg
+    }
+
     holder.onPinTapped = { n -> cur = n }
+    BackHandler(enabled = showMap && t != null) { showMap = false }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            // Header: tour, progress, open a file, menu.
-            Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Header: the day, the tour, how many are delivered, and the menu.
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(t?.title ?: "Tournée", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                    val single = t?.days?.singleOrNull()
+                    Text(single?.label ?: t?.title ?: "Tournée", fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 22.sp, color = INK)
                     if (t != null) {
                         val nd = t.stops.count { it.n in done }
-                        Text("${t.dates} · $nd / ${t.stops.size} livrées", fontSize = 12.sp, color = GREY)
+                        val count = "$nd livré${if (nd > 1) "s" else ""} sur ${t.stops.size}"
+                        Text(if (single != null) "${t.title}, $count" else count, fontSize = 15.sp, lineHeight = 19.sp, color = MUTED)
                     }
                 }
-                IconButton(onClick = { checkUpdate() }) { Icon(Icons.Default.SystemUpdate, "Mettre à jour l'app") }
-                IconButton(onClick = onOpenFile) { Icon(Icons.Default.FolderOpen, "Ouvrir une tournée") }
                 Box {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "Menu") }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -585,15 +652,6 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
                     }
                 }
             }
-            if (t != null) {
-                LinearProgressIndicator(
-                    progress = { if (t.stops.isEmpty()) 0f else t.stops.count { it.n in done } / t.stops.size.toFloat() },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).height(4.dp).clip(RoundedCornerShape(2.dp)),
-                    color = GREEN,
-                    trackColor = LINE,
-                )
-            }
-
             update?.let { u ->
                 Banner("Nouvelle version ${u.versionName} disponible.", "Installer") { install(u) }
             }
@@ -608,8 +666,8 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
                 EmptyState({ showAlbums() }, { showCloudList() }, onOpenFile)
             } else {
 
-            // Day chips.
-            Row(
+            // The days, when the tour has several.
+            if (t.days.size > 1) Row(
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -630,63 +688,36 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, onOpenFile
                 }
             }
 
-            // One client at a time, kept small so the map gets the screen.
-            if (current == null) {
-                Text("Aucun arrêt ce jour-là.", color = GREY, modifier = Modifier.padding(14.dp))
-            } else {
-                StopCard(
-                    current,
-                    arrival = arr[current.n],
-                    number = inBlock[current.n] ?: current.n,
-                    pos = pos,
-                    count = dayStops.size,
-                    doneAt = done[current.n],
-                    onPrev = { dayStops.getOrNull(pos - 1)?.let { go(it) } },
-                    onNext = { dayStops.getOrNull(pos + 1)?.let { go(it) } },
-                    onDone = {
-                        done = Store.setDone(ctx, t.id, current.n, if (current.n in done) null else System.currentTimeMillis())
-                    },
-                )
-            }
+            val view = DayView(dayStops, done, inBlock, arr, blocks, now, dayStops.firstOrNull { it.n !in done })
+            DayStrip(view, Modifier.padding(top = 4.dp))
+            timesMsg?.let { Text(it, fontSize = 13.sp, lineHeight = 16.sp, color = MUTED, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp)) }
 
-            // The day's map underneath, filling the rest of the screen.
-            Box(
-                Modifier.fillMaxWidth().weight(1f).padding(start = 10.dp, end = 10.dp, top = 2.dp)
-                    .clip(RoundedCornerShape(14.dp)).border(1.dp, LINE, RoundedCornerShape(14.dp)),
-            ) {
+            if (showMap) {
+                // The whole day, each time the map opens.
+                LaunchedEffect(t.id, day) {
+                    holder.fit(dayStops.filter { it.hasPlace }.map { MapPin(it.n, it.lat!!, it.lon!!, 0, false, false) })
+                }
                 AndroidView(
-                    // The same map comes back after a tour was removed: take it out of its old place first.
+                    // The same map comes back each time: take it out of its old place first.
                     factory = { holder.map.also { m -> (m.parent as? ViewGroup)?.removeView(m) } },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
                 )
-            }
-            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 14.dp, vertical = 4.dp)) {
-                if (blocks.isEmpty()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Legend(BLUE, "8–13")
-                        Legend(ORANGE, "13–17")
-                        Legend(PURPLE, "17–21")
-                        Legend(GREEN, "Livré")
-                    }
-                } else {
-                    // Each block of the day: from its first arrival to the end of its last delivery.
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        dayStops.map { it.block }.distinct().forEach { b ->
-                            blocks[b]?.let { (from, to) ->
-                                Column {
-                                    Legend(blockColor(b), blockLabel(b))
-                                    Text(
-                                        "${clock(from)}–${clock(to)} · ${duration(to - from)}",
-                                        fontSize = 11.sp, color = Color(0xFF15171A), fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                routeMsg?.let {
-                    Text(it, fontSize = 11.sp, color = GREY, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
-                }
+                MapPanel(view, current, routeMsg, onGo = { go(it) }, onList = { showMap = false }, onTomtom = { Handoff.tomtom(ctx, it) })
+            } else {
+                if (dayStops.isEmpty()) Text("Aucun arrêt ce jour-là.", color = MUTED, modifier = Modifier.weight(1f).padding(16.dp))
+                else ClientList(
+                    view, "${t.id} $day", Modifier.weight(1f),
+                    onDone = { s ->
+                        done = Store.setDone(ctx, t.id, s.n, if (s.n in done) null else System.currentTimeMillis())
+                        nowMs = System.currentTimeMillis()
+                        cur = null
+                    },
+                    onTomtom = { Handoff.tomtom(ctx, it) },
+                    onGoogle = { Handoff.google(ctx, it) },
+                    onCall = { Handoff.call(ctx, it) },
+                    onCopy = { Handoff.copy(ctx, it.fullAddress) },
+                )
+                MapBar { showMap = true }
             }
             }
         }
@@ -874,137 +905,6 @@ private fun CloudDialog(tours: List<CloudTour>, openId: String?, onOpen: (CloudT
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Fermer") } },
     )
-}
-
-@Composable
-private fun Legend(c: Color, label: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(10.dp).clip(CircleShape).background(c))
-        Spacer(Modifier.width(4.dp))
-        Text(label, fontSize = 11.5.sp, color = GREY)
-    }
-}
-
-/** Long-press window: every phone number on the receipt; tap one to call. */
-@Composable
-private fun PhonesDialog(s: Stop, number: Int, isDone: Boolean, onClose: () -> Unit) {
-    val ctx = LocalContext.current
-    Dialog(onDismissRequest = onClose) {
-        Surface(shape = RoundedCornerShape(22.dp), color = Color.White, shadowElevation = 8.dp) {
-            Column(Modifier.fillMaxWidth().padding(18.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        Modifier.size(36.dp).clip(CircleShape).background(if (isDone) GREEN else blockColor(s.block)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(if (isDone) "✓" else number.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Client ${s.client}", fontWeight = FontWeight.Bold, fontSize = 19.sp, color = Color(0xFF15171A))
-                        Text(blockLabel(s.block), fontSize = 13.sp, color = GREY)
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                if (s.phones.isEmpty()) {
-                    Text("Aucun numéro sur le bon pour ce client.", color = GREY, fontSize = 14.sp, modifier = Modifier.padding(vertical = 8.dp))
-                }
-                s.phones.forEach { p ->
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp))
-                            .background(Color(0xFFF4F5F3))
-                            .clickable {
-                                try {
-                                    ctx.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + p.number.filter { it.isDigit() })))
-                                } catch (e: Exception) {
-                                }
-                            }
-                            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(p.number, fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF15171A))
-                            p.label?.let { Text(it.replaceFirstChar { c -> c.uppercase() }, fontSize = 12.5.sp, color = GREY) }
-                        }
-                        Box(Modifier.size(42.dp).clip(CircleShape).background(GREEN), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Phone, "Appeler", tint = Color.White, modifier = Modifier.size(22.dp))
-                        }
-                    }
-                }
-                Spacer(Modifier.height(10.dp))
-                OutlinedButton(onClick = onClose, modifier = Modifier.fillMaxWidth().height(44.dp)) { Text("Fermer") }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalFoundationApi::class)
-/** The client card: stop and client n°, time block, ← →, Livré, TomTom GO and Google Maps. Nothing else. */
-@Composable
-private fun StopCard(
-    s: Stop,
-    arrival: Int?,
-    number: Int,
-    pos: Int,
-    count: Int,
-    doneAt: Long?,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
-    onDone: () -> Unit,
-) {
-    val ctx = LocalContext.current
-    val isDone = doneAt != null
-    val shape = RoundedCornerShape(12.dp)
-    var phones by remember(s.n) { mutableStateOf(false) }
-    if (phones) PhonesDialog(s, number, isDone) { phones = false }
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).clip(shape)
-            .background(if (isDone) GREEN_SOFT else Color.White)
-            .border(1.dp, if (isDone) GREEN else LINE, shape)
-            // Long-press the card: the client's phone numbers (the card stays small for the map).
-            .combinedClickable(onClick = {}, onLongClick = { phones = true })
-            .padding(horizontal = 6.dp, vertical = 6.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onPrev, enabled = pos > 0, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(40.dp)) {
-                Text("←", fontSize = 20.sp)
-            }
-            Box(
-                Modifier.size(28.dp).clip(CircleShape).background(if (isDone) GREEN else blockColor(s.block)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(if (isDone) "✓" else number.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            }
-            Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f)) {
-                Text("Client ${s.client}", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = if (isDone) GREEN else Color(0xFF15171A))
-                Text(
-                    blockLabel(s.block) + "  ·  ${pos + 1} / $count" +
-                        (doneAt?.let { "  ·  livré " + SimpleDateFormat("HH:mm", Locale.CANADA_FRENCH).format(Date(it)) }
-                            ?: arrival?.let { "  ·  arrivée ~${clock(it)}" } ?: ""),
-                    fontSize = 12.sp, color = GREY, maxLines = 1,
-                )
-            }
-            TextButton(onClick = onNext, enabled = pos < count - 1, contentPadding = PaddingValues(0.dp), modifier = Modifier.width(40.dp)) {
-                Text("→", fontSize = 20.sp)
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp, start = 4.dp, end = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Button(
-                onClick = onDone,
-                modifier = Modifier.weight(1f).height(40.dp),
-                colors = if (isDone) ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = GREY)
-                else ButtonDefaults.buttonColors(containerColor = GREEN),
-                contentPadding = PaddingValues(horizontal = 4.dp),
-            ) { Text(if (isDone) "Annuler" else "Livré", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
-            OutlinedButton(onClick = { Handoff.tomtom(ctx, s) }, modifier = Modifier.weight(1f).height(40.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
-                Text("TomTom GO", fontSize = 13.sp)
-            }
-            OutlinedButton(onClick = { Handoff.google(ctx, s) }, modifier = Modifier.weight(1f).height(40.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
-                Text("Google", fontSize = 13.sp)
-            }
-        }
-    }
 }
 
 @Composable

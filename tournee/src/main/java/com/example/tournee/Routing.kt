@@ -23,11 +23,12 @@ data class TruckRoute(
  * weight may take through the stops, in order. Only the app calls it, with the key typed in Settings.
  */
 object Routing {
-    suspend fun truckRoute(key: String, truck: Truck, points: List<DoubleArray>): TruckRoute = withContext(Dispatchers.IO) {
+    /** With [live], the drive starts now and counts the traffic TomTom sees at this moment. */
+    suspend fun truckRoute(key: String, truck: Truck, points: List<DoubleArray>, live: Boolean = false): TruckRoute = withContext(Dispatchers.IO) {
         require(points.size >= 2) { "Il faut au moins deux arrêts placés sur la carte." }
         val locs = points.take(150).joinToString(":") { "${it[0]},${it[1]}" }
         val q = StringBuilder("key=" + URLEncoder.encode(key, "UTF-8"))
-        q.append("&travelMode=truck&vehicleCommercial=true&routeType=fastest&traffic=false&computeBestOrder=false")
+        q.append("&travelMode=truck&vehicleCommercial=true&routeType=fastest&traffic=$live&computeBestOrder=false")
         truck.height?.let { q.append("&vehicleHeight=$it") }
         truck.width?.let { q.append("&vehicleWidth=$it") }
         truck.length?.let { q.append("&vehicleLength=$it") }
