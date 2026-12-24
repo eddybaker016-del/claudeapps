@@ -45,6 +45,18 @@ public class WindowsPageTests
         var r = SfcLog.Read("x [SR] Verify complete\nx [SR] Cannot verify component files for Foo\nx [SR] Cannot repair member file [l:14{7}]\"url.dll\" of Microsoft-Windows-IE, Version = 6\nx [SR] Cannot repair member file [l:14{7}]\"url.dll\" of Microsoft-Windows-IE, Version = 6\nx [SR] Repairing corrupted file [ml:520{260},l:36{18}]\"\\??\\C:\\Windows\\inf\"[l:18{9}]\"netnb.inf\" from store\nx other \"no.dll\" Cannot repair");
         Assert.True(r.Finished); Assert.Equal(["Foo", "url.dll", @"C:\Windows\inf\netnb.inf"], r.Damaged);
     }
+    [Fact] public void Damage_the_way_windows_11_writes_it()
+    {
+        var r = SfcLog.Read("""
+            2026-12-24 03:40:06, Info                  CSI    00000090 Hashes for file member [l:8]'clip.exe' do not match.
+            2026-12-24 03:40:06, Info                  CSI    00000091 [SR] Repairing file \??\C:\Windows\System32\\clip.exe from store
+            2026-12-24 03:40:07, Info                  CSI    00000092 [SR] Verify complete
+            2026-12-24 03:40:07, Info                  CSI    00000093 [SR] Verifying 100 components
+            2026-12-24 03:40:07, Info                  CSI    00000094 [SR] Beginning Verify and Repair transaction
+            """);
+        Assert.Equal([@"C:\Windows\System32\clip.exe"], r.Damaged);
+    }
+    [Fact] public void A_note_it_does_not_know_never_counts_as_clean() => Assert.Equal(["Something new about x.dll"], SfcLog.Read("CSI 1 [SR] Verify complete\nCSI 2 [SR] Something new about x.dll").Damaged);
     [Fact] public void A_check_that_did_not_finish_is_not_clean() => Assert.Equal((false, 0), Sfc("Info CSI 1 [SR] Verifying 100 components"));
     static (bool, int) Sfc(string s) => (SfcLog.Read(s).Finished, SfcLog.Read(s).Damaged.Count);
 

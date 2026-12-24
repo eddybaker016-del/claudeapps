@@ -160,7 +160,7 @@ Check 'a changed Windows file is found' ($t -match '^unknown +.*\\clip\.exe')
 Check 'and no false alarm about changed files' (-not ($t -match '^changed'))
 $took = Measure-Command { $script:t = @(& $Exe check deep) }; $t; "took $([int]$took.TotalSeconds) s"
 Check 'the full Windows check finishes' ($t[-1] -match '^done: ')
-Check 'and names the changed file' ($t -match '^changed +.*clip\.exe')
+Check 'and names the changed file' ($t -match '^changed +C:\\Windows\\System32\\clip\.exe')
 Check 'without repairing it'       ([Convert]::ToBase64String([IO.File]::ReadAllBytes($own)) -eq [Convert]::ToBase64String($b))
 $t = @(& $Exe check file $victim); $t
 Check 'Defender answers or says it cannot' ($t[-1] -match '^done: 1 good|^failed: .*Defender could not')

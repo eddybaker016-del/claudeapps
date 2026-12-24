@@ -118,15 +118,20 @@ public static partial class SfcLog
     [GeneratedRegex("\\]\"(?<n>[^\"]+)\"")] private static partial Regex Quoted();
     [GeneratedRegex(@"(\d{1,3})\s*%")] private static partial Regex Number();
     public static int? Percent(string line) => Number().Match(line) is { Success: true } m ? int.Parse(m.Groups[1].Value) : null;
+    [GeneratedRegex(@"^Repair\w+ (?:corrupted )?file (?<n>.+?) from |^Cannot verify component files for (?<n>[^,]+)")] private static partial Regex Plain();
+    static readonly string[] routine = ["Verifying ", "Verify complete", "Beginning Verify"];
     public static (bool Finished, List<string> Damaged) Read(string log)
     {
         var (finished, damaged) = (false, new List<string>());
         foreach (var line in log.Split('\n').Where(l => l.Contains("[SR]")))
         {
-            finished |= line.Contains("Verify complete");
-            if (!new[] { "Cannot repair", "Cannot verify", "corrupted" }.Any(w => line.Contains(w, StringComparison.OrdinalIgnoreCase))) continue;
-            var names = Quoted().Matches(line).Select(m => m.Groups["n"].Value.Replace(@"\??\", "").Replace(@"??\", "")).ToList();
-            var what = names.Count > 0 ? string.Join('\\', names) : line[(line.LastIndexOf(" for ") is > 0 and var i ? i + 5 : line.IndexOf("[SR]") + 5)..].Trim();
+            var note = line[(line.IndexOf("[SR]") + 4)..].Trim();
+            finished |= note.StartsWith("Verify complete");
+            // Everything else is about a file that is not right, also in words this doesn't know: better a strange line than a wrong "all good".
+            if (routine.Any(note.StartsWith)) continue;
+            var names = Quoted().Matches(note).Select(m => m.Groups["n"].Value).ToList();
+            var what = names.Count > 0 ? string.Join('\\', names) : Plain().Match(note) is { Success: true } m ? m.Groups["n"].Value : note;
+            what = what.Replace(@"\??\", "").Replace(@"??\", "").Replace(@"\\", @"\");
             if (!damaged.Contains(what)) damaged.Add(what);
         }
         return (finished, damaged);
