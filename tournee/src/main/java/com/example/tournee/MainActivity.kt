@@ -253,6 +253,8 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
     var offer by remember { mutableStateOf<CloudTour?>(null) }
     var later by remember { mutableStateOf(emptySet<CloudTour>()) }
     var cloudList by remember { mutableStateOf<List<CloudTour>?>(null) }
+    var deleteTour by remember { mutableStateOf<CloudTour?>(null) }
+    var deleteReport by remember { mutableStateOf<Report?>(null) }
 
     fun use(name: String, text: String, t: Tour) {
         // A corrected tour can have other stop numbers: the green stops follow their client.
@@ -329,6 +331,18 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
     /** The list of tours online, to open any of them by hand. */
     fun showCloudList() = online("Recherche des tournées…") { cloudList = Cloud.list(githubKey) }
 
+    /** Deletes a tour online, then shows the list again without it. */
+    fun deleteOnline(c: CloudTour) {
+        val left = cloudList?.minus(c)
+        cloudList = null
+        online("Suppression…") {
+            Cloud.delete(githubKey, c)
+            if (offer?.id == c.id) offer = null
+            status = "${c.title} supprimée."
+            cloudList = left
+        }
+    }
+
     fun showAlbums() {
         if (waiting != null) status = "Claude travaille déjà sur une demande."
         else online("Vérification des photos…") { albums = Cloud.albums(githubKey) }
@@ -343,6 +357,17 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
     }
 
     fun showReports() = online("Recherche des rapports…") { reports = Cloud.reports(githubKey) }
+
+    /** Deletes a report online, then shows the list again without it. */
+    fun deleteOnline(r: Report) {
+        val left = reports?.minus(r)
+        reports = null
+        online("Suppression…") {
+            Cloud.delete(githubKey, r, File(ctx.cacheDir, "rapports"))
+            status = "Rapport supprimé."
+            reports = left
+        }
+    }
 
     fun stamp() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
 
@@ -735,8 +760,15 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
     }
     albums?.let { l -> AlbumsDialog(l, onPick = { requestTour(it) }) { albums = null } }
     receiptAlbums?.let { l -> ReportDialog(l, weekTours, onMake = { ids, folders -> requestReport(ids, folders) }) { receiptAlbums = null } }
-    reports?.let { l -> ReportsDialog(l, onOpen = { r, share -> openReport(r, share) }) { reports = null } }
-    cloudList?.let { l -> CloudDialog(l, tour?.id, onOpen = { openCloudNow(it) }) { cloudList = null } }
+    reports?.let { l -> ReportsDialog(l, onOpen = { r, share -> openReport(r, share) }, onDelete = { deleteReport = it }) { reports = null } }
+    cloudList?.let { l -> CloudDialog(l, tour?.id, onOpen = { openCloudNow(it) }, onDelete = { deleteTour = it }) { cloudList = null } }
+    deleteTour?.let { c ->
+        val open = if (c.id == tour?.id) " Elle reste ouverte sur ce téléphone jusqu'à ce que vous la retiriez." else ""
+        ConfirmDelete("Supprimer ${c.title} ?", "Elle sera supprimée en ligne, pour tous vos appareils.$open", { deleteOnline(c) }) { deleteTour = null }
+    }
+    deleteReport?.let { r ->
+        ConfirmDelete("Supprimer ce rapport ?", "${r.name}\n\nIl sera supprimé en ligne. Vos photos de reçus restent.", { deleteOnline(r) }) { deleteReport = null }
+    }
 
     if (showSettings) {
         SettingsScreen(
@@ -859,9 +891,21 @@ private fun ReportDialog(albums: List<Album>, weekTours: List<String>, onMake: (
     )
 }
 
-/** The expense reports: tap one to open the PDF, or share it. */
+/** Asks before deleting something online. */
 @Composable
-private fun ReportsDialog(reports: List<Report>, onOpen: (Report, Boolean) -> Unit, onClose: () -> Unit) {
+private fun ConfirmDelete(title: String, text: String, onDelete: () -> Unit, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text(title) },
+        text = { Text(text) },
+        confirmButton = { TextButton(onClick = { onClose(); onDelete() }) { Text("Supprimer", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Annuler") } },
+    )
+}
+
+/** The expense reports: tap one to open the PDF, share it, or delete it online. */
+@Composable
+private fun ReportsDialog(reports: List<Report>, onOpen: (Report, Boolean) -> Unit, onDelete: (Report) -> Unit, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Mes rapports") },
@@ -872,6 +916,7 @@ private fun ReportsDialog(reports: List<Report>, onOpen: (Report, Boolean) -> Un
                     Row(Modifier.fillMaxWidth().clickable { onOpen(r, false) }, verticalAlignment = Alignment.CenterVertically) {
                         Text(r.name.removeSuffix(".pdf"), fontWeight = FontWeight.SemiBold, fontSize = 14.sp, modifier = Modifier.weight(1f).padding(vertical = 12.dp))
                         IconButton(onClick = { onOpen(r, true) }) { Icon(Icons.Default.Share, "Partager", tint = GREEN) }
+                        IconButton(onClick = { onDelete(r) }) { Icon(Icons.Default.Delete, "Supprimer", tint = GREY) }
                     }
                     HorizontalDivider(color = LINE)
                 }
@@ -886,9 +931,9 @@ private fun photoCount(a: Album): String {
     return if (a.complete) n else "Envoi en cours : $n pour le moment. Réessayez dans un instant."
 }
 
-/** The tours online, newest day first; tap one to open it. */
+/** The tours online, newest day first; tap one to open it, or delete it online. */
 @Composable
-private fun CloudDialog(tours: List<CloudTour>, openId: String?, onOpen: (CloudTour) -> Unit, onClose: () -> Unit) {
+private fun CloudDialog(tours: List<CloudTour>, openId: String?, onOpen: (CloudTour) -> Unit, onDelete: (CloudTour) -> Unit, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Tournées en ligne") },
@@ -896,9 +941,12 @@ private fun CloudDialog(tours: List<CloudTour>, openId: String?, onOpen: (CloudT
             if (tours.isEmpty()) Text("Aucune tournée en ligne pour le moment.")
             LazyColumn {
                 items(tours.sortedByDescending { it.first }) { c ->
-                    Column(Modifier.fillMaxWidth().clickable { onOpen(c) }.padding(vertical = 10.dp)) {
-                        Text(c.title + if (c.id == openId) " (ouverte)" else "", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
-                        Text(c.dates, fontSize = 13.sp, color = GREY)
+                    Row(Modifier.fillMaxWidth().clickable { onOpen(c) }, verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                            Text(c.title + if (c.id == openId) " (ouverte)" else "", fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            Text(c.dates, fontSize = 13.sp, color = GREY)
+                        }
+                        IconButton(onClick = { onDelete(c) }) { Icon(Icons.Default.Delete, "Supprimer", tint = GREY) }
                     }
                     HorizontalDivider(color = LINE)
                 }
