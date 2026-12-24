@@ -235,6 +235,8 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
     var lastDoneTap by remember { mutableLongStateOf(0L) }
     // The day's map, opened with the Carte button; the list otherwise.
     var showMap by rememberSaveable { mutableStateOf(false) }
+    /** The time blocks closed by a tap on their title: "tour day block". */
+    var closed by rememberSaveable { mutableStateOf(emptyList<String>()) }
     // The real time, kept going while the app is on screen.
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var routeMsg by remember { mutableStateOf<String?>(null) }
@@ -608,7 +610,12 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
     }
 
     // A pin leads to its client in the list.
-    holder.onPinTapped = { n -> cur = n; showMap = false }
+    holder.onPinTapped = { n ->
+        // A client picked on the map must show, even in a closed block.
+        dayStops.firstOrNull { it.n == n }?.let { closed = closed - "${t?.id} $day ${it.block}" }
+        cur = n
+        showMap = false
+    }
     BackHandler(enabled = showMap && t != null) { cur = null; showMap = false }
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -725,6 +732,8 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
                     if (dayStops.isEmpty()) Text("Aucun arrêt ce jour-là.", color = MUTED, modifier = Modifier.padding(16.dp))
                     else ClientList(
                         view, "${t.id} $day", current,
+                        closed = dayStops.map { it.block }.filter { "${t.id} $day $it" in closed }.toSet(),
+                        onBlock = { b -> "${t.id} $day $b".let { closed = if (it in closed) closed - it else closed + it } },
                         onDone = tap@{ s ->
                             // Annuler takes the place of Livré: a double tap must not undo it at once.
                             if (System.currentTimeMillis() - lastDoneTap < 800) return@tap
