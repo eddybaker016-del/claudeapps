@@ -58,6 +58,8 @@ public interface IPc
     /// Text of a small file, or null.
     string? ReadText(string path);
     IEnumerable<string> SteamManifests(string steamapps);
+    /// Whether a recorded thing that isn't a file is still there.
+    bool Exists(Item x);
     /// Everything new since the last call to Rebase.
     IReadOnlyList<Thing> NewSince();
     void Rebase();

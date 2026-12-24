@@ -35,6 +35,14 @@ public static partial class Rules
         return IsInstaller(exe) || (!madeBySetup && WinPath.Parent(setup) is { Length: > 3 } home && WinPath.IsUnder(exe, home));
     }
 
+    /// Programs that put other programs, games or addons on the PC for you.
+    public static bool IsLauncher(string exe) => Is(WinPath.Name(exe), "steam.exe", "steamservice.exe", "curseforge.exe", "overwolf.exe", "wowup.exe", "battle.net.exe", "agent.exe", "epicgameslauncher.exe", "galaxyclient.exe");
+    /// Programs you use to copy files yourself. Windows copies with dllhost after asking for permission.
+    public static bool ByHand(string exe) => Is(WinPath.Name(exe), "explorer.exe", "dllhost.exe", "7zfm.exe", "7zg.exe", "winrar.exe", "bandizip.exe", "peazip.exe", "cmd.exe", "powershell.exe", "pwsh.exe", "robocopy.exe", "xcopy.exe");
+    /// Updaters run setups all the time. Only one you started from your own files is worth saving.
+    public static bool WorthKeeping(string setup) => IsMsi(setup) || !(WinPath.Has(setup, @"\Program Files\") || WinPath.Has(setup, @"\Program Files (x86)\") || WinPath.Has(setup, @"\ProgramData\") || WinPath.Has(setup, @"\AppData\") || WinPath.IsUnder(setup, @"C:\Windows"));
+    public static bool IsMsi(string exe) => Is(WinPath.Name(exe), "msiexec.exe");
+
     [GeneratedRegex(@"visual c\+\+.*(redist|runtime)|\.net .*(runtime|framework|host)|desktop runtime|asp\.net core|webview2|directx|physx|openal|\bxna\b|vulkan runtime", RegexOptions.IgnoreCase)]
     private static partial Regex RuntimeName();
     /// Parts that many programs bring along. They never give an install its name.
@@ -69,7 +77,8 @@ public static partial class Rules
     static readonly string[] noise = [@"\$Recycle.Bin\", @"\System Volume Information\", @"\Windows\Prefetch\", @"\Windows\Logs\", @"\Windows\SoftwareDistribution\",
         @"\Windows\System32\config\", @"\Windows\System32\LogFiles\", @"\Windows\System32\sru\", @"\Windows\System32\winevt\", @"\Windows\appcompat\",
         @"\Windows\ServiceState\", @"\Microsoft\Windows\Recent\", @"\Microsoft\Windows\WER\", @"\Microsoft\Windows\INetCache\", @"\ProgramData\Microsoft\Windows Defender\",
-        @"\ProgramData\USOShared\", @"\CrashDumps\", @"\AppData\Local\Microsoft\Windows\", @"\Windows\System32\Tasks\"];
+        @"\ProgramData\USOShared\", @"\CrashDumps\", @"\AppData\Local\Microsoft\Windows\", @"\Windows\System32\Tasks\",
+        @"\steamapps\downloading\", @"\steamapps\temp\", @"\steamapps\shadercache\"];
     /// Files Windows itself writes all day.
     public static bool IsNoise(string path) => noise.Any(n => WinPath.Has(path, n)) || WinPath.Ext(path) == ".etl" || WinPath.Name(path).StartsWith("ntuser.dat", Any);
     public static bool IsTemp(string p) => WinPath.Has(p, @"\AppData\Local\Temp\") || WinPath.Has(p, @"\SquirrelTemp\") || WinPath.IsUnder(p, @"C:\Windows\Installer") || WinPath.IsUnder(p, @"C:\Windows\Temp");

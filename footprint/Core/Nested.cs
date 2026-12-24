@@ -55,6 +55,14 @@ public static partial class Nested
         return d;
     }
 
+    /// Steam's number for a game it still has installed. Steam must remove those itself, or it keeps showing them.
+    public static string? SteamId(TrackedProgram p, Func<string, IEnumerable<string>> manifests)
+    {
+        var i = p.Folder.IndexOf(@"\steamapps\common\", StringComparison.OrdinalIgnoreCase);
+        if (p.Kind != ProgramKind.Game || i < 0) return null;
+        return manifests(p.Folder[..(i + 10)]).Select(ParseAcf).FirstOrDefault(m => m.GetValueOrDefault("installdir", "").Equals(WinPath.Name(p.Folder), StringComparison.OrdinalIgnoreCase))?.GetValueOrDefault("appid");
+    }
+
     /// The addon's title from its .toc file, without WoW's colour codes.
     public static string? TocTitle(string toc)
     {
