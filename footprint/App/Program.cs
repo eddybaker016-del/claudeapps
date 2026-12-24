@@ -80,19 +80,17 @@ sealed class MainWindow : Form
         MinimumSize = new Size(420, 500);
         StartPosition = FormStartPosition.CenterScreen;
         Controls.Add(web);
-        var data = Environment.GetEnvironmentVariable("FOOTPRINT_DATA") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Footprint");
-        SafeFolder.Make(data);
-        store = new Store(Path.Combine(data, "footprint.db"));
-        var backups = Path.Combine(data, "Backups");
-        api = new Api(store, new Remover(store, new WindowsItems(), backups), backups, f => Invoke(f));
+        store = Data.Open();
+        api = new Api(store, Data.Remover(store), f => Invoke(f), o => { if (IsHandleCreated) BeginInvoke(() => Send(o)); });
         var menu = new ContextMenuStrip();
         menu.Items.Add("Open Footprint", null, (_, _) => Open());
         menu.Items.Add("Stop watching and quit", null, (_, _) => { quitting = true; Close(); });
-        tray = new NotifyIcon { Icon = Icon, Text = "Footprint is watching for installs", ContextMenuStrip = menu, Visible = true };
+        tray = new NotifyIcon { Icon = Icon, Text = "Footprint is starting", ContextMenuStrip = menu, Visible = true };
         tray.DoubleClick += (_, _) => Open();
         tray.BalloonTipClicked += (_, _) => Open();
         _ = Handle; // so background work can reach this window even while it is hidden
-        new Thread(Watch) { IsBackground = true, Name = "watch" }.Start();
+        watching = new Thread(Watch) { IsBackground = true, Name = "watch" };
+        watching.Start();
         _ = Load();
     }
 
@@ -107,23 +105,31 @@ sealed class MainWindow : Form
         Activate();
     }
 
+    readonly Thread watching;
     void Watch()
     {
-        try
-        {
-            using var w = new Watcher(store, api.KeepIn);
-            w.Notice += m => BeginInvoke(() => Notice(m));
-            w.Run(stop.Token);
-        }
-        catch (Exception e) when (!stop.IsCancellationRequested) { BeginInvoke(() => { problem = e.Message; Notice("Footprint could not start watching: " + e.Message); }); }
+        var w = new Watcher(store, api.KeepIn);
+        w.Notice += m => OnWindow(() => Notice(m));
+        w.Downloaded += api.Note;
+        w.State += p => OnWindow(() => Watching(p));
+        w.Run(stop.Token);
+    }
+    void OnWindow(Action a) { try { BeginInvoke(a); } catch (InvalidOperationException) { } } // the window is closing
+
+    void Watching(string? why)
+    {
+        if (why != null && api.Problem != why && why != "Starting") tray.ShowBalloonTip(6000, "Footprint is not watching", why, ToolTipIcon.Warning);
+        api.Problem = why;
+        tray.Text = why == null ? "Footprint is watching for installs" : "Footprint is NOT watching";
+        Send(new { ev = "watching", problem = why });
     }
 
-    string? problem;
     void Notice(string m)
     {
-        if (m.StartsWith("Installed") || m.StartsWith("Updated") || m.Contains("could not")) tray.ShowBalloonTip(6000, "Footprint", m, ToolTipIcon.None);
+        var done = m.StartsWith("Installed") || m.StartsWith("Updated");
+        if (done) tray.ShowBalloonTip(6000, "Footprint", m, ToolTipIcon.None);
         Send(new { ev = "notice", text = m });
-        if (m.StartsWith("Installed") || m.StartsWith("Updated")) System.Threading.Tasks.Task.Run(api.BackUpInstallers);
+        if (done) System.Threading.Tasks.Task.Run(api.BackUpInstallers);
     }
 
     void Send(object o) { if (web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(o, json)); }
@@ -145,9 +151,9 @@ sealed class MainWindow : Form
         c.Settings.AreDefaultContextMenusEnabled = c.Settings.AreDevToolsEnabled = c.Settings.IsStatusBarEnabled = c.Settings.AreBrowserAcceleratorKeysEnabled = false;
         c.SetVirtualHostNameToFolderMapping("footprint.example", Path.Combine(AppContext.BaseDirectory, "ui"), CoreWebView2HostResourceAccessKind.Deny);
         // This window runs as administrator, so it only ever shows its own pages.
-        c.NavigationStarting += (_, e) => e.Cancel = !e.Uri.StartsWith(Home);
+        c.NavigationStarting += (_, e) => e.Cancel = !e.Uri.StartsWith(Home, StringComparison.Ordinal);
         c.NewWindowRequested += (_, e) => e.Handled = true;
-        c.WebMessageReceived += (_, e) => { if (e.Source.StartsWith(Home)) _ = Answer(e.WebMessageAsJson); };
+        c.WebMessageReceived += (_, e) => { if (e.Source.StartsWith(Home, StringComparison.Ordinal)) _ = Answer(e.WebMessageAsJson); };
         c.Navigate(Home + "index.html");
         if (smoke != null) await Smoke(c);
     }
@@ -166,7 +172,6 @@ sealed class MainWindow : Form
         }
         catch (Exception e) { reply = JsonSerializer.Serialize(new { id, error = e.Message }, json); }
         if (!IsDisposed) web.CoreWebView2.PostWebMessageAsJson(reply);
-        if (problem != null) Send(new { ev = "notice", text = "Footprint could not start watching: " + problem });
     }
 
     /// Test run: opens every page, saves a picture of each and reports any error.
@@ -203,6 +208,7 @@ sealed class MainWindow : Form
         }
         stop.Cancel();
         tray.Visible = false;
+        watching.Join(TimeSpan.FromSeconds(8)); // saves an install that is still going
         base.OnFormClosing(e);
     }
 }

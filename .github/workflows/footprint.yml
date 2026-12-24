@@ -30,9 +30,9 @@ jobs:
       - name: Build
         run: |
           dotnet publish Tracker -c Release -r win-x64 --self-contained -o cli
-          dotnet publish App -c Release -r win-x64 --self-contained -o out "-p:Version=0.1.$env:GITHUB_RUN_NUMBER"
+          dotnet publish App -c Release -r win-x64 --self-contained -o out "-p:Version=0.2.$env:GITHUB_RUN_NUMBER"
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=0.1.$env:GITHUB_RUN_NUMBER" setup.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=0.2.$env:GITHUB_RUN_NUMBER" setup.iss
           Get-Item FootprintSetup.exe
       - name: Try the engine with real installs
         env:
@@ -64,7 +64,7 @@ jobs:
       - name: Put the new setup on the footprint release
         run: |
           gh run download "$GITHUB_RUN_ID" -n FootprintSetup
-          NOTES="Footprint for Windows 10 and 11, version 0.1.$GITHUB_RUN_NUMBER. Download FootprintSetup.exe and run it."
+          NOTES="Footprint for Windows 10 and 11, version 0.2.$GITHUB_RUN_NUMBER. Download FootprintSetup.exe and run it."
           gh release view footprint >/dev/null 2>&1 || gh release create footprint --title Footprint --notes "$NOTES" --target "$GITHUB_SHA" --latest=false
           gh release upload footprint FootprintSetup.exe --clobber
           gh release edit footprint --notes "$NOTES" --latest=false

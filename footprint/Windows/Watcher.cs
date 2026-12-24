@@ -7,73 +7,112 @@ using Microsoft.Diagnostics.Tracing.Session;
 
 namespace Footprint.Windows;
 
-/// Listens to Windows' own event log of file and process activity (ETW) and feeds the engine.
-public sealed class Watcher(Store store, Func<string?> installers) : IDisposable
+/// Listens to Windows' own event log of file and process activity (ETW) and feeds the engine. Starts again by itself after a problem.
+public sealed class Watcher(Store store, Func<string?> installers)
 {
     const string FileProvider = "Microsoft-Windows-Kernel-File", ProcessProvider = "Microsoft-Windows-Kernel-Process";
     const ulong CreateNewFile = 0x1000, DeletePath = 0x400, RenamePath = 0x800, Processes = 0x10;
     const int Created = 30, Deleted = 26, Renamed = 27, Started = 1, Stopped = 2;
+    static readonly TimeSpan compare = TimeSpan.FromMinutes(30);
 
-    readonly BlockingCollection<Action<Engine>> queue = [];
-    readonly List<(string Device, string Drive)> drives = Drives();
-    readonly TraceEventSession session = new("Footprint-Files") { BufferSizeMB = 256, StopOnDispose = true };
+    List<(string Device, string Drive)> drives = Drives();
+    DateTime drivesRead;
+    BlockingCollection<Action<Engine>> queue = [];
+    int count; // events handled, for the log
+
     public static bool Verbose { get; set; }
     public event Action<string>? Notice;
+    public event Action<string>? Downloaded;
+    /// Null while watching, otherwise why not.
+    public event Action<string?>? State;
 
     public void Run(CancellationToken stop)
     {
-        var probe = new WindowsProbe(installers);
-        var engine = new Engine(store, probe) { SteamManifests = WindowsProbe.SteamManifests, Installers = installers };
+        // Two listeners would take the events away from each other.
+        using var only = new Mutex(false, @"Global\Footprint-Watching");
+        var told = false;
+        while (true)
+        {
+            try { if (only.WaitOne(1000)) break; } catch (AbandonedMutexException) { break; }
+            if (stop.IsCancellationRequested) return;
+            if (!told) { told = true; State?.Invoke("Another Footprint is already watching"); }
+        }
+        try
+        {
+            for (var wait = 5; !stop.IsCancellationRequested; wait = Math.Min(wait * 2, 300))
+            {
+                var began = DateTime.UtcNow;
+                try { Watch(stop); }
+                catch (Exception e) when (!stop.IsCancellationRequested) { State?.Invoke(e.Message); }
+                if (DateTime.UtcNow - began > TimeSpan.FromMinutes(10)) wait = 5;
+                stop.WaitHandle.WaitOne(TimeSpan.FromSeconds(wait));
+            }
+        }
+        finally { only.ReleaseMutex(); }
+    }
+
+    void Watch(CancellationToken stop)
+    {
+        queue = [];
+        var pc = new WindowsPc(store, installers);
+        var engine = new Engine(store, pc) { Installers = installers };
         engine.Notice += m => Notice?.Invoke(m);
-        probe.Rebase();
-        session.Source.Dynamic.All += Handle;
+        engine.Downloaded += f => Downloaded?.Invoke(f);
+        pc.Rebase();
+        using var session = new TraceEventSession("Footprint-Files") { BufferSizeMB = 128, StopOnDispose = true };
+        session.Source.Dynamic.All += e => { try { Handle(e); } catch (Exception x) when (x is FormatException or InvalidCastException or ArgumentException or IndexOutOfRangeException) { if (Verbose) Console.WriteLine("  unreadable event: " + x.Message); } };
         session.EnableProvider(FileProvider, TraceEventLevel.Informational, CreateNewFile | DeletePath | RenamePath);
         session.EnableProvider(ProcessProvider, TraceEventLevel.Informational, Processes);
         foreach (var (pid, parent, exe) in Running()) engine.Seed(pid, parent, exe);
-        var reader = new Thread(() => session.Source.Process()) { IsBackground = true, Name = "events" };
-        reader.Start();
+        var ended = false;
+        new Thread(() => { try { session.Source.Process(); } catch (Exception x) when (x is InvalidOperationException or ObjectDisposedException or COMException) { } ended = true; }) { IsBackground = true, Name = "events" }.Start();
+        State?.Invoke(null);
         Notice?.Invoke("Watching");
-        using var net = new NetWatcher(store);
-        var (lost, based, ticked) = (0, DateTime.UtcNow, DateTime.UtcNow);
+        using var net = NetWatcher.Start(store);
+        engine.Prune(DateTime.UtcNow);
+
+        var (lost, compared, ticked) = (0, DateTime.UtcNow, DateTime.UtcNow);
         while (!stop.IsCancellationRequested)
         {
-            if (queue.TryTake(out var a, 500)) a(engine);
+            if (ended) throw new InvalidOperationException("Windows stopped sending events");
+            if (queue.TryTake(out var a, 500)) { Try(() => a(engine)); count++; }
             if (DateTime.UtcNow - ticked < TimeSpan.FromSeconds(1)) continue;
             ticked = DateTime.UtcNow;
             if (session.EventsLost > lost) { lost = session.EventsLost; engine.EventsLost(); Notice?.Invoke($"Windows dropped {lost} events"); }
-            // An event is worked on before time moves on, so a busy moment can't close an install early.
-            if (queue.Count == 0) engine.Tick(ticked);
-            net.Save(ticked);
-            // Running programs add keys too. A regular new baseline keeps those out of the next install.
-            if (!engine.Busy && ticked - based > TimeSpan.FromMinutes(30)) { probe.Rebase(); based = ticked; }
+            // Events are worked on before time moves on, so a busy moment can't close an install early.
+            if (queue.Count == 0) Try(() => engine.Tick(ticked));
+            Try(() => net?.Save(ticked));
+            if (!engine.Busy && queue.Count == 0 && ticked - compared > compare) { Try(() => engine.Background(ticked)); compared = DateTime.UtcNow; }
         }
+        engine.Close(DateTime.UtcNow);
+    }
+
+    /// One odd event must not end the watching.
+    void Try(Action a)
+    {
+        try { a(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or COMException or Microsoft.Data.Sqlite.SqliteException or System.Security.SecurityException) { Notice?.Invoke("Skipped one thing: " + e.Message); }
     }
 
     void Handle(TraceEvent e)
     {
-        var (pid, t) = (e.ProcessID, e.TimeStamp.ToUniversalTime());
+        var (pid, t, id) = (e.ProcessID, e.TimeStamp.ToUniversalTime(), (int)e.ID);
         if (e.ProviderName == ProcessProvider)
         {
-            if ((int)e.ID == Started)
+            if (id == Started)
             {
-                int id = Convert.ToInt32(e.PayloadByName("ProcessID")), parent = Convert.ToInt32(e.PayloadByName("ParentProcessID"));
-                var exe = Dos(e.PayloadByName("ImageName") as string) ?? Dos(DevicePath(e.EventData())) ?? Ask(id);
-                if (Verbose) Console.WriteLine($"  start {id} <- {parent} {exe ?? $"no path: v{e.Version} {string.Join(',', e.PayloadNames)} {Convert.ToHexString(e.EventData())}"}");
-                if (exe != null) queue.Add(x => x.Started(id, parent, exe, t));
+                int child = Convert.ToInt32(e.PayloadByName("ProcessID")), parent = Convert.ToInt32(e.PayloadByName("ParentProcessID"));
+                var exe = Dos(e.PayloadByName("ImageName") as string) ?? Dos(DevicePath(e.EventData())) ?? Ask(child);
+                if (Verbose) Console.WriteLine($"  start {child} <- {parent} {exe ?? $"no path: v{e.Version} {string.Join(',', e.PayloadNames)}"}");
+                if (exe != null) queue.Add(x => x.Started(child, parent, exe, t));
             }
-            else if ((int)e.ID == Stopped) { var id = Convert.ToInt32(e.PayloadByName("ProcessID")); queue.Add(x => x.Stopped(id, t)); }
+            else if (id == Stopped) { var gone = Convert.ToInt32(e.PayloadByName("ProcessID")); queue.Add(x => x.Stopped(gone, t)); }
             return;
         }
-        if (e.ProviderName != FileProvider || pid == Environment.ProcessId || (int)e.ID is not (Created or Deleted or Renamed)) return;
-        var path = Dos((e.PayloadByName("FileName") ?? e.PayloadByName("FilePath")) as string);
-        if (path == null) return;
-        if (Verbose) Console.WriteLine($"  {(int)e.ID} {pid} {path}");
-        switch ((int)e.ID)
-        {
-            case Created: queue.Add(x => x.Created(pid, path, t)); break;
-            case Renamed: queue.Add(x => x.Renamed(pid, path, t)); break;
-            case Deleted: queue.Add(x => x.Deleted(path)); break;
-        }
+        if (e.ProviderName != FileProvider || pid == Environment.ProcessId || id is not (Created or Deleted or Renamed)) return;
+        if (Dos((e.PayloadByName("FileName") ?? e.PayloadByName("FilePath")) as string) is not { } path) return;
+        if (Verbose) Console.WriteLine($"  {id} {pid} {path}");
+        queue.Add(id switch { Created => x => x.Created(pid, path, t), Renamed => x => x.Renamed(pid, path, t), _ => x => x.Deleted(path) });
     }
 
     /// The program path sits after a variable-length security label, which the event library misreads. So look for it in the raw bytes.
@@ -96,40 +135,40 @@ public sealed class Watcher(Store store, Func<string?> installers) : IDisposable
         finally { CloseHandle(h); }
     }
 
-    [DllImport("kernel32.dll")] static extern nint OpenProcess(int access, bool inherit, int pid);
-    [DllImport("kernel32.dll")] static extern bool CloseHandle(nint h);
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW")]
-    static extern bool QueryFullProcessImageName(nint h, int flags, [Out] char[] name, ref int size);
-
     /// \Device\HarddiskVolume3\x to C:\x
     string? Dos(string? p)
     {
         if (string.IsNullOrEmpty(p)) return null;
         if (p.StartsWith(@"\??\")) return p[4..];
-        foreach (var (dev, drive) in drives) if (p.StartsWith(dev + "\\", StringComparison.OrdinalIgnoreCase)) return drive + p[dev.Length..];
-        return p.Length > 2 && p[1] == ':' ? p : null;
+        if (p.Length > 2 && p[1] == ':') return p;
+        for (var again = false; ; again = true)
+        {
+            foreach (var (dev, drive) in drives) if (p.StartsWith(dev + "\\", StringComparison.OrdinalIgnoreCase)) return drive + p[dev.Length..];
+            // Perhaps a drive that was plugged in later.
+            if (again || !p.StartsWith(@"\Device\HarddiskVolume") || DateTime.UtcNow - drivesRead < TimeSpan.FromSeconds(10)) return null;
+            (drives, drivesRead) = (Drives(), DateTime.UtcNow);
+        }
     }
 
     static List<(string, string)> Drives()
     {
         var l = new List<(string, string)>();
         var b = new char[1024];
-        foreach (var d in DriveInfo.GetDrives())
-        {
-            var n = d.Name.TrimEnd('\\');
-            if (QueryDosDevice(n, b, b.Length) > 0) l.Add((new string(b, 0, Array.IndexOf(b, '\0')), n));
-        }
+        foreach (var d in Environment.GetLogicalDrives().Select(d => d.TrimEnd('\\')))
+            if (QueryDosDevice(d, b, b.Length) > 0) l.Add((new string(b, 0, Array.IndexOf(b, '\0')), d));
         return l;
     }
 
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "QueryDosDeviceW")]
-    static extern int QueryDosDevice(string name, [Out] char[] target, int max);
-
-    static IEnumerable<(int, int, string)> Running()
+    static List<(int, int, string)> Running()
     {
         using var q = new ManagementObjectSearcher("SELECT ProcessId,ParentProcessId,ExecutablePath,Name FROM Win32_Process");
-        foreach (var o in q.Get()) yield return (Convert.ToInt32(o["ProcessId"]), Convert.ToInt32(o["ParentProcessId"]), o["ExecutablePath"] as string ?? @"C:\Windows\System32\" + o["Name"]);
+        return [.. q.Get().Cast<ManagementBaseObject>().Select(o => (Convert.ToInt32(o["ProcessId"]), Convert.ToInt32(o["ParentProcessId"]), o["ExecutablePath"] as string ?? @"C:\Windows\System32\" + o["Name"]))];
     }
 
-    public void Dispose() => session.Dispose();
+    [DllImport("kernel32.dll")] static extern nint OpenProcess(int access, bool inherit, int pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(nint h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "QueryFullProcessImageNameW")]
+    static extern bool QueryFullProcessImageName(nint h, int flags, [Out] char[] name, ref int size);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, EntryPoint = "QueryDosDeviceW")]
+    static extern int QueryDosDevice(string name, [Out] char[] target, int max);
 }

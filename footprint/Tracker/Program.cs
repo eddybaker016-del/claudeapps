@@ -1,12 +1,10 @@
 using Footprint.Core;
 using Footprint.Windows;
 
-// Command line for the tracking engine. The app's screens will use the same parts.
-var data = Environment.GetEnvironmentVariable("FOOTPRINT_DATA") ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Footprint");
-var installers = Environment.GetEnvironmentVariable("FOOTPRINT_INSTALLERS") ?? (Directory.Exists(@"D:\") && new DriveInfo("D").DriveType == DriveType.Fixed ? @"D:\Installers" : @"C:\Installers");
-SafeFolder.Make(data);
-using var store = new Store(Path.Combine(data, "footprint.db"));
-var remover = new Remover(store, new WindowsItems(), Path.Combine(data, "Backups"));
+// Command line for the same parts the app uses. The real-install tests run this.
+var installers = Environment.GetEnvironmentVariable("FOOTPRINT_INSTALLERS") ?? Data.DefaultInstallers;
+using var store = Data.Open();
+var remover = Data.Remover(store);
 var words = args.Where(a => !a.StartsWith("--")).ToArray();
 var rest = string.Join(' ', words.Skip(1));
 
@@ -15,9 +13,10 @@ switch (words.FirstOrDefault())
     case "watch":
         Watcher.Verbose = args.Contains("--verbose");
         using (var stop = new CancellationTokenSource())
-        using (var w = new Watcher(store, () => installers))
         {
+            var w = new Watcher(store, () => installers);
             w.Notice += m => Console.WriteLine($"{DateTime.Now:HH:mm:ss} {m}");
+            w.State += p => { if (p != null) Console.WriteLine($"{DateTime.Now:HH:mm:ss} NOT WATCHING: {p}"); };
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
             w.Run(stop.Token);
         }
@@ -26,10 +25,10 @@ switch (words.FirstOrDefault())
         foreach (var p in store.Programs().Where(p => p.ParentId == null)) Show(p, 0);
         return 0;
     case "show":
-        foreach (var x in store.Items(Named(rest).Id)) Console.WriteLine($"{x.Kind,-9} {x.Path}  [{x.AddedBy}]{(x.Replaced ? " [was there before]" : "")}");
+        foreach (var x in store.Items(Named(rest).Id)) Console.WriteLine($"{x.Kind,-9} {x.Origin,-8} {x.Path}  [{x.AddedBy}]{(x.Before ? " [was there before]" : "")}");
         return 0;
     case "find":
-        foreach (var (p, x) in store.Find(rest)) Console.WriteLine($"{p.Name}: {x.Path}  [{x.AddedBy}, {x.At.ToLocalTime():g}]");
+        foreach (var (p, x) in store.Find(rest)) Console.WriteLine($"{p.Name}: {x.Path}  [{x.Origin}, {x.AddedBy}, {x.At.ToLocalTime():g}]");
         return 0;
     case "history":
         foreach (var h in store.History()) Console.WriteLine($"{h.At.ToLocalTime():g}  {h.Program}: {h.What}");
@@ -37,30 +36,34 @@ switch (words.FirstOrDefault())
     case "uninstall":
     {
         var p = Named(rest);
-        if (!args.Contains("--leftovers-only") && !OwnUninstaller.Run(p, args.Contains("--silent"))) { Console.Error.WriteLine("Its uninstaller did not finish, so nothing was deleted."); return 3; }
+        if (!args.Contains("--leftovers-only") && !OwnUninstaller.Run(p, CancellationToken.None, args.Contains("--silent"))) { Console.Error.WriteLine("Its uninstaller did not finish, so nothing was deleted."); return 3; }
+        Thread.Sleep(2000);
         var plan = remover.Plan(p.Id);
-        string? Keep(PlanLine l) => l.Keep ?? (l.Item.AddedBy == "You" ? "Added by you" : null);
-        foreach (var l in plan) Console.WriteLine($"{(Keep(l) == null ? "delete" : "keep  ")} {l.Item.Kind,-9} {l.Item.Path}{(Keep(l) is { } why ? $"  ({why})" : "")}");
-        var go = plan.Where(l => Keep(l) == null).Select(l => l.Item).ToList();
+        foreach (var l in plan) Console.WriteLine($"{(l.Tick ? "delete" : "keep  ")} {l.Item.Kind,-9} {l.Item.Path}{(l.Tick ? "" : $"  ({l.Lock ?? l.Item.Origin.ToString()})")}");
+        var go = plan.Where(l => l.Tick).Select(l => l.Item.Path).ToHashSet();
         if (!args.Contains("--yes")) { Console.Write($"Back up and delete {go.Count} things? Type yes: "); if (Console.ReadLine() != "yes") return 1; }
-        var (dir, failed) = remover.Remove(p.Id, go);
-        foreach (var f in failed) Console.WriteLine($"could not delete {f.Item.Path}: {f.Why}");
-        Console.WriteLine($"Deleted {go.Count - failed.Count}. Backup: {dir}");
-        return failed.Count == 0 ? 0 : 2;
+        if (store.Get(p.Id) == null) { Console.WriteLine("Nothing was left behind."); return 0; }
+        var done = remover.Remove(p.Id, go);
+        foreach (var f in done.Failed) Console.WriteLine($"could not delete {f.Path}: {f.Why}");
+        Console.WriteLine($"Deleted {done.Deleted}. Backup: {done.Backup}");
+        return done.Failed.Count == 0 ? 0 : 2;
     }
+    case "backups":
+        foreach (var b in remover.Backups()) Console.WriteLine($"{b.Folder}  {b.Name}, {b.Count} things");
+        return 0;
     case "restore":
-        var bad = remover.Restore(Path.Combine(data, "Backups", Path.GetFileName(rest)));
-        foreach (var b in bad) Console.WriteLine("could not restore " + b);
+        var bad = remover.Restore(rest);
+        foreach (var b in bad) Console.WriteLine($"could not put back {b.Path}: {b.Why}");
         Console.WriteLine("Restored");
         return bad.Count == 0 ? 0 : 2;
     default:
-        Console.WriteLine("footprint watch | list | show <program> | find <text> | history | uninstall <program> [--yes] [--leftovers-only] | restore <backup>");
+        Console.WriteLine("footprint-cli watch | list | show <program> | find <text> | history | uninstall <program> [--yes] [--leftovers-only] | backups | restore <backup>");
         return 1;
 }
 
 void Show(TrackedProgram p, int depth)
 {
-    Console.WriteLine($"{new string(' ', depth * 2)}{p.Name}  ({p.Kind}, {store.Items(p.Id).Count} things, by {p.AddedBy}){(p.Complete ? "" : " [list may be incomplete]")}");
+    Console.WriteLine($"{new string(' ', depth * 2)}{p.Name}  ({p.Kind}, {store.Count(p.Id)} things, by {p.AddedBy}, {p.Folder}){(p.Complete ? "" : " [list may be incomplete]")}{(p.Old ? " [old records]" : "")}");
     foreach (var c in store.Children(p.Id)) Show(c, depth + 1);
 }
 

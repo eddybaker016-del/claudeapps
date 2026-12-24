@@ -9,9 +9,16 @@ $app = 'C:\Program Files\Footprint\Footprint.exe'
 Check 'installed' (Test-Path $app)
 Check 'starts with Windows' ((schtasks.exe /Query /TN Footprint /XML) -match 'HighestAvailable')
 Check 'and never times out' ((schtasks.exe /Query /TN Footprint /XML) -match 'PT0S')
-schtasks.exe /Run /TN Footprint | Out-Null
 Start-Sleep 12
-Check 'runs from its startup task' ([bool](Get-Process Footprint -ErrorAction SilentlyContinue))
+$one = Get-Process Footprint -ErrorAction SilentlyContinue
+Check 'runs in the background after a silent install' ([bool]$one)
+Start-Process $Setup '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+Start-Sleep 12
+$two = Get-Process Footprint -ErrorAction SilentlyContinue
+Check 'installing over a running copy restarts it' ($two -and $two.Id -ne $one.Id)
+Check 'its records are closed to others' (-not ((Get-Acl C:\ProgramData\Footprint).Access | Where-Object { $_.IdentityReference -match 'Users|Everyone' }))
+$cpu = $two.CPU; Start-Sleep 10; $two.Refresh()
+"memory $([int]($two.WorkingSet64 / 1MB)) MB, processor $([math]::Round($two.CPU - $cpu, 1)) s in 10 s"
 # Install something while the app itself is watching from the tray.
 @'
 New-Item -ItemType Directory 'C:\Program Files\DemoTwo' | Out-Null
@@ -33,7 +40,7 @@ Check 'recorded programs are shown' ((Get-Content "$pics\pages.txt") -match '^ho
 Check 'their files are shown'       ((Get-Content "$pics\pages.txt") -match '^program: .*, [1-9]\d* rows')
 # Small copies in the log, so the look can be checked without downloading anything.
 Add-Type -AssemblyName System.Drawing
-foreach ($n in 'home', 'programs', 'cleanup', 'program', 'alerts', 'internet') {
+foreach ($n in 'home', 'programs', 'program', 'alerts') {
     if (-not (Test-Path "$pics\$n.png")) { continue }
     $i = [Drawing.Image]::FromFile("$pics\$n.png"); $b = New-Object Drawing.Bitmap $i, ([int]($i.Width * 0.6)), ([int]($i.Height * 0.6))
     $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)
