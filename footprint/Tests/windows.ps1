@@ -129,6 +129,42 @@ New-Item -ItemType Directory "$dl\Bars" -Force | Out-Null; 'x' | Set-Content "$d
 Move-Item "$dl\Bars" 'C:\Program Files\Vendo\Videon\Bars'
 Check 'moved folder seen'     (Until 30 { (& $Exe find Bars.lua) -match 'Vendo Videon.*\[You' })
 
+# The Windows page, on a real Windows.
+$t = & $Exe windows files; $t
+Check 'Windows folders have sizes' ($t -match '^ *\d{10,} +\d{5,} C:\\Windows$')
+$t = & $Exe windows files 'C:\Windows'; $t | Select-Object -First 5
+Check 'and open'                   ($t -match 'C:\\Windows\\System32$')
+& $Exe windows files 'C:\Users' 2>&1 | Out-Null
+Check 'but nothing else does'      ($LASTEXITCODE -ne 0)
+foreach ($n in 'apps', 'features', 'services', 'startup', 'tasks', 'updates') { $t = @(& $Exe windows $n); "$n`: $($t.Count)"; $t | Select-Object -First 4; Check "$n are listed" ($LASTEXITCODE -eq 0 -and ($t.Count -gt 0 -or $n -eq 'startup')) }
+
+# The security check. One byte in a signed program is changed, and a file is added that has no signature.
+$victim = 'C:\Program Files\Vendo\Videon\signed.exe'
+Copy-Item (Get-Process -Id $PID).Path $victim
+Check 'the test program is signed' ((Get-AuthenticodeSignature $victim).Status -eq 'Valid')
+Check 'signed program recorded'    (Until 30 { (& $Exe find signed.exe) -match 'Videon' })
+$t = & $Exe check programs; $t
+Check 'a signed program is fine'   (-not ($t -match 'signed\.exe'))
+$b = [IO.File]::ReadAllBytes($victim); $b[$b.Length / 2] = $b[$b.Length / 2] -bxor 255; [IO.File]::WriteAllBytes($victim, $b)
+$t = & $Exe check programs; $t
+Check 'a changed program is found' ($t -match '^changed +.*\\signed\.exe')
+Check 'and only that one'          (@($t -match '^changed').Count -eq 1)
+# A file of Windows itself is changed too, the way malware would. Both checks must see it.
+$own = 'C:\Windows\System32\clip.exe'
+takeown.exe /f $own /a | Out-Null; icacls.exe $own /grant '*S-1-5-32-544:F' | Out-Null
+$b = [IO.File]::ReadAllBytes($own); $b[$b.Length / 2] = $b[$b.Length / 2] -bxor 255
+Move-Item $own 'C:\Windows\Temp\clip.old'; [IO.File]::WriteAllBytes($own, $b)
+$took = Measure-Command { $script:t = @(& $Exe check windows) }; $t | Select-Object -Last 40; "took $([int]$took.TotalSeconds) s"
+Check 'Windows files are checked'  ($t[-1] -match '^done: [1-9]\d{3,} good')
+Check 'a changed Windows file is found' ($t -match '^unknown +.*\\clip\.exe')
+Check 'and no false alarm about changed files' (-not ($t -match '^changed'))
+$took = Measure-Command { $script:t = @(& $Exe check deep) }; $t; "took $([int]$took.TotalSeconds) s"
+Check 'the full Windows check finishes' ($t[-1] -match '^done: ')
+Check 'and names the changed file' ($t -match '^changed +C:\\Windows\\System32\\clip\.exe')
+Check 'without repairing it'       ([Convert]::ToBase64String([IO.File]::ReadAllBytes($own)) -eq [Convert]::ToBase64String($b))
+$t = @(& $Exe check file $victim); $t
+Check 'Defender answers or says it cannot' ($t[-1] -match '^done: 1 good|^failed: .*Defender could not')
+
 Check 'still running' (-not $w.HasExited)
 Stop-Process $w -Force -ErrorAction SilentlyContinue
 & $Exe list

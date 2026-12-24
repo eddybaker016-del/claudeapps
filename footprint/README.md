@@ -14,7 +14,7 @@ Keeps track of everything each program adds to a Windows PC, and removes it comp
 
 Why it is built this way: [design](../docs/superpowers/specs/2026-12-24-footprint-remake-design.md).
 
-Command line: `footprint-cli watch`, `list`, `show <program>`, `find <text>`, `history`, `downloads`, `uninstall <program>`, `backups`, `restore <backup>`. Needs administrator rights.
+Command line: `footprint-cli watch`, `list`, `show <program>`, `find <text>`, `history`, `downloads`, `windows [part]`, `check <windows|programs|deep|file>`, `uninstall <program>`, `backups`, `restore <backup>`. Needs administrator rights.
 
 ## Safety rules
 
@@ -23,6 +23,14 @@ Command line: `footprint-cli watch`, `list`, `show <program>`, `find <text>`, `h
 - Everything is backed up first (`C:\ProgramData\Footprint\Backups`). If a backup fails or there is no space for it, nothing is deleted.
 - Never deleted: the Windows folder, things that were there before, things two programs use, shared parts such as .NET, saves, your own folders, and anything outside Program Files, ProgramData, AppData and the program's own folder.
 - What a downloaded program saves elsewhere, such as a film on D:, is not taken for a part of it. An unpacked program outside the usual folders with no uninstaller is listed as not sure.
+
+## Windows page and security check
+
+The Windows page lists what Windows itself has: folders, apps, features, services, startup, tasks and updates. It only looks.
+
+The security check uses what is built into Windows and never repairs or deletes: signatures (`Get-AuthenticodeSignature`), the check of protected files (`sfc /verifyonly`), and a Microsoft Defender scan of one file (`MpCmdRun` without remediation). Footprint sends nothing anywhere. Defender follows the person's own Windows Security settings, which can include sending samples to Microsoft.
+
+A good signature shows who made a file and that it wasn't changed since. It doesn't prove a file is safe, and a missing one doesn't make it bad.
 
 ## Limits
 

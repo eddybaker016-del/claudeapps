@@ -39,6 +39,23 @@ switch (words.FirstOrDefault())
     case "downloads":
         foreach (var d in WindowsPc.DownloadList(store).All()) Console.WriteLine($"{WinPath.Name(d.Path)}: {string.Join(" | ", d.Places)}  [{d.Url}]");
         return 0;
+    case "windows": // what the Windows page shows
+        if (words.ElementAtOrDefault(1) is { } part and not "files") { foreach (var r in WindowsParts.List(part)) Console.WriteLine($"{r.Name}  [{r.Tag}]  {r.Id}  {r.Note}"); return 0; }
+        var parts = new WindowsParts();
+        while (parts.Folder(null).Busy) Thread.Sleep(500);
+        foreach (var r in parts.Folder(words.Length > 2 ? string.Join(' ', words.Skip(2)) : null).View.Rows) Console.WriteLine($"{r.Bytes,15} {r.Files,7} {r.Path}");
+        return 0;
+    case "check": // windows, programs, deep, or file <path>. Only looks.
+        var checks = new SecurityCheck(store);
+        var what = words.ElementAtOrDefault(1) ?? "windows";
+        checks.Start(what, string.Join(' ', words.Skip(2)));
+        while (checks.Jobs[what].State == "busy") Thread.Sleep(500);
+        var c = checks.Jobs[what];
+        foreach (var b in c.Bad) Console.WriteLine($"changed   {b.Path}  ({b.Who})");
+        foreach (var b in c.Unknown) Console.WriteLine($"unknown   {b.Path}");
+        foreach (var b in c.Unsigned) Console.WriteLine($"unsigned  {b.Path}  ({b.Who})");
+        Console.WriteLine($"{c.State}: {c.Good} good of {c.All}, {c.Bad.Count} changed, {c.Unknown.Count} unknown, {c.Unsigned.Count} unsigned {c.Why}");
+        return c.State == "done" ? 0 : 2;
     case "uninstall":
     {
         var p = Named(rest);
@@ -63,7 +80,7 @@ switch (words.FirstOrDefault())
         Console.WriteLine("Restored");
         return bad.Count == 0 ? 0 : 2;
     default:
-        Console.WriteLine("footprint-cli watch | list | show <program> | find <text> | history | downloads | uninstall <program> [--yes] [--leftovers-only] | backups | restore <backup>");
+        Console.WriteLine("footprint-cli watch | list | show <program> | find <text> | history | downloads | windows [part] | check <windows|programs|deep|file> | uninstall <program> [--yes] [--leftovers-only] | backups | restore <backup>");
         return 1;
 }
 

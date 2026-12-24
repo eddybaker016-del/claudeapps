@@ -47,6 +47,9 @@ sealed class Api(Store store, Remover remover, Func<Func<string?>, string?> onWi
         "driveOff" => Do(() => store.Set("drive", "")),
         "downloads" => Downloads(),
         "traffic" => Traffic(),
+        "windows" => WindowsPage(a.GetProperty("part").GetString()!, a.TryGetProperty("dir", out var dir) ? dir.GetString() : null),
+        "checkStart" => StartCheck(a.GetProperty("what").GetString()!, a.TryGetProperty("path", out var path) ? path.GetString() : null),
+        "checkStop" => Do(() => checks.Stop(a.GetProperty("what").GetString()!)),
         "show" => Do(() => ShowInExplorer(a.GetProperty("path").GetString()!)),
         _ => throw new InvalidOperationException("Unknown request")
     };
@@ -60,6 +63,7 @@ sealed class Api(Store store, Remover remover, Func<Func<string?>, string?> onWi
     object State()
     {
         var (used, now) = (store.LastUsed(), DateTime.UtcNow);
+        windows.Forget();
         return new
         {
             problem = Problem,
@@ -209,6 +213,26 @@ sealed class Api(Store store, Remover remover, Func<Func<string?>, string?> onWi
 
     object Traffic() => store.Traffic(DateTime.Now).GroupBy(t => store.OwnerOfExe(t.Exe)?.Name ?? (WinPath.IsUnder(t.Exe, @"C:\Windows") ? "Windows" : WinPath.Name(t.Exe)))
         .Select(g => new { name = g.Key, bytes = g.Sum(x => x.Bytes) }).OrderByDescending(x => x.bytes).Take(50);
+
+    // ---- Windows itself, only for looking
+
+    readonly WindowsParts windows = new();
+    readonly SecurityCheck checks = new(store);
+
+    object WindowsPage(string part, string? dir)
+    {
+        if (part == "check") return new { jobs = checks.Jobs };
+        if (part != "files") return new { rows = WindowsParts.List(part) };
+        var (v, busy) = windows.Folder(dir);
+        return new { v.Dir, v.Up, v.Bytes, v.Files, v.Rows, v.More, busy };
+    }
+
+    object? StartCheck(string what, string? path)
+    {
+        if (what == "file" && path == null && (path = onWindow(() => { using var d = new OpenFileDialog { Title = "Choose a file for Microsoft Defender to scan", DereferenceLinks = true }; return d.ShowDialog() == DialogResult.OK ? d.FileName : null; })) == null) return null;
+        checks.Start(what, path);
+        return true;
+    }
 
     static void ShowInExplorer(string path)
     {
