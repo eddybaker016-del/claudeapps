@@ -185,14 +185,15 @@ private val OVERPASS = FontFamily(
 )
 
 private fun overpassTypography(): Typography = Typography().run {
+    // The font is already wide: Material's extra space between letters only makes the lines longer.
     copy(
-        headlineSmall = headlineSmall.copy(fontFamily = OVERPASS),
-        titleLarge = titleLarge.copy(fontFamily = OVERPASS),
-        titleMedium = titleMedium.copy(fontFamily = OVERPASS),
-        bodyLarge = bodyLarge.copy(fontFamily = OVERPASS),
-        bodyMedium = bodyMedium.copy(fontFamily = OVERPASS),
-        bodySmall = bodySmall.copy(fontFamily = OVERPASS),
-        labelLarge = labelLarge.copy(fontFamily = OVERPASS),
+        headlineSmall = headlineSmall.copy(fontFamily = OVERPASS, letterSpacing = 0.sp),
+        titleLarge = titleLarge.copy(fontFamily = OVERPASS, letterSpacing = 0.sp),
+        titleMedium = titleMedium.copy(fontFamily = OVERPASS, letterSpacing = 0.sp),
+        bodyLarge = bodyLarge.copy(fontFamily = OVERPASS, letterSpacing = 0.sp),
+        bodyMedium = bodyMedium.copy(fontFamily = OVERPASS, letterSpacing = 0.sp),
+        bodySmall = bodySmall.copy(fontFamily = OVERPASS, letterSpacing = 0.sp),
+        labelLarge = labelLarge.copy(fontFamily = OVERPASS, letterSpacing = 0.sp),
     )
 }
 
@@ -231,6 +232,7 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
     var tomtomKey by remember { mutableStateOf(Store.tomtomKey(ctx)) }
     var truck by remember { mutableStateOf(Store.truck(ctx)) }
     var route by remember { mutableStateOf<TruckRoute?>(null) }
+    var lastDoneTap by remember { mutableLongStateOf(0L) }
     // The day's map, opened with the Carte button; the list otherwise.
     var showMap by rememberSaveable { mutableStateOf(false) }
     // The real time, kept going while the app is on screen.
@@ -707,7 +709,10 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
                 if (dayStops.isEmpty()) Text("Aucun arrêt ce jour-là.", color = MUTED, modifier = Modifier.weight(1f).padding(16.dp))
                 else ClientList(
                     view, "${t.id} $day", Modifier.weight(1f),
-                    onDone = { s ->
+                    onDone = tap@{ s ->
+                        // The next client slides into place: a double tap must not deliver it too.
+                        if (System.currentTimeMillis() - lastDoneTap < 800) return@tap
+                        lastDoneTap = System.currentTimeMillis()
                         done = Store.setDone(ctx, t.id, s.n, if (s.n in done) null else System.currentTimeMillis())
                         nowMs = System.currentTimeMillis()
                         cur = null

@@ -264,12 +264,12 @@ private fun StopNumber(s: Stop, number: Int, isDone: Boolean) {
 
 /** What's left before the block closes once there: green, amber when it gets tight, red when late. */
 @Composable
-private fun Margin(s: Stop, arrival: Int, modifier: Modifier = Modifier) {
+private fun Margin(s: Stop, arrival: Int) {
     val left = margin(s.block, arrival) ?: return
     Text(
         if (left < 0) "${duration(-left)} de retard" else "${duration(left)} de marge",
         color = if (left < 0) LATE else if (left < TIGHT_MIN) AMBER else GREEN,
-        fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, modifier = modifier,
+        fontSize = 14.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
     )
 }
 
@@ -297,7 +297,7 @@ private fun ClientCard(
                 Column(horizontalAlignment = Alignment.End) {
                     if (doneAt != null) {
                         Text("Livré ${clockOf(doneAt)}", color = DONE_INK, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    } else if (arrival != null) {
+                    } else if (arrival != null && s.hasPlace) { // no time for a stop that isn't on the map: its drive isn't known
                         Text(clock(arrival), color = INK, fontSize = 18.sp, lineHeight = 21.sp, fontWeight = FontWeight.Bold)
                         Margin(s, arrival)
                     }
@@ -397,9 +397,9 @@ fun MapPanel(v: DayView, s: Stop?, route: String?, onGo: (Stop) -> Unit, onList:
                         Text("Client ${s.client}", color = INK, fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.ExtraBold)
                         val arrival = v.arrivals[s.n]
                         if (at != null) Text("Livré ${clockOf(at)}", color = DONE_INK, fontSize = 16.sp)
-                        else if (arrival != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Arrivée ${clock(arrival)}", color = INK, fontSize = 16.sp)
-                            Margin(s, arrival, Modifier.padding(start = 8.dp))
+                        else if (arrival != null && s.hasPlace) {
+                            Text("Arrivée ${clock(arrival)}", color = INK, fontSize = 16.sp, lineHeight = 20.sp)
+                            Margin(s, arrival)
                         }
                     }
                     IconButton(onClick = { onGo(v.stops[pos - 1]) }, enabled = pos > 0) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Client précédent") }
