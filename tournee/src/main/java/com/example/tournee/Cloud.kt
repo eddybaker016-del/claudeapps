@@ -40,6 +40,9 @@ data class Report(val name: String, val version: String)
 /** Claude's answer to a "Faire ma tournée" or "Faire ma comptabilité" request. */
 data class RequestStatus(val request: String, val state: String, val message: String)
 
+/** The file to delete is no longer online. */
+class Gone : Exception("Ce fichier n'est plus en ligne.")
+
 /** The GitHub key is missing, wrong, or can't do this. */
 class BadKey(message: String) : Exception(message)
 
@@ -61,6 +64,7 @@ object Cloud {
     const val TOUR_REQUEST = "tournee-demande-"
     const val REPORT_REQUEST = "compta-demande-"
     private const val REPORTS = "tournees/comptabilite"
+    private const val REPORTS_DATA = "$REPORTS/donnees"
     private const val PREFIX = "nuage:"
     private const val JSON = "application/vnd.github+json"
     private const val RAW = "application/vnd.github.raw+json"
@@ -105,13 +109,43 @@ object Cloud {
     suspend fun download(key: String, r: Report, folder: File, api: String = API): File {
         val file = File(File(folder, r.version), r.name)
         if (file.exists()) return file
-        val name = URLEncoder.encode(r.name, "UTF-8").replace("+", "%20")
         file.parentFile?.mkdirs()
         val part = File(file.path + ".part")
-        call(key, "GET", "$api/contents/$REPORTS/$name", accept = RAW) { input -> part.outputStream().use { input.copyTo(it) } }
+        call(key, "GET", "$api/contents/$REPORTS/${encoded(r.name)}", accept = RAW) { input -> part.outputStream().use { input.copyTo(it) } }
         check(part.renameTo(file)) { "Le rapport n'a pas pu être enregistré." }
         return file
     }
+
+    /** Deletes a tour online. The copy open on the phone is not touched. */
+    suspend fun delete(key: String, tour: CloudTour, api: String = API) =
+        delete(key, tour.path, tour.version, "${tour.title} supprimée depuis l'app", api)
+
+    /**
+     * Deletes a report online, and its copy in [folder]. Its data goes first: Claude skips the receipts found
+     * there, so they must be free again for a new report. If the PDF then fails, it is still listed to retry.
+     */
+    suspend fun delete(key: String, r: Report, folder: File, api: String = API) {
+        val message = "Rapport ${r.name.removeSuffix(".pdf")} supprimé depuis l'app"
+        val data = r.name.removeSuffix(".pdf") + ".json"
+        // GitHub has no empty folders: donnees/ is gone once the last report's data is deleted.
+        val hasData = JSONArray(text(key, "$api/contents/$REPORTS")).objects().any { it.getString("name") == REPORTS_DATA.substringAfterLast('/') }
+        if (hasData) files(key, REPORTS_DATA, api).firstOrNull { it.first == data }
+            ?.let { (name, sha) -> delete(key, "$REPORTS_DATA/${encoded(name)}", sha, message, api) }
+        delete(key, "$REPORTS/${encoded(r.name)}", r.version, message, api)
+        File(folder, r.version).deleteRecursively()
+    }
+
+    /** [version] makes GitHub refuse if the file changed since it was listed. Already gone is fine. */
+    private suspend fun delete(key: String, path: String, version: String, message: String, api: String) {
+        val body = JSONObject().put("message", message).put("sha", version).toString()
+        try {
+            call(key, "DELETE", "$api/contents/$path", body = body) { }
+        } catch (e: Gone) {
+            // Deleted meanwhile, from another phone or by Claude.
+        }
+    }
+
+    private fun encoded(name: String) = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
 
     /** The albums shared from the gallery that hold photos. */
     suspend fun albums(key: String, api: String = API): List<Album> {
@@ -174,11 +208,14 @@ object Cloud {
                 conn.setRequestProperty("Content-Type", "application/json")
                 conn.outputStream.use { it.write(body.toByteArray()) }
             }
-            when (val status = conn.responseCode) {
+            val status = conn.responseCode
+            if (method == "DELETE" && status == 404) throw Gone()
+            when (status) {
                 200, 201 -> conn.inputStream.use(read)
                 401 -> throw BadKey("Clé GitHub refusée (expirée ou mal collée) : vérifiez-la dans les réglages.")
                 403 -> throw BadKey("GitHub a refusé (403) : la clé doit avoir « Contents : Read and write », ou réessayez plus tard.")
                 404 -> throw BadKey("La clé GitHub ne voit pas le dépôt Claude-apps : prenez la même que la galerie.")
+                409 -> error("Le fichier vient de changer en ligne. Rouvrez la liste et réessayez.")
                 else -> error("GitHub a répondu $status")
             }
         } finally {
