@@ -89,4 +89,6 @@ dependencies {
     implementation("androidx.fragment:fragment-ktx:1.8.5")
     // Argon2id, the memory-hard password hash that turns your password into the vault key.
     implementation("org.bouncycastle:bcprov-jdk15to18:1.80")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // Android's own version is only a stub in tests
 }

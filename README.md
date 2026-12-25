@@ -9,7 +9,7 @@ Six separate Android apps, each in its own folder. Each one installs on its own,
 | App Row | [`approw`](approw/README.md) | Home screen widget with rows of your apps, icon size per row | `AppRow.apk` |
 | RoadTrace | [`roadtrace`](roadtrace/README.md) | Records drives by itself and paints the streets you've driven red | `RoadTrace.apk` |
 | Tournée | [`tournee`](tournee/README.md) | L'Épicier delivery tours, fetched from a private repo: every stop on a map by time block, Livré, hand-off to TomTom GO / Google Maps, TomTom truck route | `Tournee.apk` |
-| Safe Notes | [`safenotes`](safenotes/README.md) | Encrypted notes (AES-256 + Argon2id), fingerprint unlock, locks when you leave | `SafeNotes.apk` |
+| Safe Notes | [`safenotes`](safenotes/README.md) | Encrypted notes and saved passwords (AES-256 + Argon2id), import from Firefox, fingerprint unlock, locks when you leave | `SafeNotes.apk` |
 
 [`footprint`](footprint/README.md) is separate: a Windows app that tracks and removes everything a program adds. It has its own build (**Footprint (Windows)**) and its own fixed download, [FootprintSetup.exe](https://github.com/eddybaker016-del/claudeapps/releases/download/footprint/FootprintSetup.exe).
 

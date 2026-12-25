@@ -14,7 +14,7 @@ import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
-/** One decrypted note. Only ever lives in memory while the app is unlocked. */
+/** One decrypted note or saved password. Only ever lives in memory while the app is unlocked. */
 data class Note(
     val id: String,
     val title: String,
@@ -22,7 +22,26 @@ data class Note(
     val created: Long,
     val updated: Long,
     val pinned: Boolean,
+    /** Set when this is a saved password rather than a note. */
+    val login: Login? = null,
 )
+
+internal fun encodeNote(n: Note): ByteArray = JSONObject()
+    .put("t", n.title).put("b", n.body).put("c", n.created).put("u", n.updated).put("p", n.pinned)
+    .apply {
+        n.login?.let {
+            put("login", JSONObject().put("url", it.url).put("user", it.username).put("pw", it.password).put("old", it.previous))
+        }
+    }
+    .toString().toByteArray()
+
+internal fun decodeNote(id: String, bytes: ByteArray): Note {
+    val j = JSONObject(String(bytes))
+    val login = j.optJSONObject("login")?.let {
+        Login(it.optString("url"), it.optString("user"), it.optString("pw"), it.optString("old"))
+    }
+    return Note(id, j.optString("t"), j.optString("b"), j.optLong("c"), j.optLong("u"), j.optBoolean("p"), login)
+}
 
 class WrongPasswordException : Exception("Wrong password")
 
@@ -205,27 +224,29 @@ class Vault(ctx: Context) {
 
     private fun aad(id: String) = "note:$id"
 
-    private fun encode(n: Note) = JSONObject()
-        .put("t", n.title).put("b", n.body).put("c", n.created).put("u", n.updated).put("p", n.pinned)
-        .toString().toByteArray()
-
-    private fun decode(id: String, bytes: ByteArray): Note {
-        val j = JSONObject(String(bytes))
-        return Note(id, j.optString("t"), j.optString("b"), j.optLong("c"), j.optLong("u"), j.optBoolean("p"))
-    }
-
     fun loadAll(): List<Note> {
         val k = key ?: error("Locked")
         return notesDir.listFiles { f -> f.name.endsWith(".note") }.orEmpty().mapNotNull { f ->
             val id = f.name.removeSuffix(".note")
-            runCatching { decode(id, Crypto.open(k, f.readBytes(), aad(id))) }.getOrNull()
+            runCatching { decodeNote(id, Crypto.open(k, f.readBytes(), aad(id))) }.getOrNull()
         }
     }
 
-    fun save(n: Note) {
-        val k = key ?: error("Locked")
+    fun save(n: Note) = write(key ?: error("Locked"), n)
+
+    /** Saves many at once. Works on its own copy of the key, so locking the app halfway can't damage anything. */
+    fun saveAll(list: List<Note>) {
+        val k = currentKey()
+        try {
+            list.forEach { write(k, it) }
+        } finally {
+            k.fill(0)
+        }
+    }
+
+    private fun write(k: ByteArray, n: Note) {
         notesDir.mkdirs()
-        atomicWrite(File(notesDir, "${n.id}.note"), Crypto.seal(k, encode(n), aad(n.id)))
+        atomicWrite(File(notesDir, "${n.id}.note"), Crypto.seal(k, encodeNote(n), aad(n.id)))
     }
 
     fun delete(id: String) {
@@ -260,7 +281,7 @@ class Vault(ctx: Context) {
         }
         val now = System.currentTimeMillis()
         // Always a new note (new id), so opening the same file twice never overwrites anything.
-        val n = decode(newId(), plain).copy(updated = now)
+        val n = decodeNote(newId(), plain).copy(updated = now)
         save(n)
         return n
     }
@@ -301,7 +322,7 @@ class Vault(ctx: Context) {
             val o = arr.getJSONObject(i)
             val id = o.getString("id")
             require(id.matches(Regex("[A-Za-z0-9-]{1,64}"))) { "Damaged backup" }
-            runCatching { decode(id, Crypto.open(backupKey, unb64(o.getString("data")), aad(id))) }.getOrNull()
+            runCatching { decodeNote(id, Crypto.open(backupKey, unb64(o.getString("data")), aad(id))) }.getOrNull()
         }
         if (!exists) {
             notesDir.mkdirs()
