@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -59,6 +60,8 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
@@ -92,7 +95,10 @@ import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 
-enum class Screen { Setup, Locked, List, Edit }
+enum class Screen { Setup, Locked, List, Edit, Login }
+
+/** After unlocking, the password you were looking at opens again if you were gone for less than this. */
+private const val RESUME_MS = 5 * 60_000L
 
 /** How long a file picker, the share sheet or the installer may stay open before the notes lock anyway. */
 private const val AWAY_MS = 2 * 60_000L
@@ -111,6 +117,62 @@ object Session {
     var editPinned by mutableStateOf(false)
     var editCreated = 0L
     var dirty = false
+
+    // The extra fields when the open entry is a saved password.
+    var editUrl by mutableStateOf("")
+    var editUser by mutableStateOf("")
+    var editPassword by mutableStateOf("")
+    var editPrevious by mutableStateOf("")
+    /** False while a saved password is only being looked at. */
+    var editing by mutableStateOf(false)
+
+    /** Which tab the list shows. */
+    var passwordsTab by mutableStateOf(false)
+
+    // The saved password that was open when the app locked (only its random id), and when that was.
+    private var resumeId: String? = null
+    private var resumeAt = 0L
+
+    /** Opens [n] on its own screen; null starts a new note, or a new password if [login] is true. */
+    fun open(n: Note?, login: Boolean = n?.login != null) {
+        editId = n?.id ?: vault!!.newId()
+        editTitle = n?.title.orEmpty()
+        editBody = n?.body.orEmpty()
+        editPinned = n?.pinned ?: false
+        editCreated = n?.created ?: System.currentTimeMillis()
+        editUrl = n?.login?.url.orEmpty()
+        editUser = n?.login?.username.orEmpty()
+        editPassword = n?.login?.password.orEmpty()
+        editPrevious = n?.login?.previous.orEmpty()
+        editing = n == null
+        dirty = false
+        screen = if (login) Screen.Login else Screen.Edit
+    }
+
+    fun closeEditor() {
+        dirty = false
+        editId = null
+        editTitle = ""
+        editBody = ""
+        editUrl = ""
+        editUser = ""
+        editPassword = ""
+        editPrevious = ""
+        editing = false
+    }
+
+    fun togglePin(n: Note) {
+        val i = notes.indexOfFirst { it.id == n.id }
+        if (i < 0) return
+        val changed = n.copy(pinned = !n.pinned, updated = System.currentTimeMillis())
+        vault!!.save(changed)
+        notes[i] = changed
+    }
+
+    fun reload() {
+        notes.clear()
+        notes.addAll(vault!!.loadAll())
+    }
 
     /** True while a file picker or the installer is open, so leaving for it doesn't lock. */
     var away = false
@@ -140,23 +202,32 @@ object Session {
         if (!dirty || !v.unlocked) return
         val old = notes.firstOrNull { it.id == id }
         // A new note without text is not kept. One that had text and was emptied is saved empty.
-        if (old == null && editTitle.isBlank() && editBody.isBlank()) return
-        val n = Note(id, editTitle, editBody, editCreated, System.currentTimeMillis(), editPinned)
+        val login = if (screen == Screen.Login) editedLogin(old?.login) else null
+        val empty = editTitle.isBlank() && editBody.isBlank() &&
+            (login == null || login.url.isBlank() && login.username.isBlank() && login.password.isEmpty())
+        if (old == null && empty) return
+        val title = if (login != null) editTitle.ifBlank { siteName(login.url) } else editTitle
+        val n = Note(id, title, editBody, editCreated, System.currentTimeMillis(), editPinned, login)
         v.save(n)
         if (old == null) notes.add(n) else notes[notes.indexOf(old)] = n
         dirty = false
+    }
+
+    private fun editedLogin(old: Login?): Login {
+        val changed = old != null && old.password.isNotEmpty() && old.password != editPassword
+        return Login(editUrl.trim(), editUser.trim(), editPassword, if (changed) old!!.password else old?.previous.orEmpty())
     }
 
     fun lock() {
         val v = vault ?: return
         if (!v.unlocked) return
         runCatching { saveEditing() }
+        resumeId = editId.takeIf { screen == Screen.Login }
+        resumeAt = SystemClock.elapsedRealtime()
         v.lock()
         notes.clear()
         shareDir?.deleteRecursively()
-        editId = null
-        editTitle = ""
-        editBody = ""
+        closeEditor()
         screen = Screen.Locked
         lockCount++
     }
@@ -171,9 +242,12 @@ object Session {
             lockCount++
             return false
         }
-        notes.clear()
-        notes.addAll(vault!!.loadAll())
-        screen = Screen.List
+        reload()
+        // Coming back from pasting a username: the same entry again, ready to copy the password.
+        val again = notes.firstOrNull { it.id == resumeId && it.login != null }
+            ?.takeIf { SystemClock.elapsedRealtime() - resumeAt < RESUME_MS && pendingFile == null }
+        resumeId = null
+        if (again != null) open(again) else screen = Screen.List
         return true
     }
 }
@@ -267,6 +341,7 @@ fun App(activity: FragmentActivity) {
         Screen.Locked -> LockScreen(activity)
         Screen.List -> ListScreen(activity)
         Screen.Edit -> EditScreen()
+        Screen.Login -> LoginScreen()
     }
 }
 
@@ -323,7 +398,7 @@ fun SetupScreen(activity: FragmentActivity) {
         Text("Safe Notes", fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Pick a password. Every note is encrypted with it (AES-256, Argon2id). You'll mostly unlock with your fingerprint; the password is the backup way in.\n\nIf you forget the password and your fingerprint stops working, nobody can open the notes, not even me.",
+            "Pick a password. Every note and saved password is encrypted with it (AES-256, Argon2id). You'll mostly unlock with your fingerprint; the password is the backup way in.\n\nIf you forget the password and your fingerprint stops working, nobody can open them, not even me.",
             color = Color(0xFFB8C0CC), fontSize = 14.sp,
         )
         Spacer(Modifier.height(20.dp))
@@ -494,27 +569,52 @@ fun ListScreen(activity: FragmentActivity) {
             val r = withContext(Dispatchers.IO) {
                 runCatching { ctx.contentResolver.openOutputStream(uri)!!.use { it.write(v.exportBackup()) } }
             }
-            say(if (r.isSuccess) "All notes saved in one file, encrypted with your app password." else "Couldn't save the file.")
+            say(if (r.isSuccess) "Notes and passwords saved in one file, encrypted with your app password." else "Couldn't save the file.")
         }
     }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) Session.pendingFile = readSmall(ctx, uri) ?: run { say("Couldn't read that file."); null }
     }
 
+    var pendingImport by remember { mutableStateOf<PendingImport?>(null) }
+    fun readPasswords(uri: Uri?, bytes: ByteArray?) {
+        val mine = Session.notes.toList()
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val b = bytes ?: readSmall(ctx, uri!!) ?: error("Couldn't read that file.")
+                    planImport(mine, PasswordCsv.parse(b), System.currentTimeMillis(), v::newId)
+                }
+            }.onSuccess { pendingImport = PendingImport(it, uri) }.onFailure { say(it.message ?: "Couldn't read that file.") }
+        }
+    }
+    val importPasswords = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) { Session.passwordsTab = true; readPasswords(uri, null) }
+    }
+    fun pickPasswords() { Session.away = true; importPasswords.launch(arrayOf("*/*")) }
+
     // A file picked above, or tapped in Files/Drive: a single note or a whole backup.
     LaunchedEffect(Session.pendingFile) {
         val f = Session.pendingFile ?: return@LaunchedEffect
         Session.pendingFile = null
-        if (v.isNoteFile(f)) noteFile = f else importBytes = f
+        if (PasswordCsv.looksLike(f)) { Session.passwordsTab = true; readPasswords(null, f) }
+        else if (v.isNoteFile(f)) noteFile = f else importBytes = f
     }
 
     LaunchedEffect(Unit) {
         runCatching { Updater.check() }.onSuccess { if (it.versionCode > BuildConfig.VERSION_CODE) update = it }
     }
 
+    val passwords = Session.passwordsTab
+    val byPin = compareByDescending<Note> { it.pinned }
     val shown = Session.notes
-        .filter { query.isBlank() || it.title.contains(query, true) || it.body.contains(query, true) }
-        .sortedWith(compareByDescending<Note> { it.pinned }.thenByDescending { it.updated })
+        .filter { (it.login != null) == passwords }
+        .filter {
+            query.isBlank() || it.title.contains(query, true) || it.body.contains(query, true) ||
+                it.login != null && (it.login.url.contains(query, true) || it.login.username.contains(query, true))
+        }
+        // Notes: newest first. Passwords: by name, like in Firefox. Pinned ones on top in both.
+        .sortedWith(if (passwords) byPin.thenBy { it.title.lowercase() } else byPin.thenByDescending { it.updated })
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -525,7 +625,7 @@ fun ListScreen(activity: FragmentActivity) {
                     if (searching) {
                         TextField(
                             value = query, onValueChange = { query = it }, singleLine = true,
-                            placeholder = { Text("Search notes") },
+                            placeholder = { Text(if (passwords) "Search passwords" else "Search notes") },
                             colors = TextFieldDefaults.colors(unfocusedContainerColor = Color.Transparent, focusedContainerColor = Color.Transparent),
                         )
                     } else Text("Safe Notes")
@@ -546,11 +646,12 @@ fun ListScreen(activity: FragmentActivity) {
                                 } else offerFingerprint(activity) { m -> bioOn = v.bioBlob != null; say(m) }
                             },
                         )
-                        DropdownMenuItem(text = { Text("Change password") }, onClick = { menu = false; changePw = true })
-                        DropdownMenuItem(text = { Text("Save all notes to encrypted file") }, onClick = {
+                        DropdownMenuItem(text = { Text("Import passwords from Firefox") }, onClick = { menu = false; pickPasswords() })
+                        DropdownMenuItem(text = { Text("Change app password") }, onClick = { menu = false; changePw = true })
+                        DropdownMenuItem(text = { Text("Save everything to encrypted file") }, onClick = {
                             menu = false; Session.away = true; export.launch("safe-notes.snb")
                         })
-                        DropdownMenuItem(text = { Text("Send all notes encrypted (Drive, email…)") }, onClick = {
+                        DropdownMenuItem(text = { Text("Send everything encrypted (Drive, email…)") }, onClick = {
                             menu = false
                             scope.launch {
                                 val b = withContext(Dispatchers.IO) { v.exportBackup() }
@@ -565,18 +666,18 @@ fun ListScreen(activity: FragmentActivity) {
             )
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = {
-                Session.editId = v.newId()
-                Session.editTitle = ""
-                Session.editBody = ""
-                Session.editPinned = false
-                Session.editCreated = System.currentTimeMillis()
-                Session.dirty = false
-                Session.screen = Screen.Edit
-            }) { Icon(Icons.Filled.Add, "New note") }
+            FloatingActionButton(onClick = { Session.open(null, login = passwords) }) {
+                Icon(Icons.Filled.Add, if (passwords) "Add password" else "New note")
+            }
         },
     ) { pad ->
-        LazyColumn(Modifier.padding(pad).fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp)) {
+        Column(Modifier.padding(pad).fillMaxSize()) {
+        TabRow(selectedTabIndex = if (passwords) 1 else 0, containerColor = Color.Transparent) {
+            Tab(selected = !passwords, onClick = { Session.passwordsTab = false }, text = { Text("Notes") })
+            Tab(selected = passwords, onClick = { Session.passwordsTab = true }, text = { Text("Passwords") })
+        }
+        // Room at the bottom so the + button never covers the last copy button.
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 88.dp)) {
             update?.let { u ->
                 item {
                     Card(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
@@ -597,23 +698,31 @@ fun ListScreen(activity: FragmentActivity) {
             }
             if (shown.isEmpty()) item {
                 Text(
-                    if (query.isBlank()) "No notes yet. Tap + to write one." else "Nothing matches.",
+                    when {
+                        query.isNotBlank() -> "Nothing matches."
+                        passwords -> "No passwords yet. Tap + to add one, or import them from Firefox."
+                        else -> "No notes yet. Tap + to write one."
+                    },
                     color = Color(0xFF8A94A3), modifier = Modifier.padding(24.dp),
                 )
+                if (passwords && query.isBlank()) OutlinedButton(onClick = { pickPasswords() }, modifier = Modifier.padding(horizontal = 24.dp)) {
+                    Text("Import from Firefox")
+                }
             }
             items(shown, key = { it.id }) { n ->
+                if (n.login != null) {
+                    LoginCard(
+                        n,
+                        onOpen = { Session.open(n) },
+                        onPin = { runCatching { Session.togglePin(n) }.onFailure { say("Couldn't save. The phone may be full.") } },
+                        onCopy = { what, text -> Clip.copy(ctx, text, secret = what == "Password"); say("$what copied.") },
+                    )
+                    return@items
+                }
                 Card(
                     colors = CardDefaults.cardColors(containerColor = Color(0xFF1B2028)),
                     shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).clickable {
-                        Session.editId = n.id
-                        Session.editTitle = n.title
-                        Session.editBody = n.body
-                        Session.editPinned = n.pinned
-                        Session.editCreated = n.created
-                        Session.dirty = false
-                        Session.screen = Screen.Edit
-                    },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp).clickable { Session.open(n) },
                 ) {
                     Column(Modifier.padding(14.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -632,8 +741,10 @@ fun ListScreen(activity: FragmentActivity) {
                 }
             }
         }
+        }
     }
 
+    pendingImport?.let { p -> ImportPasswordsDialog(p) { msg -> pendingImport = null; msg?.let(::say) } }
     noteFile?.let { bytes ->
         var opened by remember { mutableStateOf<Note?>(null) }
         BackupPasswordDialog(
@@ -655,8 +766,8 @@ fun ListScreen(activity: FragmentActivity) {
             run = { pw -> v.importBackup(bytes, pw) },
             onDone = { n ->
                 importBytes = null
-                Session.notes.clear(); Session.notes.addAll(v.loadAll())
-                say(if (n == 0) "Nothing new in that backup." else "$n notes restored.")
+                Session.reload()
+                say(if (n == 0) "Nothing new in that backup." else "$n restored.")
             },
         )
     }
@@ -673,7 +784,7 @@ fun ChangePasswordDialog(onClose: (String?) -> Unit) {
     val scope = rememberCoroutineScope()
     AlertDialog(
         onDismissRequest = { if (!busy) onClose(null) },
-        title = { Text("Change password") },
+        title = { Text("Change app password") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PasswordField(old, { old = it; error = null }, "Current password")
@@ -713,8 +824,7 @@ fun EditScreen() {
     var saveError by remember { mutableStateOf<String?>(null) }
 
     fun leave() {
-        Session.dirty = false
-        Session.editId = null
+        Session.closeEditor()
         Session.screen = Screen.List
     }
     fun close() {
@@ -787,8 +897,7 @@ fun EditScreen() {
                     v.delete(id)
                     Session.notes.removeAll { it.id == id }
                 }
-                Session.dirty = false
-                Session.editId = null
+                Session.closeEditor()
                 confirmDelete = false
                 Session.screen = Screen.List
             }) { Text("Delete") }

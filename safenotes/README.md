@@ -1,6 +1,6 @@
 # Safe Notes
 
-An offline notes app where every note is encrypted. Unlock with your fingerprint; a password is the backup way in.
+An offline app for notes and saved passwords where everything is encrypted. Unlock with your fingerprint; a password is the backup way in.
 
 ## How it's protected
 
@@ -13,9 +13,21 @@ An offline notes app where every note is encrypted. Unlock with your fingerprint
 - **Nothing leaves the phone:** no cloud, no Google backup. Internet is only used to check for app updates.
 - Wrong passwords get slower each time.
 
-## Backup: all notes in one encrypted file
+## Passwords
 
-In the notes list, ⋮ > **Save all notes to encrypted file** puts every note into one `.snb` file, encrypted with your app password (AES-256-GCM, password through Argon2id). No extra password to type. The save screen lets you put it in phone storage, Google Drive or any other cloud app on the phone. **Send all notes encrypted** hands the same file to the share sheet (Drive, email...). The fingerprint is never in the file, so it only opens with the password.
+The **Passwords** tab holds a name, website, username, password and notes for each site, encrypted exactly like the notes. Passwords are always shown in full once the app is unlocked. Tap + to add one by hand (it can make a strong password for you), the pin to keep it at the top, and the copy buttons to copy. A copied password is kept out of the clipboard preview and wiped after about a minute. When you change a password, the one before it is kept as "Previous password".
+
+### Import from Firefox
+
+1. On the computer, in Firefox: menu > **Passwords**, then the three dots at the top right > **Export Passwords…**. This saves a `.csv` file.
+2. Copy that file to the phone with a USB cable. It isn't encrypted, so don't email it or put it online.
+3. In Safe Notes: ⋮ > **Import passwords from Firefox**, pick the file, and say yes to deleting it afterwards. Delete the computer's copy too.
+
+Importing again later only adds what's new or changed. A password changed more recently in Safe Notes is left alone. Password files from Chrome work too.
+
+## Backup: everything in one encrypted file
+
+In the list, ⋮ > **Save everything to encrypted file** puts every note and password into one `.snb` file, encrypted with your app password (AES-256-GCM, password through Argon2id). No extra password to type. The save screen lets you put it in phone storage, Google Drive or any other cloud app on the phone. **Send everything encrypted** hands the same file to the share sheet (Drive, email...). The fingerprint is never in the file, so it only opens with the password.
 
 To restore, tap the file in Files or Drive and choose Safe Notes, or use ⋮ > **Restore from encrypted file**, and enter your app password (the one you had when the file was saved). Notes are merged in (the newer copy of a note wins). On a new phone, the first screen offers to restore; that password stays the app password there.
 
