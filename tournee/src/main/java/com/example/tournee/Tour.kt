@@ -9,8 +9,8 @@ import org.json.JSONObject
  *
  * {"format":1, "id":"36141", "title":"Tournée 36141", "dates":"15 – 18 déc. 2026",
  *  "days":[{"key":"2026-12-15","label":"mar. 15 déc."}, ...],
- *  "stops":[{"n":1, "day":"2026-12-15", "block":"13-17", "client":"133397",
- *            "street":"829 RUE GAUTHIER", "city":"LATERRIERE", "postal":"G7N 1G7", "lat":48.3, "lon":-71.1,
+ *  "stops":[{"n":1, "day":"2026-12-15", "block":"13-17", "client":"100001",
+ *            "street":"123 RUE EXEMPLE", "city":"EXEMPLEVILLE", "postal":"A1A 1A1", "lat":45.5, "lon":-73.6,
  *            "s":"7", "e":"2", "note":null, "check":null, "approx":true}, ...]}
  */
 data class Tour(
