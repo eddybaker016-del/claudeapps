@@ -36,6 +36,16 @@ object Settings {
 
 class SyncError(message: String) : Exception(message)
 
+/** Replaces a file in one go, so a phone that dies halfway never leaves an empty one. */
+internal fun writeWhole(file: File, text: String) {
+    val tmp = File(file.path + ".tmp")
+    java.io.FileOutputStream(tmp).use {
+        it.write(text.toByteArray())
+        it.fd.sync()
+    }
+    tmp.renameTo(file)
+}
+
 /**
  * What Sync is doing right now (shown on the map, also for background syncs)
  * and a short history of recent syncs (shown when you long-press Sync).
@@ -57,7 +67,7 @@ object SyncLog {
         arr.put(JSONObject().put("t", System.currentTimeMillis()).put("m", text).put("e", error))
         val keep = JSONArray()
         for (i in maxOf(0, arr.length() - 60) until arr.length()) keep.put(arr.get(i))
-        file(ctx).writeText(keep.toString())
+        writeWhole(file(ctx), keep.toString())
     }
 
     /** Newest first. */

@@ -138,6 +138,7 @@ class MainActivity : ComponentActivity() {
         holder.onResume()
         if (hasLocation(this)) holder.startLocation()
         Recorder.resumeIfDue(this)
+        Recorder.warnIfBlind(this, appOpen = true)
         Recorder.start(this) // always on: (re)start it whenever the app is opened
         setupTick.value++
     }
@@ -255,7 +256,7 @@ private fun Screen(holder: MapHolder) {
 
     val tick by setupTick.collectAsState()
     val enabled = remember(tick, reload) { Recorder.enabled(ctx) }
-    val needsSetup = remember(tick) { !hasLocation(ctx) || !hasBackground(ctx) || !ignoresBattery(ctx) }
+    val needsSetup = remember(tick) { !Recorder.locationOn(ctx) || !hasLocation(ctx) || !hasBackground(ctx) || !ignoresBattery(ctx) }
     var showSetup by remember { mutableStateOf(false) }
     var showPause by remember { mutableStateOf(false) }
     val resumeAt = remember(tick, reload, enabled) { Recorder.resumeAt(ctx) }
@@ -675,6 +676,7 @@ private fun SyncDialog(running: Boolean, step: String?, onSync: () -> Unit, onCl
     val drives = remember { Storage.drives(ctx).sortedByDescending { it.id } }
     val uploaded = remember { Settings.uploaded(ctx) }
     val log = remember(running) { SyncLog.entries(ctx) }
+    val recorder = remember(running) { RecorderLog.entries(ctx) }
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Sync") },
@@ -707,6 +709,19 @@ private fun SyncDialog(running: Boolean, step: String?, onSync: () -> Unit, onCl
                         }
                         Text("${whenText(ctx, d.start)}: $state", style = MaterialTheme.typography.bodySmall)
                     }
+                }
+                item { Text("Recorder", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
+                item {
+                    Text(
+                        (if (!Recorder.enabled(ctx)) "Paused" else if (RecordService.running) "Running" else "Not running") +
+                            " · phone location: " + (if (Recorder.locationOn(ctx)) "on" else "OFF") +
+                            " · location all the time: " + (if (hasBackground(ctx)) "yes" else "NO") +
+                            " · battery unrestricted: " + (if (ignoresBattery(ctx)) "yes" else "NO"),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                items(recorder.take(15)) { (time, text) ->
+                    Text("${whenText(ctx, time)}  $text", style = MaterialTheme.typography.bodySmall)
                 }
                 item { Text("Recent syncs", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
                 if (log.isEmpty()) item { Text("Nothing yet.", style = MaterialTheme.typography.bodySmall) }
@@ -966,6 +981,7 @@ private fun SetupDialog(tick: Int, onClose: () -> Unit) {
     val fine = remember(tick) { hasLocation(ctx) }
     val bg = remember(tick) { hasBackground(ctx) }
     val battery = remember(tick) { ignoresBattery(ctx) }
+    val phoneOn = remember(tick) { Recorder.locationOn(ctx) }
     val askFine = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         setupTick.value++
         Recorder.start(ctx)
@@ -986,9 +1002,14 @@ private fun SetupDialog(tick: Int, onClose: () -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     "RoadTrace now records by itself, drives and walks: it starts when you move and stops about 10 minutes " +
-                        "after you stay in one place. There's no Start button anymore. It needs three things from Android:",
+                        "after you stay in one place. There's no Start button anymore. It needs this from Android:",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                if (!phoneOn) {
+                    SetupRow("Location is off on this phone: turn it on", false, action = "Turn on") {
+                        ctx.startActivity(Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                    }
+                }
                 SetupRow("1. Location: precise", fine) {
                     val perms = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
                     if (Build.VERSION.SDK_INT >= 33) perms.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -1018,18 +1039,18 @@ private fun SetupDialog(tick: Int, onClose: () -> Unit) {
                 )
             }
         },
-        confirmButton = { TextButton(onClose) { Text(if (fine && bg && battery) "Done" else "Later") } },
+        confirmButton = { TextButton(onClose) { Text(if (phoneOn && fine && bg && battery) "Done" else "Later") } },
     )
 }
 
 @Composable
-private fun SetupRow(label: String, done: Boolean, enabled: Boolean = true, onFix: () -> Unit) {
+private fun SetupRow(label: String, done: Boolean, enabled: Boolean = true, action: String = "Allow", onFix: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
         if (done) {
             Text("✓", color = Color(0xFF66BB6A), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp))
         } else {
-            FilledTonalButton(onFix, enabled = enabled) { Text("Allow") }
+            FilledTonalButton(onFix, enabled = enabled) { Text(action) }
         }
     }
 }
