@@ -31,7 +31,7 @@ sealed class Api(StateFile state, Action<object> send)
         "computer" => Computer(),
         "live" => Hardware.Live(),
         "apps" => Apps(),
-        "uninstall" => AppList.Uninstall(Id(a)),
+        "uninstall" => Uninstall(Id(a)),
         "startup" => StartupList.All().Select(s => new { s.Id, Name = s.Name == "SecurityHealth" ? "Windows Security" : s.Name, s.Note, s.On }),
         "startupTurn" => Do(() => StartupList.Turn(Id(a), On(a))),
         _ => throw new InvalidOperationException("Unknown request")
@@ -118,6 +118,13 @@ sealed class Api(StateFile state, Action<object> send)
         var l = AppList.All(state.Read().Sizes);
         foreach (var u in l.Select(x => x.Site).OfType<string>().Concat(Sites.Get.Select(g => g.Site))) sites[new Uri(u).AbsoluteUri] = true;
         return new { apps = l, get = Sites.Get.Select(g => new { g.Name, g.What, g.Site, installed = l.Any(x => Sites.Is(x.Name, g)) }) };
+    }
+    bool Uninstall(string id)
+    {
+        var name = AppList.All(state.Read().Sizes).FirstOrDefault(x => x.Id == id)?.Name;
+        var gone = AppList.Uninstall(id);
+        if (gone) state.Change(s => s.Apps.RemoveAll(u => u.Name.TrimEnd('…') is var n && name?.StartsWith(n, StringComparison.OrdinalIgnoreCase) == true)); // no update for an app that is gone
+        return gone;
     }
     /// Only addresses from the Apps page are opened.
     public void OpenSite(string url) { if (sites.ContainsKey(url)) Tool.Open(url); }

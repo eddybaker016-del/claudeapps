@@ -31,7 +31,7 @@ const V = {
   }, after() { clearTimeout(tick); if (S.data) tick = setTimeout(async () => { try { const l = await call('live'); if (S.pg !== 'computer' || !$('live')) return; S.data.live = l; $('live').innerHTML = live(l); V.computer.after(); } catch (e) { fail(e); } }, 1500); } },
   apps: { load: () => call('apps'), draw() {
     const d = S.data; if (!d) return wait4('Reading your apps'); const idle = d.apps.filter(x => BY.unused[1](x) > IDLE);
-    return hero(`${many(d.apps.length, 'app')}, ${size(sum(d.apps))}`, idle.length ? `${many(idle.length, 'app')} not opened for 2 months or more ${idle.length > 1 ? 'take' : 'takes'} ${size(sum(idle))}.` : 'You use all of them.')
+    return hero(`${many(d.apps.length, 'app')}, ${size(sum(d.apps))}`, idle.length ? `${many(idle.length, 'app')} not opened for 2 months or more ${idle.length > 1 ? 'take' : 'takes'} ${size(sum(idle))}.` : d.apps.every(x => x.used) ? 'You opened all of them in the last 2 months.' : '')
       + sheet(`<div class="tools">${seg('by', S.by, Object.entries(BY).map(([k, v]) => [k, v[0]]), 'Show')}<input type="search" id="f" placeholder="Find an app" aria-label="Find an app" value="${esc(S.f)}"></div><div id="al">${appList()}</div><p class="foot">${BY[S.by][3]}</p>`);
   } },
   startup: { load: () => call('startup'), draw() {

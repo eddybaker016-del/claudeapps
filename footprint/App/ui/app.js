@@ -58,7 +58,7 @@ const A = {
   },
   upall: () => update(S.data.apps), upone: v => update(S.data.apps.filter(x => x.id === v)),
   by: v => { S.by = v; draw(); },
-  async un(v) { const x = S.data.apps.find(q => q.id === v); if (!await sure(`Uninstall ${esc(x.name)}?`, `<p>Its own uninstaller opens and does the rest. This frees about ${size(x.bytes)}.</p>`, 'Open its uninstaller')) return; const gone = await call('uninstall', { id: v }); toast(gone ? `<b>${esc(x.name)} is uninstalled</b>` : `<b>${esc(x.name)} is still here</b><br>Its uninstaller was closed, or isn’t finished yet.`); return load(); },
+  async un(v) { const x = S.data.apps.find(q => q.id === v); if (!await sure(`Uninstall ${esc(x.name)}?`, `<p>Its own uninstaller opens and does the rest. This frees about ${size(x.bytes)}.</p>`, 'Open its uninstaller')) return; const gone = await call('uninstall', { id: v }); toast(gone ? `<b>${esc(x.name)} is uninstalled</b>` : `<b>${esc(x.name)} is still here</b><br>Its uninstaller was closed, or isn’t finished yet.`); await load(); return count(); },
   async check() { S.result = null; toast('Looking for updates…', 60000); await call('updateCheck'); await load(); await count(); toast(S.updates ? `<b>${many(S.updates, 'update')}</b>` : '<b>Everything is up to date</b>'); },
   async hide(v) { await call('driverHide', { id: v, on: true }); await load(); return count(); }, async unhide(v) { await call('driverHide', { id: v, on: false }); await load(); return count(); },
   wu: () => call('openWindowsUpdate'), maker: v => call('openMaker', { maker: v }),

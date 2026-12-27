@@ -44,7 +44,8 @@ public static class StartupList
 
     public static string Note(StartupEntry e)
     {
-        if (e.Name == "SecurityHealth") return "Windows Security, the shield next to the clock. Best left on";
+        if (e.Name == "SecurityHealth") return "The shield next to the clock. Best left on";
+        if (WinPath.Ext(e.Command) == ".lnk") return "A shortcut in the Startup folder";
         var exe = AppRules.Command(Environment.ExpandEnvironmentVariables(e.Command)).Exe;
         try
         {
