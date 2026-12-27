@@ -8,8 +8,8 @@ host.addEventListener('message', e => {
   const d = e.data; if (d.ev) return on[d.ev]?.(d); // news, not an answer
   const w = waiting.get(d.id); waiting.delete(d.id); if (w) d.error ? w.no(new Error(d.error)) : w.ok(d.r);
 });
-let S = { pg: 'cleanup', data: null, f: '', by: 'space', view: 'clean', updates: 0, open: {}, run: null, result: null };
-const IC = { cleanup: 'M12 3s6.5 7 6.5 11.5a6.5 6.5 0 01-13 0C5.5 10 12 3 12 3zM9 15a3 3 0 003 3', update: 'M4 12a8 8 0 0114-5.3L20 9M20 4v5h-5M20 12a8 8 0 01-14 5.3L4 15M4 20v-5h5', computer: 'M3 5h18v11H3zM9 20h6M12 16v4', apps: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', startup: 'M12 3v9M7 6a8 8 0 1010 0', down: 'M6 9l6 6 6-6', folder: 'M3 6h6l2 2h10v11H3z', web: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6' };
+let S = { pg: 'cleanup', data: null, f: '', by: 'space', view: 'clean', updates: null, open: {}, run: null, result: null };
+const IC = { cleanup: 'M12 3s6.5 7 6.5 11.5a6.5 6.5 0 01-13 0C5.5 10 12 3 12 3zM9 15a3 3 0 003 3', update: 'M4 12a8 8 0 0114-5.3L20 9M20 4v5h-5M20 12a8 8 0 01-14 5.3L4 15M4 20v-5h5', computer: 'M3 5h18v11H3zM9 20h6M12 16v4', apps: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z', startup: 'M12 3v9M7 6a8 8 0 1010 0', down: 'M6 9l6 6 6-6', back: 'M14 6l-6 6 6 6', big: 'M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6', twice: 'M8 8h12v12H8zM4 16V4h12', done: 'M5 12.5l4.5 4.5L19 7.5', folder: 'M3 6h6l2 2h10v11H3z', web: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6' };
 const NAV = [['cleanup', 'Cleanup'], ['update', 'Update'], ['computer', 'Computer'], ['apps', 'Apps'], ['startup', 'Startup']];
 const ic = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${IC[n]}"/></svg>`;
 const T = 2 ** 40, GB = 2 ** 30, MB = 2 ** 20;
@@ -22,7 +22,7 @@ const link = (a, t, v = '') => `<button class="link" data-a="${a}" data-v="${esc
 /// Only web addresses, and always in the normal browser.
 const site = (u, name) => /^https:\/\//.test(u ?? '') ? `<a class="btn alt ico" href="${esc(u)}" target="_blank" rel="noopener noreferrer" title="Official website" aria-label="Official website of ${esc(name)}">${ic('web')}</a>` : '';
 /// The top of a page: what it has to say, its buttons, and sometimes a picture.
-const hero = (h, sub = '', { top = '', acts = '', body = '' } = {}) => `<header class="hero"><div class="in">${top}<div class="lead"><div class="say"><h1>${h}</h1>${sub ? `<p role="status">${sub}</p>` : ''}</div>${acts ? `<div class="acts">${acts}</div>` : ''}</div>${body}</div></header>`;
+const hero = (h, sub = '', { top = '', acts = '', body = '', mark = '' } = {}) => `<header class="hero${mark ? ' status' : ''}"><div class="in">${top}<div class="lead">${mark ? `<span class="mark ${mark}" aria-hidden="true">${ic(mark === 'done' ? 'done' : 'cleanup')}</span>` : ''}<div class="say"><h1>${h}</h1>${sub ? `<p role="status">${sub}</p>` : ''}</div>${acts ? `<div class="acts">${acts}</div>` : ''}</div>${body}</div></header>`;
 const sheet = h => `<div class="sheet">${h}</div>`, sec = (t, x = '', p = '') => `<div class="sec"><h2>${t}</h2>${x}</div>${p ? `<p class="mut">${p}</p>` : ''}`;
 const list = (rows, c = '') => `<ul class="list ${c}">${rows.join('')}</ul>`, none = (h, p) => `<div class="none"><h2>${h}</h2><p>${p}</p></div>`;
 const seg = (a, now, o, label) => `<div class="seg" role="group" aria-label="${label}">${o.map(([v, t]) => `<button data-a="${a}" data-v="${v}" aria-pressed="${now === v}">${t}</button>`).join('')}</div>`;
@@ -34,4 +34,4 @@ function sure(t, s, yes, c = '') { $('d').innerHTML = `<h2>${t}</h2><div class="
 /// A drive, split by what fills it. The amounts ease from the old ones to the new ones (flow, in app.js).
 const FILL = { windows: 'Windows', apps: 'Apps', yours: 'Your files', used: 'Used', keep: 'Can go too', clean: 'Can be cleaned', sel: 'Selected', free: 'Free' };
 const drive = (d, at = '') => { const k = Object.keys(FILL).filter(k => d[k] > 0 || k === 'sel' && k in d), all = k.reduce((a, x) => a + d[x], 0);
-  return `<div class="drive" ${at} role="img" aria-label="${k.map(x => `${FILL[x]} ${size(d[x])}`).join(', ')}">${k.map(x => `<i class="k-${x}${d[x] / all < .075 ? ' tight' : ''}" data-k="${x}" style="flex-grow:${(d[x] / all * 100).toFixed(3)}"><span>${FILL[x]}</span><b>${size(d[x])}</b></i>`).join('')}</div><p class="key">${k.map(x => `<span><i class="k-${x}"></i>${FILL[x]} <b>${size(d[x])}</b></span>`).join('')}</p>`; };
+  return `<div class="drive" ${at} role="img" aria-label="${k.map(x => `${FILL[x]} ${size(d[x])}`).join(', ')}">${k.map(x => `<i class="k-${x}${d[x] / all < .1 ? ' tight' : ''}" data-k="${x}" style="flex-grow:${(d[x] / all * 100).toFixed(3)}"><span>${FILL[x]}</span><b>${size(d[x])}</b></i>`).join('')}</div><p class="key">${k.map(x => `<span><i class="k-${x}"></i>${FILL[x]} <b>${size(d[x])}</b></span>`).join('')}</p>`; };

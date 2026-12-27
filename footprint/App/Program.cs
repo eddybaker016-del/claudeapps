@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using Footprint.App;
 using Footprint.Core;
@@ -111,13 +112,35 @@ sealed class MainWindow : Form
         this.smoke = smoke;
         Text = "Footprint";
         Icon = new Icon(Path.Combine(AppContext.BaseDirectory, "footprint.ico"));
-        ClientSize = new Size(1180, 800);
-        MinimumSize = new Size(420, 500);
-        StartPosition = FormStartPosition.CenterScreen;
-        BackColor = web.DefaultBackgroundColor = Color.FromArgb(0x06, 0x33, 0x3b); // no white flash before the page is there
+        MaximizeBox = false; // a compact window, never full screen
+        StartPosition = FormStartPosition.Manual; // OnLoad places it
+        BackColor = web.DefaultBackgroundColor = Application.SystemColorMode == SystemColorMode.Dark ? Color.FromArgb(0x16, 0x1b, 0x1a) : Color.White; // no flash before the page is there
         Controls.Add(web);
         api = new Api(state, o => OnWindow(() => Send(o)));
         _ = Load();
+    }
+
+    /// 980 by 660, larger when Windows shows everything larger, and never larger than the screen.
+    protected override void OnLoad(EventArgs e)
+    {
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        Location = area.Location; // first onto the screen it opens on, which sets how large Windows shows things
+        var edge = Size - ClientSize;
+        Size At(int w, int h) => new(Math.Min(LogicalToDeviceUnits(w) + edge.Width, area.Width), Math.Min(LogicalToDeviceUnits(h) + edge.Height, area.Height));
+        MinimumSize = At(840, 520);
+        Size = At(980, 660);
+        Location = new Point(area.X + (area.Width - Width) / 2, area.Y + (area.Height - Height) / 2);
+        base.OnLoad(e);
+    }
+
+    /// The page draws the title bar. Windows still draws the border and the shadow, and the sides and the bottom still resize.
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_NCCALCSIZE = 0x83, Top = 4;
+        if (m.Msg != WM_NCCALCSIZE || m.WParam == 0) { base.WndProc(ref m); return; }
+        var top = Marshal.ReadInt32(m.LParam, Top);
+        base.WndProc(ref m);
+        Marshal.WriteInt32(m.LParam, Top, top);
     }
 
     public void Open()
@@ -155,6 +178,7 @@ sealed class MainWindow : Form
         }
         var c = web.CoreWebView2;
         c.Settings.AreDefaultContextMenusEnabled = c.Settings.AreDevToolsEnabled = c.Settings.IsStatusBarEnabled = c.Settings.AreBrowserAcceleratorKeysEnabled = false;
+        c.Settings.IsNonClientRegionSupportEnabled = true; // the strip at the top of the page moves the window
         c.SetVirtualHostNameToFolderMapping("footprint.example", Path.Combine(AppContext.BaseDirectory, "ui"), CoreWebView2HostResourceAccessKind.Deny);
         // This window runs as administrator, so it only ever shows its own pages.
         c.NavigationStarting += (_, e) => e.Cancel = !e.Uri.StartsWith(Home, StringComparison.Ordinal);
@@ -170,6 +194,7 @@ sealed class MainWindow : Form
         using var d = JsonDocument.Parse(text);
         var id = d.RootElement.GetProperty("id").GetInt32();
         var (method, args) = (d.RootElement.GetProperty("m").GetString()!, d.RootElement.GetProperty("a").Clone());
+        if (method is "minimize" or "close") { if (method == "close") Close(); else WindowState = FormWindowState.Minimized; return; }
         string reply;
         try
         {
@@ -188,6 +213,16 @@ sealed class MainWindow : Form
         {
             Directory.CreateDirectory(smoke!);
             await System.Threading.Tasks.Task.Delay(3000);
+            // The whole window as it is on the screen, with its border.
+            Activate();
+            using (var b = new Bitmap(Width, Height))
+            {
+                using (var g = Graphics.FromImage(b)) g.CopyFromScreen(Location, Point.Empty, Size);
+                b.Save(Path.Combine(smoke!, "window.png"));
+            }
+            var strip = await c.ExecuteScriptAsync("innerWidth + ' by ' + innerHeight + ', strip ' + getComputedStyle(document.getElementById('cap')).appRegion");
+            File.AppendAllText(Path.Combine(smoke!, "pages.txt"), $"window: {Size}, inside {ClientSize}, page {strip}\n");
+            if (!strip.Contains("strip drag") || ClientSize.Height < Height - LogicalToDeviceUnits(20)) Failed = true;
             foreach (var p in new[] { "cleanup", "cleanup-big", "cleanup-twice", "update", "computer", "apps", "startup" })
             {
                 var view = p.Split('-');
