@@ -2,7 +2,7 @@
 
 Paints every street you have driven red on a map. It installs as its own app.
 
-- **Records by itself**: there's no Start button. When the phone starts moving, RoadTrace starts a trip; it ends after 10 minutes standing still. GPS is off while you're parked, so it saves battery. It needs location "Allow all the time" and battery "Unrestricted" (the setup screen walks you through it).
+- **Records by itself**: there's no Start button. When the phone starts moving, RoadTrace starts a trip; it ends after 10 minutes standing still. GPS stays on all the time, also when you stand still, so no start is missed; this uses more battery. Pause it or turn it off from the ⋮ menu. It needs location "Allow all the time" and battery "Unrestricted" (the setup screen walks you through it).
 - **A trip is missing?** Hold the Sync button: under Recorder you see what it did lately and when Android stopped the app. If Android kills the recorder, the hourly sync starts it again.
 - **Walks too**: any trip that moves 150 m or more is kept. Red lines only go on roads.
 - **Pause**: in the ⋮ menu, pause for 1, 3, 5 or 8 hours (the notification pauses for 1 hour). It starts again by itself.
