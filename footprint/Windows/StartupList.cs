@@ -1,9 +1,14 @@
+using System.Diagnostics;
 using Footprint.Core;
 using Microsoft.Win32;
 
 namespace Footprint.Windows;
 
-public sealed record StartupEntry(string Id, string Name, string Command, bool On);
+public sealed record StartupEntry(string Id, string Name, string Command, bool On)
+{
+    /// What it is, in the words of its own maker.
+    public string Note => StartupList.Note(this);
+}
 
 /// Programs that open with Windows. Turned on and off the same way Task Manager does it, so both always agree.
 public static class StartupList
@@ -37,6 +42,19 @@ public static class StartupList
         return l;
     }
 
+    public static string Note(StartupEntry e)
+    {
+        if (e.Name == "SecurityHealth") return "Windows Security, the shield next to the clock. Best left on";
+        var exe = AppRules.Command(Environment.ExpandEnvironmentVariables(e.Command)).Exe;
+        try
+        {
+            if (File.Exists(exe) && FileVersionInfo.GetVersionInfo(exe) is var v && (v.FileDescription?.Trim(), v.CompanyName?.Trim()) is var (what, who))
+                return string.Join(", from ", new[] { string.Equals(what, e.Name, StringComparison.OrdinalIgnoreCase) ? "" : what, who }.Where(t => !string.IsNullOrEmpty(t))) is { Length: > 0 } t ? t.Replace(", from from", ", from") : exe;
+        }
+        catch (Exception x) when (x is IOException or ArgumentException) { }
+        return e.Command;
+    }
+
     public static void Turn(string id, bool on)
     {
         if (All().All(e => e.Id != id)) throw new InvalidOperationException("This startup entry is gone");
@@ -47,13 +65,5 @@ public static class StartupList
         b[0] = (byte)(on ? 2 : 3);
         if (!on) BitConverter.GetBytes(DateTime.UtcNow.ToFileTimeUtc()).CopyTo(b, 4);
         k.SetValue(id[(i + 1)..], b, RegistryValueKind.Binary);
-    }
-
-    /// The list's id for an item the tracker recorded, such as HKU\S-1-5-21-…\…\Run\Discord.
-    public static string? IdOf(string path)
-    {
-        var n = WinPath.Name(path);
-        if (!path.StartsWith("HK")) return All().FirstOrDefault(e => WinPath.Same(e.Command, path))?.Id;
-        return path.StartsWith("HKLM") ? (WinPath.Has(path, @"\WOW6432Node\") ? "pc32|" : "pc|") + n : "me|" + n;
     }
 }
