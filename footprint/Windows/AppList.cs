@@ -118,10 +118,10 @@ public static class AppList
         {
             var drives = Drives();
             var states = new NetworkUsageStates { Roaming = TriStates.DoNotCare, Shared = TriStates.DoNotCare };
-            return [.. NetworkInformation.GetConnectionProfiles().SelectMany(p => { try { return p.GetAttributedNetworkUsageAsync(DateTimeOffset.Now.AddDays(-30), DateTimeOffset.Now, states).AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult(); } catch (Exception e) when (e is COMException or TimeoutException or ArgumentException or UnauthorizedAccessException) { return []; } })
+            return [.. NetworkInformation.GetConnectionProfiles().SelectMany(p => { try { return p.GetAttributedNetworkUsageAsync(DateTimeOffset.Now.AddDays(-30), DateTimeOffset.Now, states).AsTask().WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult(); } catch (Exception) { return []; } })
                 .Select(u => (Letter(u.AttributionId ?? "", drives) ?? "", (long)(u.BytesSent + u.BytesReceived))).Where(u => u.Item1 != "")];
         }
-        catch (Exception e) when (e is COMException or TypeLoadException or UnauthorizedAccessException) { return []; }
+        catch (Exception) { return []; } // Windows may not count at all, and the page says so
     }
 
     // ---- uninstall

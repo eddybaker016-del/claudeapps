@@ -1,11 +1,15 @@
 # Puts junk and things that must stay next to each other on a throwaway Windows machine, cleans, and looks at what is left.
 # Never run this on your own PC.
 param([Parameter(Mandatory)][string]$Exe)
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue' # one thing going wrong should not hide the rest
 if (-not $env:GITHUB_ACTIONS) { throw 'Only for the throwaway test machine' }
 $fail = 0
 function Check($what, $ok) { if ($ok) { "ok    $what" } else { "FAIL  $what"; $script:fail++ } }
-function Ask() { $t = & $Exe @args 2>$null; if ($LASTEXITCODE) { throw "footprint-cli $args failed" }; $t | Out-String | ConvertFrom-Json }
+function Ask() {
+    $t = & $Exe @args 2>"$env:RUNNER_TEMP\err.txt"
+    if ($LASTEXITCODE) { [Console]::WriteLine("FAIL  footprint-cli $args"); [Console]::WriteLine((Get-Content "$env:RUNNER_TEMP\err.txt" -Raw)); $script:fail++; return }
+    $t | Out-String | ConvertFrom-Json
+}
 # A file with some size and an age in days.
 function Put($path, $days = 30, $kb = 200) {
     New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
