@@ -95,6 +95,43 @@ object Recorder {
         return fine && bg
     }
 
+    /** The phone's own Location switch: when it's off, no app gets a position. */
+    fun locationOn(ctx: Context): Boolean {
+        val lm = ctx.getSystemService(LocationManager::class.java)
+        return if (Build.VERSION.SDK_INT >= 28) lm.isLocationEnabled else lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
+    }
+
+    /** One notification each time trips can't be recorded, so days don't go missing silently. */
+    fun warnIfBlind(ctx: Context, appOpen: Boolean = false) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        val on = locationOn(ctx)
+        if (!enabled(ctx) || (on && canRunAlways(ctx))) {
+            if (prefs(ctx).getBoolean("warned", false)) {
+                prefs(ctx).edit().remove("warned").apply()
+                nm.cancel(PROBLEM_ID)
+            }
+            return
+        }
+        if (appOpen || prefs(ctx).getBoolean("warned", false)) return // the open app shows "Finish setup" instead
+        prefs(ctx).edit().putBoolean("warned", true).apply()
+        val why = if (on) "RoadTrace isn't allowed to use your location all the time." else "Location is off on this phone."
+        RecorderLog.add(ctx, why)
+        nm.createNotificationChannel(NotificationChannel("problem", "Trips not recorded", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = PendingIntent.getActivity(ctx, 2, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        nm.notify(
+            PROBLEM_ID,
+            Notification.Builder(ctx, "problem")
+                .setContentTitle("Your trips aren't being recorded")
+                .setContentText("$why Tap to fix it.")
+                .setSmallIcon(android.R.drawable.ic_menu_mylocation)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .build(),
+        )
+    }
+
+    private const val PROBLEM_ID = 8
+
     fun start(ctx: Context) {
         if (!enabled(ctx)) return
         if (ctx.checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION) !=
@@ -106,6 +143,15 @@ object Recorder {
         } catch (e: Exception) {
             // Android refused a background start (no "Allow all the time"); the app starts it next time it opens.
         }
+    }
+
+    /** Every hour: starts the recorder again if Android killed it, instead of waiting for the app to be opened. */
+    fun keepAlive(ctx: Context) {
+        resumeIfDue(ctx)
+        warnIfBlind(ctx)
+        if (RecordService.running || !enabled(ctx) || !canRunAlways(ctx)) return
+        RecorderLog.add(ctx, "The recorder had stopped; starting it again")
+        start(ctx)
     }
 
     fun stop(ctx: Context) {
@@ -167,6 +213,7 @@ class RecordService : Service(), LocationListener {
     private var parkAt: Location? = null
     private var shownDriving = false
     private var falseStarts = 0
+    private var quietUntil = 0L // SystemClock.elapsedRealtime, which keeps counting while the phone sleeps
 
     private val handler = android.os.Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
@@ -206,6 +253,8 @@ class RecordService : Service(), LocationListener {
         if (!started) {
             if (!goForeground()) return START_NOT_STICKY
             started = true
+            running = true
+            RecorderLog.add(this, "Recorder started")
             val app = applicationContext
             Thread {
                 Storage.recoverUnfinished(app, null)
@@ -235,6 +284,7 @@ class RecordService : Service(), LocationListener {
             }
             true
         } catch (e: Exception) {
+            RecorderLog.add(this, "Android didn't let the recorder start (${e.javaClass.simpleName})")
             stopSelf()
             false
         }
@@ -377,7 +427,7 @@ class RecordService : Service(), LocationListener {
         if (id == null) return
         val now = System.currentTimeMillis()
         val stillFor = now - anchorAt
-        val falseStart = now - wokeAt >= FALSE_START_MS && maxAway < MIN_TRIP_M
+        val falseStart = MotionRules.isFalseStart(now - wokeAt, maxAway, gpsFound = origin != null, falseStarts)
         if (stillFor >= PARK_MS || falseStart) endDrive()
     }
 
@@ -399,8 +449,17 @@ class RecordService : Service(), LocationListener {
         Recorder.set(null)
         // Eddy wants everything, walks too: any trip that went somewhere counts.
         val wasDrive = maxAway >= MIN_TRIP_M
-        // Walking around with the phone keeps waking the motion sensor: wait longer each time it was a false start.
+        // Walking around the house keeps waking the motion sensor: rest a little after each false start.
         falseStarts = if (wasDrive) 0 else falseStarts + 1
+        quietUntil = android.os.SystemClock.elapsedRealtime() + MotionRules.quietMs(falseStarts)
+        RecorderLog.add(
+            this,
+            when {
+                wasDrive -> "Trip saved"
+                origin == null -> "Movement noticed, but no good GPS (probably indoors)"
+                else -> "Movement noticed, but stayed within 150 m"
+            },
+        )
         val until = Long.MAX_VALUE
         last?.let {
             Recorder.prefs(this).edit()
@@ -432,15 +491,19 @@ class RecordService : Service(), LocationListener {
         if (sm != null && sensor != null) {
             val l = object : android.hardware.TriggerEventListener() {
                 override fun onTrigger(event: android.hardware.TriggerEvent?) {
+                    if (motion !== this) return
+                    if (android.os.SystemClock.elapsedRealtime() < quietUntil) {
+                        // Too soon after a false start: keep listening. Not a timer, because
+                        // timers stand still while the phone sleeps and the sensor would stay off.
+                        sm.requestTriggerSensor(this, sensor)
+                        return
+                    }
                     motion = null
-                    handler.post { startDrive() }
+                    startDrive()
                 }
             }
             motion = l
-            // Give the car a moment: ignore the motion of walking away from it (longer after false starts;
-            // the network check below still notices a real drive within a minute or two).
-            val waitMin = when (falseStarts) { 0 -> 0L; 1 -> 3L; 2 -> 10L; 3 -> 20L; else -> 30L }
-            handler.postDelayed({ if (id == null && motion === l) sm.requestTriggerSensor(l, sensor) }, waitMin * 60_000L)
+            sm.requestTriggerSensor(l, sensor)
         }
         try {
             val lm = getSystemService(LocationManager::class.java)
@@ -473,6 +536,7 @@ class RecordService : Service(), LocationListener {
 
     override fun onDestroy() {
         started = false
+        running = false
         endDrive()
         stopWatchingParked()
         handler.removeCallbacksAndMessages(null)
@@ -488,18 +552,38 @@ class RecordService : Service(), LocationListener {
     private fun round1(v: Float) = Math.round(v * 10) / 10.0
 
     companion object {
+        /** True while the recorder runs in this process. */
+        @Volatile var running = false
+            private set
+
         const val ACTION_STOP = "com.example.roadtrace.STOP"
         const val ACTION_PAUSE = "com.example.roadtrace.PAUSE"
         private const val CHANNEL = "always"
         private const val NOTIFICATION_ID = 7
         private const val PARK_MS = 10 * 60_000L
         private const val ANCHOR_M = 100f
-        private const val FALSE_START_MS = 4 * 60_000L
         private const val TAIL_MS = 90_000L
-        private const val MIN_TRIP_M = 150f
+        internal const val MIN_TRIP_M = 150f
         private const val MAX_JOIN_M = 30_000f
         private const val DRIVING_SPEED = 4.5f // m/s, about 16 km/h: faster than walking or running
     }
+}
+
+/** When a wake-up was only someone moving around the house, and how long to rest after it. */
+internal object MotionRules {
+    private const val FALSE_START_MS = 4 * 60_000L
+    private const val NO_GPS_MS = 90_000L
+
+    /**
+     * Not a trip: 4 minutes without getting anywhere. After an earlier false start, 90 seconds
+     * without any good GPS (so probably indoors) is enough, to save battery.
+     */
+    fun isFalseStart(awakeMs: Long, maxAway: Float, gpsFound: Boolean, falseStarts: Int): Boolean =
+        maxAway < RecordService.MIN_TRIP_M &&
+            (awakeMs >= FALSE_START_MS || (falseStarts > 0 && !gpsFound && awakeMs >= NO_GPS_MS))
+
+    /** At most 3 minutes: a walk to a nearby shop must not fit in the time nobody is watching. */
+    fun quietMs(falseStarts: Int): Long = falseStarts.coerceIn(0, 3) * 60_000L
 }
 
 /** Tells the screen to reload drives after something changed in the background. */

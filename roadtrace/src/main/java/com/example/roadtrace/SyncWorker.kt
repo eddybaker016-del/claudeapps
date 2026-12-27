@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit
  */
 class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        Recorder.keepAlive(applicationContext)
         if (Settings.token(applicationContext).isBlank()) return@withContext Result.success()
         try {
             Sync.run(applicationContext, background = true) {}
@@ -53,7 +54,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             WorkManager.getInstance(ctx).enqueueUniqueWork("sync-later", ExistingWorkPolicy.REPLACE, req)
         }
 
-        /** Also check every hour, so new red lines show up without tapping Sync. */
+        /** Also check every hour, so new red lines show up without tapping Sync, and the recorder is restarted if it was killed. */
         fun hourly(ctx: Context) {
             val req = PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.HOURS).setConstraints(online).build()
             WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("sync-hourly", ExistingPeriodicWorkPolicy.KEEP, req)
