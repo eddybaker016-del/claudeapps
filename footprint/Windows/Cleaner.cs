@@ -25,6 +25,7 @@ public static partial class Cleaner
 
     static List<Item> Items(StateFile state)
     {
+        Files.LookEverywhere();
         // Someone may have pointed TEMP at a folder with real work in it.
         string[] temp = [.. new[] { Path.Combine(local, "Temp"), Path.GetTempPath(), Path.Combine(windows, "Temp") }.Select(WinPath.Norm).Where(t => WinPath.Has(t, @"\Temp\")).Distinct(StringComparer.OrdinalIgnoreCase)];
         string[] reports = [Path.Combine(data, @"Microsoft\Windows\WER\ReportArchive"), Path.Combine(data, @"Microsoft\Windows\WER\ReportQueue"), Path.Combine(local, @"Microsoft\Windows\WER\ReportArchive"), Path.Combine(local, @"Microsoft\Windows\WER\ReportQueue"), Path.Combine(local, "CrashDumps"), Path.Combine(windows, "Minidump"), Path.Combine(windows, "LiveKernelReports")];
@@ -114,7 +115,7 @@ public static partial class Cleaner
     {
         if (Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired") is { } a) { a.Dispose(); return "Windows waits for a restart to finish an update. Restart the PC, then clean again."; }
         if (Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending") is { } b) { b.Dispose(); return "Windows waits for a restart to finish an update. Restart the PC, then clean again."; }
-        return Tool.Running("TiWorker", "SetupHost", "SetupPrep") ? "Windows is installing an update right now. Try again later." : null;
+        return Tool.Running("SetupHost", "SetupPrep") || Updates.Installing() ? "Windows is installing an update right now. Try again later." : null;
     }
 
     // ---- temporary files
@@ -188,12 +189,22 @@ public static partial class Cleaner
             if (k != null)
             {
                 k.SetValue("StateFlags0077", 2, RegistryValueKind.DWord);
-                try { Tool.Run(Tool.System32("cleanmgr.exe"), "/sagerun:77", TimeSpan.FromMinutes(20)); }
+                try { DiskCleanup(dirs); }
                 catch (System.ComponentModel.Win32Exception) { } // some editions of Windows don't have it
                 finally { k.DeleteValue("StateFlags0077", false); }
             }
-        if (dirs.Any(Directory.Exists)) Files.AsBackupTool(() => { foreach (var d in dirs) Files.Wipe(d, true); });
+        if (dirs.Any(Directory.Exists)) Files.AsOwner(() => { foreach (var d in dirs) Files.Wipe(d, true); });
         return dirs.Any(Directory.Exists) ? "Windows still holds some of it. Restart the PC, then clean again." : null;
+    }
+
+    /// Disk Cleanup can stay open for ever without doing anything, so it is stopped once the folders are gone, or nothing got smaller for three minutes.
+    static void DiskCleanup(string[] dirs)
+    {
+        using var p = Process.Start(new ProcessStartInfo(Tool.System32("cleanmgr.exe"), "/sagerun:77") { UseShellExecute = false })!;
+        var (size, since) = (long.MaxValue, Stopwatch.StartNew());
+        while (!p.WaitForExit(15_000) && dirs.Any(Directory.Exists) && since.Elapsed < TimeSpan.FromMinutes(3))
+            if (dirs.Sum(Files.Size) is var now && now < size) { size = now; since.Restart(); }
+        if (!p.HasExited) p.Kill(true);
     }
 
     static List<int> RestorePoints() => [.. Tool.Ask("SELECT SequenceNumber FROM SystemRestore", @"root\default").Select(o => (int)o.Number("SequenceNumber")).Order()];

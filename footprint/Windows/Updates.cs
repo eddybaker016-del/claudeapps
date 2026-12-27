@@ -56,6 +56,12 @@ public static class Updates
         return [.. l.Values];
     }
 
+    public static bool Installing()
+    {
+        try { dynamic i = Activator.CreateInstance(Type.GetTypeFromProgID("Microsoft.Update.Installer")!)!; return i.IsBusy; }
+        catch (Exception e) when (e is COMException or ArgumentNullException) { return false; }
+    }
+
     /// Looks for both and remembers them. One that fails keeps what was known, and says so.
     public static string? Check(StateFile state)
     {

@@ -94,7 +94,7 @@ else {
     Check 'upgrade folder gone' (-not (Test-Path 'C:\$Windows.~BT'))
 }
 Check 'what a link in Windows.old points to stays' (Test-Path C:\Precious\keep.txt)
-Check 'Disk Cleanup setting was put back' (-not ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\*').StateFlags0077))
+Check 'Disk Cleanup setting was put back' (-not (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches\*' | Where-Object StateFlags0077))
 Check 'history and cookies gone' (-not (Test-Path "$chrome\History") -and -not (Test-Path "$chrome\Network\Cookies"))
 Check 'bookmarks and passwords stay' ((Test-Path "$chrome\Bookmarks") -and (Test-Path "$chrome\Login Data"))
 $urls = "import sqlite3,os; print([r[0] for r in sqlite3.connect(os.path.join(os.environ['APPDATA'],'Mozilla','Firefox','Profiles','x.default','places.sqlite')).execute('select url from moz_places')])" | python -

@@ -55,23 +55,33 @@ public static class Files
         return GetFinalPathNameByHandle(h, b, b.Capacity, 0) is > 0 and < 33000 ? WinPath.Norm(b.ToString()) : null;
     }
 
-    /// Lets an administrator delete what only Windows itself owns, for the leftovers of an old Windows.
-    public static void AsBackupTool(Action f)
+    /// Lets an administrator look into the folders of an old Windows, which even they can't open otherwise. It only reads.
+    public static void LookEverywhere() => Turn("SeBackupPrivilege", true);
+    /// Lets an administrator delete what only Windows itself owns, while f runs.
+    public static void AsOwner(Action f) { Turn("SeRestorePrivilege", true); try { f(); } finally { Turn("SeRestorePrivilege", false); } }
+    static void Turn(string name, bool on)
     {
-        string[] names = ["SeBackupPrivilege", "SeRestorePrivilege"];
-        if (!OpenProcessToken(Process.GetCurrentProcess().Handle, 0x28, out var token)) throw new UnauthorizedAccessException("Windows did not allow it");
+        using var me = Process.GetCurrentProcess();
+        if (!OpenProcessToken(me.Handle, 0x28, out var token)) return;
         using (token)
-            try { foreach (var n in names) Turn(token, n, 2); f(); } finally { foreach (var n in names) Turn(token, n, 0); }
-        static void Turn(SafeFileHandle t, string n, int on)
         {
-            var p = new Privilege { Count = 1, Attributes = on };
-            if (LookupPrivilegeValue(null, n, out p.Id)) AdjustTokenPrivileges(t, false, ref p, 0, 0, 0);
+            var p = new Privilege { Count = 1, Attributes = on ? 2 : 0 };
+            if (LookupPrivilegeValue(null, name, out p.Id)) AdjustTokenPrivileges(token, false, ref p, 0, 0, 0);
         }
+    }
+
+    /// What a file really takes on the drive. Windows and many games are stored packed.
+    public static long OnDisk(FileInfo f)
+    {
+        if (f.Length < 64 << 10) return f.Length;
+        var low = GetCompressedFileSize(@"\\?\" + f.FullName, out var high);
+        return low == uint.MaxValue && Marshal.GetLastPInvokeError() != 0 ? f.Length : (long)high << 32 | low;
     }
 
     [StructLayout(LayoutKind.Sequential, Pack = 4)] struct Privilege { public int Count; public long Id; public int Attributes; }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "CreateFileW", SetLastError = true)] static extern SafeFileHandle CreateFile(string name, uint access, int share, nint security, int how, uint flags, nint like);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetFinalPathNameByHandleW")] static extern int GetFinalPathNameByHandle(SafeFileHandle h, StringBuilder name, int size, int flags);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, EntryPoint = "GetCompressedFileSizeW", SetLastError = true)] static extern uint GetCompressedFileSize(string name, out uint high);
     [DllImport("kernel32.dll")] static extern bool SetFileInformationByHandle(SafeFileHandle h, int what, ref int value, int size);
     [DllImport("advapi32.dll")] static extern bool OpenProcessToken(nint process, int access, out SafeFileHandle token);
     [DllImport("advapi32.dll", CharSet = CharSet.Unicode, EntryPoint = "LookupPrivilegeValueW")] static extern bool LookupPrivilegeValue(string? pc, string name, out long id);

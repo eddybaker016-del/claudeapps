@@ -16,6 +16,7 @@ public static class Drives
     /// Adds everything up. Takes minutes, so it runs in the background and only once a day.
     public static void Measure(StateFile state)
     {
+        Files.LookEverywhere();
         var old = Cleaner.AskParts();
         var skip = Cleaner.Folders(state).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var apps = AppList.Folders();
@@ -28,7 +29,7 @@ public static class Drives
         {
             if (!top && each.Contains(dir) || skip.Contains(dir)) return 0;
             var (sum, below) = (0L, new List<string>());
-            try { foreach (var e in new DirectoryInfo(dir).EnumerateFileSystemInfos("*", Files.Flat)) if (e is FileInfo f) { if (!skip.Contains(f.FullName)) sum += f.Length; } else below.Add(e.FullName); }
+            try { foreach (var e in new DirectoryInfo(dir).EnumerateFileSystemInfos("*", Files.Flat)) if (e is FileInfo f) { if (!skip.Contains(f.FullName)) sum += Files.OnDisk(f); } else below.Add(e.FullName); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             foreach (var b in below) sum += Walk(b, false);
             return sum;
