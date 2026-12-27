@@ -25,7 +25,8 @@ $pics = "$env:RUNNER_TEMP\pages"
 $p = Start-Process $app '--smoke', $pics -PassThru
 if (-not $p.WaitForExit(600000)) { $p.Kill(); Check 'finished in time' $false }
 Get-Content "$pics\pages.txt" -ErrorAction SilentlyContinue
-Check 'every page opens' ($p.ExitCode -eq 0 -and (Get-Content "$pics\pages.txt").Count -eq 7)
+Check 'every page opens' ($p.ExitCode -eq 0 -and @(Get-Content "$pics\pages.txt" | Select-String '\| ok \|').Count -eq 7)
+Check 'the window opens compact, with its own title strip' ([bool](Select-String '^window: .*inside \{Width=980, Height=660\}.*strip drag' "$pics\pages.txt"))
 Check 'what it remembers is closed to others' (-not ((Get-Acl $data).Access | Where-Object { $_.IdentityReference -match 'Users|Everyone' }))
 
 # Automatic cleaning is off until the person turns it on.
@@ -42,7 +43,7 @@ Check 'and remembers it' ([bool](Get-Content "$data\state.json" | ConvertFrom-Js
 
 # Small copies in the log, so the look can be checked without downloading anything.
 Add-Type -AssemblyName System.Drawing
-foreach ($n in 'cleanup', 'cleanup-big', 'update', 'computer', 'apps', 'startup') {
+foreach ($n in 'window', 'cleanup', 'cleanup-big', 'update', 'computer', 'apps', 'startup') {
     if (-not (Test-Path "$pics\$n.png")) { continue }
     $i = [Drawing.Image]::FromFile("$pics\$n.png"); $b = New-Object Drawing.Bitmap $i, ([int]($i.Width * 0.6)), ([int]($i.Height * 0.6))
     $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.Imaging.ImageFormat]::Jpeg)

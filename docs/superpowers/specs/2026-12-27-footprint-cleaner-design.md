@@ -21,3 +21,4 @@
 - **winget** has no stable output for scripts. Its table is read by where the header's words start, so it works in any language. Shortened ids are completed from `winget export`, and left out when they could mean two apps.
 - **Drivers** come from Windows Update's own search, matched by hardware id. Windows Update rarely has the newest graphics driver, so one older than 6 months gets a reminder with the maker's page.
 - **Schedule**: one daily task instead of a program that keeps running.
+- **The window** (changed Dec 27, Eddy's wish): the look follows Kaspersky's Windows app, with Footprint's own name and icon. It opens as a compact 980 by 660 rectangle that can't be maximized. The page draws the title strip itself; Windows keeps the border, the shadow and resizing at the sides and bottom.

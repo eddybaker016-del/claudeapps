@@ -2,7 +2,7 @@
 let busy = false, tw;
 function frame() {
   const now = k => S.pg === k ? ' aria-current="page"' : '', hot = k => k === 'update' && S.updates ? `<span class="tag hot" aria-label="${many(S.updates, 'update')}">${S.updates}</span>` : '', all = NAV.map(([k, n]) => `<button data-a="go" data-v="${k}"${now(k)}>${ic(k)}${n}${hot(k)}</button>`).join('');
-  $('side').innerHTML = `<b class="name">Footprint</b>${all}`; $('tabs').innerHTML = all;
+  $('side').innerHTML = `<b class="name"><svg class="logo" viewBox="0 0 28 28" aria-hidden="true"><rect width="28" height="28" rx="8" fill="#00735f"/><path fill="#fff" d="M7 5h7a2 2 0 012 2v8a2 2 0 01-2 2H7a2 2 0 01-2-2V7a2 2 0 012-2zM6.500 19H14.500a2 2 0 010 4H6.500a2 2 0 010-4z"/><path fill="#5fe0bf" d="M20 5h1a2 2 0 012 2v2a2 2 0 01-2 2h-1a2 2 0 01-2-2V7a2 2 0 012-2zM20 13h1a2 2 0 012 2v6a2 2 0 01-2 2h-1a2 2 0 01-2-2v-6a2 2 0 012-2z"/></svg>Footprint</b>${all}`; $('tabs').innerHTML = all; if ($('t-update')) $('t-update').textContent = upText();
 }
 const parts = () => Object.fromEntries([...document.querySelectorAll('#drv i')].map(i => [i.dataset.k, i.style.flexGrow]));
 /// Lets the drive ease from how it was to how it is now.
@@ -10,7 +10,7 @@ function flow(old) { const l = [...document.querySelectorAll('#drv i')]; if (!Ob
 const seen = new IntersectionObserver(l => document.querySelector('.dock')?.classList.toggle('on', !l[0].isIntersecting));
 function draw(top) {
   const old = parts(), id = document.activeElement?.id, docked = document.querySelector('.dock.on');
-  frame(); $('m').innerHTML = V[S.pg].draw(); if (top) scrollTo(0, 0);
+  frame(); $('m').innerHTML = V[S.pg].draw(); if (top) { scrollTo(0, 0); $('m').scrollTop = 0; }
   flow(old); if (docked) document.querySelector('.dock')?.classList.add('on'); seen.disconnect(); const a = document.querySelector('.acts'); if (a) seen.observe(a);
   if (id && document.activeElement?.id !== id) $(id)?.focus({ preventScroll: true }); V[S.pg].after?.();
 }
@@ -40,6 +40,7 @@ on.measured = async () => {
 on.updates = async () => { await count(); if (S.pg === 'update' && S.data && !busy) await load(); };
 
 const A = {
+  minimize: () => call('minimize'), close_window: () => call('close'),
   go, all: () => tickAll(() => true), none: () => tickAll(x => x.safe), open(v) { S.open[v] = !S.open[v]; draw(); },
   async clean() {
     const l = S.data.items.filter(x => x.on), cost = l.filter(x => !x.safe), b = sum(l), safe = l.length - cost.length;
@@ -69,11 +70,11 @@ async function update(l) {
 }
 document.addEventListener('click', async e => { const b = e.target.closest('[data-a]'); if (!b) return; try { await A[b.dataset.a](b.dataset.v); } catch (x) { fail(x); } });
 document.addEventListener('change', async e => {
-  const t = e.target, s = t.dataset;
+  const t = e.target, s = t.dataset, d = S.data; // the page may change before the answer comes
   try {
     if (s.c) { S.result = null; S.data.items[s.c].on = t.checked; draw(); } else if (s.b) { S.data.files[s.b].on = t.checked; draw(); }
-    else if (s.auto) { await call('autoClean', { when: s.auto, on: t.checked }); S.data.auto[s.auto] = t.checked; }
-    else if (s.s) { await call('startupTurn', { id: S.data[s.s].id, on: t.checked }); S.data[s.s].on = t.checked; draw(); } else if (t.id === 'weekly') { await call('weekly', { on: t.checked }); S.data.weekly = t.checked; }
+    else if (s.auto) { await call('autoClean', { when: s.auto, on: t.checked }); d.auto[s.auto] = t.checked; }
+    else if (s.s) { await call('startupTurn', { id: d[s.s].id, on: t.checked }); d[s.s].on = t.checked; if (S.data === d) draw(); } else if (t.id === 'weekly') { await call('weekly', { on: t.checked }); d.weekly = t.checked; }
   } catch (x) { fail(x); load(); }
 });
 document.addEventListener('input', e => { if (e.target.id === 'f') { S.f = e.target.value; $('al').innerHTML = appList(); } });
