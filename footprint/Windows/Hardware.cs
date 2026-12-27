@@ -103,19 +103,22 @@ public static class Hardware
     {
         var past = new Dictionary<string, Queue<int>>();
         var before = Times();
-        var card = VideoMemoryAll();
+        var card = -1L;
         while (true)
         {
-            Thread.Sleep(now.Count == 0 ? 300 : 1000);
+            // Windows can take seconds for its first answer about the graphics card and the clock, so the first round goes without them.
+            var first = now.Count == 0;
+            if (!first && card < 0) card = VideoMemoryAll();
+            Thread.Sleep(first ? 300 : 1000);
             var t = Times();
             var cpu = t.All > before.All ? 100 - (int)(100 * (t.Idle - before.Idle) / (t.All - before.All)) : 0;
             before = t;
             var m = new MemoryStatus { Size = Marshal.SizeOf<MemoryStatus>() };
             GlobalMemoryStatusEx(ref m);
-            var l = new List<(string, int, string)> { ("Processor", cpu, Clock()), ("Memory", m.Load, $"{(m.Total - m.Free) / (double)(1L << 30):0.0} of {GB((long)m.Total)}") };
+            var l = new List<(string, int, string)> { ("Processor", cpu, first ? $"{Environment.ProcessorCount} threads" : Clock()), ("Memory", m.Load, $"{(m.Total - m.Free) / (double)(1L << 30):0.0} of {GB((long)m.Total)}") };
             // The busiest kind of work the card does, the same way Task Manager counts it.
-            var engines = Tool.Ask("SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine");
-            if (Parts.Any(p => p.What == "Graphics card") && engines.Count > 0)
+            var engines = first ? [] : Tool.Ask("SELECT Name, UtilizationPercentage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUEngine");
+            if (engines.Count > 0 && Parts.Any(p => p.What == "Graphics card")
                 l.Add(("Graphics card", (int)Math.Min(100, engines.GroupBy(o => o.Text("Name")[(o.Text("Name").IndexOf("_luid", StringComparison.Ordinal) + 1)..]).Max(g => g.Sum(o => o.Number("UtilizationPercentage")))), card == 0 ? "" : $"{Tool.Ask("SELECT DedicatedUsage FROM Win32_PerfFormattedData_GPUPerformanceCounters_GPUAdapterMemory").Sum(o => o.Number("DedicatedUsage")) / (double)(1L << 30):0.0} of {GB(card)} used"));
             lock (gate)
             {
