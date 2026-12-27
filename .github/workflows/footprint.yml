@@ -34,15 +34,12 @@ jobs:
           if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=0.2.$env:GITHUB_RUN_NUMBER" setup.iss
           Get-Item FootprintSetup.exe
-      - name: Try the engine with real installs
+      - name: Clean a real Windows
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./Tests/windows.ps1 -Exe "$PWD\cli\footprint-cli.exe"
       - name: Install the app and open every page
         run: ./Tests/app.ps1 -Setup "$PWD\FootprintSetup.exe"
-      - name: Show the event log if it failed
-        if: failure()
-        run: Get-Content "$env:RUNNER_TEMP\watch.log" -TotalCount 3000 -ErrorAction SilentlyContinue
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: FootprintSetup

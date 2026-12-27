@@ -23,28 +23,30 @@ CloseApplications=force
 [Files]
 Source: "out\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 
+; Pages of an older version that no longer exist.
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\ui"
+
 [Icons]
 Name: "{autoprograms}\Footprint"; Filename: "{app}\Footprint.exe"
 Name: "{autodesktop}\Footprint"; Filename: "{app}\Footprint.exe"
 
 [Run]
-; Starts with Windows, already with administrator rights, so Windows doesn't ask every time.
+; Once a day it looks at what is due (cleaning, updates) and stops again. This also replaces the task of older versions, which kept running.
 Filename: "{app}\Footprint.exe"; Parameters: "--register"; Flags: runhidden
-; A silent update starts it again in the background, so watching goes on.
-Filename: "{sys}\schtasks.exe"; Parameters: "/Run /TN Footprint"; Flags: runhidden skipifnotsilent
 Filename: "{app}\Footprint.exe"; Description: "Open Footprint"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [Code]
-// A copy that is still running holds its files, and hides instead of closing when asked nicely.
+// A copy that is still running holds its files. The versions that recorded installs also left Windows recording for them.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var Code: Integer;
 begin
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/IM Footprint.exe /F', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\logman.exe'), 'stop Footprint-Files -ets', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(ExpandConstant('{sys}\logman.exe'), 'stop Footprint-Network -ets', '', SW_HIDE, ewWaitUntilTerminated, Code);
   Result := '';
 end;
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM Footprint.exe /F"; Flags: runhidden; RunOnceId: "Stop"
-Filename: "{sys}\logman.exe"; Parameters: "stop Footprint-Files -ets"; Flags: runhidden; RunOnceId: "Files"
-Filename: "{sys}\logman.exe"; Parameters: "stop Footprint-Network -ets"; Flags: runhidden; RunOnceId: "Network"
 Filename: "{sys}\schtasks.exe"; Parameters: "/Delete /TN Footprint /F"; Flags: runhidden; RunOnceId: "Task"

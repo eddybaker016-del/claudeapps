@@ -3,7 +3,4 @@
     <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>Footprint.Core</RootNamespace>
   </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.*" />
-  </ItemGroup>
 </Project>
