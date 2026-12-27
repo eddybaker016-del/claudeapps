@@ -182,13 +182,13 @@ class ResumeWorker(ctx: Context, params: androidx.work.WorkerParameters) : andro
 }
 
 /**
- * Always on. While parked the GPS is off: the phone's motion sensor and a cheap
- * network location every minute watch for the car moving. As soon as it moves,
- * GPS goes to once a second and a new drive starts, joined to where the last
- * one parked so there's no gap. After 10 minutes without moving (or without
- * GPS, like an underground garage), the drive ends and uploads.
- * Each fix is written to the drive's file straight away, so nothing is lost if
- * the phone dies mid-drive, and drives of many hours are fine.
+ * Always on, as Eddy asked: GPS reads the position once a second all the time, also while
+ * standing still, until recording is paused or turned off in the app. While standing still
+ * nothing is saved. Once the phone is 150 m from where it rested, a trip starts, from the
+ * moment it left. After 10 minutes in one place (or without GPS, like an underground
+ * garage) the trip ends and uploads, and GPS stays on for the next one.
+ * Each fix of a trip is written to its file straight away, so nothing is lost if
+ * the phone dies on the way, and trips of many hours are fine.
  */
 class RecordService : Service(), LocationListener {
     private var writer: BufferedWriter? = null
@@ -196,24 +196,18 @@ class RecordService : Service(), LocationListener {
     private var startedAt = 0L
     private var points = 0
     private var km = 0.0
-    private var maxSpeed = 0f
     private var last: Location? = null
     private var wake: PowerManager.WakeLock? = null
     private var sinceFlush = 0
     private var started = false
 
-    // Movement check while driving: the drive ends after PARK_MS within ANCHOR_M of one spot.
+    // The trip ends after PARK_MS within ANCHOR_M of one spot.
     private var anchor: Location? = null
     private var anchorAt = 0L
-    private var wokeAt = 0L
-    private var joinPending = false
-    private var origin: Location? = null
-    private var maxAway = 0f
-    private var lastFast: Location? = null
-    private var parkAt: Location? = null
-    private var shownDriving = false
-    private var falseStarts = 0
-    private var quietUntil = 0L // SystemClock.elapsedRealtime, which keeps counting while the phone sleeps
+    private var lastGood: Location? = null
+
+    // Standing still: waits for the phone to leave this spot.
+    private var still = StillWatch<Location>()
 
     private val handler = android.os.Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
@@ -222,25 +216,6 @@ class RecordService : Service(), LocationListener {
             handler.postDelayed(this, 30_000L)
         }
     }
-
-    // While parked: cheap network fixes, to notice the car has moved even if the motion sensor misses it.
-    private val parkedListener = object : LocationListener {
-        override fun onLocationChanged(loc: Location) {
-            val p = parkSpot() ?: return
-            // In the countryside cell-tower fixes are rough (often 500 m to 2 km): accept them,
-            // but only count a move bigger than how rough the fix is.
-            val acc = if (loc.hasAccuracy()) loc.accuracy else 0f
-            if (acc > 3000f) return
-            val d = FloatArray(1)
-            Location.distanceBetween(p[0], p[1], loc.latitude, loc.longitude, d)
-            if (d[0] > maxOf(400f, acc + 300f)) startDrive()
-        }
-        @Deprecated("Deprecated in Java")
-        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
-        override fun onProviderEnabled(provider: String) {}
-        override fun onProviderDisabled(provider: String) {}
-    }
-    private var motion: android.hardware.TriggerEventListener? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -259,8 +234,7 @@ class RecordService : Service(), LocationListener {
             Thread {
                 Storage.recoverUnfinished(app, null)
                 Events.changed()
-                // We don't know if the car is moving: look with GPS for a moment, it parks again if not.
-                handler.post { if (started) startDrive() }
+                handler.post { if (started) startGps() }
             }.start()
         }
         return START_STICKY
@@ -299,7 +273,7 @@ class RecordService : Service(), LocationListener {
         )
         return Notification.Builder(this, CHANNEL)
             .setContentTitle(if (driving) "RoadTrace: recording" else "RoadTrace: standing still")
-            .setContentText(if (driving) "Saved every second." else "Starts recording by itself when you move.")
+            .setContentText(if (driving) "Saved every second." else "GPS is on. A trip starts by itself when you move.")
             .setSmallIcon(android.R.drawable.ic_menu_mylocation)
             .setContentIntent(open)
             .setOngoing(true)
@@ -322,57 +296,75 @@ class RecordService : Service(), LocationListener {
         return doubleArrayOf(p.getFloat("park_lat", 0f).toDouble(), p.getFloat("park_lon", 0f).toDouble())
     }
 
-    // ---- Driving ----
+    // ---- GPS, on all the time ----
 
     @SuppressLint("MissingPermission")
-    private fun startDrive() {
-        if (id != null) return
-        stopWatchingParked()
-        val newId = Storage.newDriveId()
-        id = newId
-        startedAt = System.currentTimeMillis()
-        wokeAt = startedAt
-        points = 0
-        km = 0.0
-        maxSpeed = 0f
-        last = null
-        origin = null
-        maxAway = 0f
-        lastFast = null
-        parkAt = null
-        anchor = null
-        anchorAt = startedAt
-        joinPending = parkSpot() != null
+    private fun startGps() {
+        if (wake != null) return
+        // Without this the phone falls asleep and the readings come late or not at all.
         wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RoadTrace:drive").apply { acquire(24 * 60 * 60 * 1000L) }
-        writer = try { BufferedWriter(FileWriter(Storage.liveFile(this, newId), true)) } catch (e: Exception) { null }
-        synchronized(Recorder.line) { Recorder.line.clear() }
-        publish()
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RoadTrace:gps").apply { acquire() }
         try {
             getSystemService(LocationManager::class.java)
                 .requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
         } catch (e: Exception) {
+            RecorderLog.add(this, "GPS didn't start (${e.javaClass.simpleName})")
         }
+    }
+
+    override fun onLocationChanged(loc: Location) {
+        if (!started) return
+        if (id != null) {
+            record(loc)
+            return
+        }
+        val leaving = still.add(loc.time, loc.latitude, loc.longitude, isGood(loc), loc) ?: return
+        startTrip(leaving)
+    }
+
+    private fun isGood(loc: Location) = !loc.hasAccuracy() || loc.accuracy <= 30f
+
+    // ---- A trip ----
+
+    /** Starts a trip with the readings since the phone left the place where it was standing still. */
+    private fun startTrip(readings: List<Location>) {
+        val newId = Storage.newDriveId()
+        val w = try {
+            BufferedWriter(FileWriter(Storage.liveFile(this, newId), true))
+        } catch (e: Exception) {
+            RecorderLog.add(this, "Couldn't save a trip (${e.javaClass.simpleName})")
+            still = StillWatch() // phone full, for example: try again when it has moved further
+            return
+        }
+        writer = w
+        id = newId
+        startedAt = readings.first().time
+        points = 0
+        km = 0.0
+        last = null
+        lastGood = null
+        anchor = null
+        synchronized(Recorder.line) { Recorder.line.clear() }
+        // Start the line where the last trip ended, so the first metres aren't missing.
+        val p = parkSpot()
+        val first = readings.first()
+        if (p != null) {
+            val d = FloatArray(1)
+            Location.distanceBetween(p[0], p[1], first.latitude, first.longitude, d)
+            // Up to 30 km: the recorder may have been stopped for the first part of the way.
+            if (d[0] in 15f..MAX_JOIN_M) {
+                write(w, JSONObject().put("t", first.time - 1000).put("lat", p[0]).put("lon", p[1]).put("park", true))
+                synchronized(Recorder.line) { Recorder.line.add(doubleArrayOf(p[0], p[1])) }
+            }
+        }
+        readings.forEach { record(it) }
+        showState(true)
         handler.removeCallbacks(tick)
         handler.postDelayed(tick, 30_000L)
     }
 
-    override fun onLocationChanged(loc: Location) {
+    private fun record(loc: Location) {
         val w = writer ?: return
-        if (joinPending && (!loc.hasAccuracy() || loc.accuracy <= 50f)) {
-            joinPending = false
-            // Start the line where the car was parked, so the first metres aren't missing.
-            val p = parkSpot()
-            if (p != null) {
-                val d = FloatArray(1)
-                Location.distanceBetween(p[0], p[1], loc.latitude, loc.longitude, d)
-                // Up to 30 km: the phone sometimes notices the car moving only a few km after it left.
-                if (d[0] in 15f..MAX_JOIN_M) {
-                    write(w, JSONObject().put("t", minOf(wokeAt, loc.time - 1000)).put("lat", p[0]).put("lon", p[1]).put("park", true))
-                    synchronized(Recorder.line) { Recorder.line.add(doubleArrayOf(p[0], p[1])) }
-                }
-            }
-        }
         val o = JSONObject()
             .put("t", loc.time)
             .put("lat", loc.latitude)
@@ -384,23 +376,8 @@ class RecordService : Service(), LocationListener {
         if (!write(w, o)) return
         last?.let { km += it.distanceTo(loc) / 1000.0 }
         last = loc
+        if (isGood(loc)) lastGood = loc
         points++
-        val good = !loc.hasAccuracy() || loc.accuracy <= 30f
-        if (loc.hasSpeed() && good) {
-            maxSpeed = maxOf(maxSpeed, loc.speed)
-            if (loc.speed >= DRIVING_SPEED) lastFast = loc
-        }
-        if (good) {
-            val o0 = origin
-            if (o0 == null) origin = loc else maxAway = maxOf(maxAway, o0.distanceTo(loc))
-        }
-        // Where the car stopped: the last fix within a minute and a half of last moving at driving speed.
-        val lf = lastFast
-        if (lf != null && loc.time <= lf.time + TAIL_MS) parkAt = loc
-        if (maxAway >= MIN_TRIP_M && !shownDriving) {
-            shownDriving = true
-            showState(true)
-        }
         val a = anchor
         if (a == null || a.distanceTo(loc) > ANCHOR_M) {
             anchor = loc
@@ -422,111 +399,40 @@ class RecordService : Service(), LocationListener {
         false
     }
 
-    /** Ends the drive after 10 minutes in one spot (or with no GPS at all), or sooner if it was a false start. */
+    /** Ends the trip after 10 minutes in one spot, or with no GPS at all. */
     private fun checkParked() {
         if (id == null) return
-        val now = System.currentTimeMillis()
-        val stillFor = now - anchorAt
-        val falseStart = MotionRules.isFalseStart(now - wokeAt, maxAway, gpsFound = origin != null, falseStarts)
-        if (stillFor >= PARK_MS || falseStart) endDrive()
+        rememberSpot() // if the phone kills the app on the way, the next trip joins on from here
+        if (System.currentTimeMillis() - anchorAt >= PARK_MS) endTrip()
     }
 
-    private fun endDrive() {
+    private fun rememberSpot() {
+        val at = lastGood ?: last ?: return
+        Recorder.prefs(this).edit()
+            .putFloat("park_lat", at.latitude.toFloat()).putFloat("park_lon", at.longitude.toFloat()).apply()
+    }
+
+    private fun endTrip() {
         val finished = id ?: return
         handler.removeCallbacks(tick)
-        try {
-            getSystemService(LocationManager::class.java).removeUpdates(this)
-        } catch (e: Exception) {
-        }
         try {
             writer?.close()
         } catch (e: Exception) {
         }
         writer = null
-        wake?.let { if (it.isHeld) it.release() }
-        wake = null
         id = null
         Recorder.set(null)
-        // Eddy wants everything, walks too: any trip that went somewhere counts.
-        val wasDrive = maxAway >= MIN_TRIP_M
-        // Walking around the house keeps waking the motion sensor: rest a little after each false start.
-        falseStarts = if (wasDrive) 0 else falseStarts + 1
-        quietUntil = android.os.SystemClock.elapsedRealtime() + MotionRules.quietMs(falseStarts)
-        RecorderLog.add(
-            this,
-            when {
-                wasDrive -> "Trip saved"
-                origin == null -> "Movement noticed, but no good GPS (probably indoors)"
-                else -> "Movement noticed, but stayed within 150 m"
-            },
-        )
-        val until = Long.MAX_VALUE
-        last?.let {
-            Recorder.prefs(this).edit()
-                .putFloat("park_lat", it.latitude.toFloat()).putFloat("park_lon", it.longitude.toFloat()).apply()
-        }
+        RecorderLog.add(this, "Trip saved")
+        rememberSpot()
+        still = StillWatch()
+        (lastGood ?: last)?.let { still.restAt(it.latitude, it.longitude) }
         val app = applicationContext
         Thread {
-            if (wasDrive) {
-                Storage.finish(app, finished, until)
-                Events.changed()
-                SyncWorker.soon(app) // uploads now, or whenever the phone is back online
-            } else {
-                Storage.liveFile(app, finished).delete() // never left the spot (moving around the house): not a trip
-            }
+            Storage.finish(app, finished)
+            Events.changed()
+            SyncWorker.soon(app) // uploads now, or whenever the phone is back online
         }.start()
-        if (started) {
-            shownDriving = false
-            showState(false)
-            watchParked()
-        }
-    }
-
-    // ---- Parked ----
-
-    @SuppressLint("MissingPermission")
-    private fun watchParked() {
-        val sm = getSystemService(android.hardware.SensorManager::class.java)
-        val sensor = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_SIGNIFICANT_MOTION)
-        if (sm != null && sensor != null) {
-            val l = object : android.hardware.TriggerEventListener() {
-                override fun onTrigger(event: android.hardware.TriggerEvent?) {
-                    if (motion !== this) return
-                    if (android.os.SystemClock.elapsedRealtime() < quietUntil) {
-                        // Too soon after a false start: keep listening. Not a timer, because
-                        // timers stand still while the phone sleeps and the sensor would stay off.
-                        sm.requestTriggerSensor(this, sensor)
-                        return
-                    }
-                    motion = null
-                    startDrive()
-                }
-            }
-            motion = l
-            sm.requestTriggerSensor(l, sensor)
-        }
-        try {
-            val lm = getSystemService(LocationManager::class.java)
-            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 60_000L, 100f, parkedListener, Looper.getMainLooper())
-            }
-        } catch (e: Exception) {
-        }
-    }
-
-    private fun stopWatchingParked() {
-        motion?.let { l ->
-            try {
-                val sm = getSystemService(android.hardware.SensorManager::class.java)
-                sm?.getDefaultSensor(android.hardware.Sensor.TYPE_SIGNIFICANT_MOTION)?.let { sm.cancelTriggerSensor(l, it) }
-            } catch (e: Exception) {
-            }
-        }
-        motion = null
-        try {
-            getSystemService(LocationManager::class.java).removeUpdates(parkedListener)
-        } catch (e: Exception) {
-        }
+        if (started) showState(false)
     }
 
     private fun publish(accuracy: Float = 0f) {
@@ -537,8 +443,13 @@ class RecordService : Service(), LocationListener {
     override fun onDestroy() {
         started = false
         running = false
-        endDrive()
-        stopWatchingParked()
+        try {
+            getSystemService(LocationManager::class.java).removeUpdates(this)
+        } catch (e: Exception) {
+        }
+        endTrip()
+        wake?.let { if (it.isHeld) it.release() }
+        wake = null
         handler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -562,28 +473,8 @@ class RecordService : Service(), LocationListener {
         private const val NOTIFICATION_ID = 7
         private const val PARK_MS = 10 * 60_000L
         private const val ANCHOR_M = 100f
-        private const val TAIL_MS = 90_000L
-        internal const val MIN_TRIP_M = 150f
         private const val MAX_JOIN_M = 30_000f
-        private const val DRIVING_SPEED = 4.5f // m/s, about 16 km/h: faster than walking or running
     }
-}
-
-/** When a wake-up was only someone moving around the house, and how long to rest after it. */
-internal object MotionRules {
-    private const val FALSE_START_MS = 4 * 60_000L
-    private const val NO_GPS_MS = 90_000L
-
-    /**
-     * Not a trip: 4 minutes without getting anywhere. After an earlier false start, 90 seconds
-     * without any good GPS (so probably indoors) is enough, to save battery.
-     */
-    fun isFalseStart(awakeMs: Long, maxAway: Float, gpsFound: Boolean, falseStarts: Int): Boolean =
-        maxAway < RecordService.MIN_TRIP_M &&
-            (awakeMs >= FALSE_START_MS || (falseStarts > 0 && !gpsFound && awakeMs >= NO_GPS_MS))
-
-    /** At most 3 minutes: a walk to a nearby shop must not fit in the time nobody is watching. */
-    fun quietMs(falseStarts: Int): Long = falseStarts.coerceIn(0, 3) * 60_000L
 }
 
 /** Tells the screen to reload drives after something changed in the background. */

@@ -354,7 +354,7 @@ private fun Screen(holder: MapHolder) {
                         menu = false
                         pickPhotoPins.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     }, leadingIcon = { Icon(Icons.Outlined.AddPhotoAlternate, null) })
-                    DropdownMenuItem({ Text(if (enabled) "Pause recording…" else "Resume recording") }, {
+                    DropdownMenuItem({ Text(if (enabled) "Pause or turn off…" else "Turn recording on") }, {
                         menu = false
                         if (enabled) showPause = true else Recorder.setEnabled(ctx, true)
                         setupTick.value++
@@ -421,7 +421,7 @@ private fun Screen(holder: MapHolder) {
                         Text(
                             if (!enabled) {
                                 if (resumeAt > 0) "Paused until ${DateFormat.getTimeFormat(ctx).format(Date(resumeAt))} · tap to resume"
-                                else "Paused · tap to resume"
+                                else "Off · tap to turn on"
                             } else chip,
                             Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             color = if (chip == "● Recording") Color(0xFFFF8A80) else Color.White,
@@ -462,7 +462,7 @@ private fun Screen(holder: MapHolder) {
     if (showPause) {
         AlertDialog(
             onDismissRequest = { showPause = false },
-            title = { Text("Pause recording") },
+            title = { Text("Pause or turn off") },
             text = {
                 Column {
                     Text("It starts again by itself after:", style = MaterialTheme.typography.bodyMedium)
@@ -473,6 +473,12 @@ private fun Screen(holder: MapHolder) {
                             setupTick.value++
                         }) { Text(if (h == 1) "1 hour" else "$h hours") }
                     }
+                    Text("Or turn GPS and recording off:", style = MaterialTheme.typography.bodyMedium)
+                    TextButton({
+                        Recorder.setEnabled(ctx, false)
+                        showPause = false
+                        setupTick.value++
+                    }) { Text("Until I turn it back on") }
                 }
             },
             confirmButton = {},
@@ -713,7 +719,7 @@ private fun SyncDialog(running: Boolean, step: String?, onSync: () -> Unit, onCl
                 item { Text("Recorder", fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 8.dp)) }
                 item {
                     Text(
-                        (if (!Recorder.enabled(ctx)) "Paused" else if (RecordService.running) "Running" else "Not running") +
+                        (if (!Recorder.enabled(ctx)) "Paused or off" else if (RecordService.running) "Running" else "Not running") +
                             " · phone location: " + (if (Recorder.locationOn(ctx)) "on" else "OFF") +
                             " · location all the time: " + (if (hasBackground(ctx)) "yes" else "NO") +
                             " · battery unrestricted: " + (if (ignoresBattery(ctx)) "yes" else "NO"),
@@ -1001,8 +1007,8 @@ private fun SetupDialog(tick: Int, onClose: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    "RoadTrace now records by itself, drives and walks: it starts when you move and stops about 10 minutes " +
-                        "after you stay in one place. There's no Start button anymore. It needs this from Android:",
+                    "RoadTrace now records by itself, drives and walks: a trip starts when you move and ends about 10 minutes " +
+                        "after you stay in one place. GPS stays on all the time, which uses more battery; turn it off from the ⋮ menu. It needs this from Android:",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 if (!phoneOn) {
