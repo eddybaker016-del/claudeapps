@@ -49,9 +49,24 @@ data class Stop(
 ) {
     val hasPlace get() = lat != null && lon != null
     val address get() = listOfNotNull(street, city).joinToString(", ")
-    /** Full address for the navigation apps (the documents never print the province). */
-    val fullAddress get() = if (street == null) "" else "$address, QC" + (postal?.let { " $it" } ?: "")
+    /** Full address for the navigation apps (the documents never print the province). The card shows the receipt's own text. */
+    val fullAddress get() = if (street == null) "" else
+        listOfNotNull(searchableStreet(street), city).joinToString(", ") + ", QC" + (postal?.let { " $it" } ?: "")
 }
+
+private val ORDINAL = Regex("""\b(\d+)\s*(?:i?[eè]me|i[eè]re|[eè]re|er|re)(?=\s)""", RegexOption.IGNORE_CASE)
+
+/**
+ * The same street with its number written the way maps write it: "200 3 IEME RUE" -> "200 3e RUE".
+ * Written the receipt's way, Google Maps took it for a search and led to a health centre nearby.
+ * Only the spelling of the ordinal changes, never a house number or a name.
+ */
+fun searchableStreet(street: String): String = ORDINAL.replace(street) { m ->
+    val n = m.groupValues[1]
+    if (n == "1") "1re".takeIf { FEMININE.containsMatchIn(street) } ?: "1er" else "${n}e"
+}
+
+private val FEMININE = Regex("""\b(rue|avenue|av|ave)\b""", RegexOption.IGNORE_CASE)
 
 private val URGENT = Regex("\\bcash\\b|comptant|\\bcc\\b|\\$|\\bappel", RegexOption.IGNORE_CASE)
 private val APARTMENT = Regex("^app\\b", RegexOption.IGNORE_CASE)
