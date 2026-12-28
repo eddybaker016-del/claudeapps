@@ -27,4 +27,11 @@ class AddressTest {
         assertEquals("200 3e RUE, EXEMPLEVILLE, QC A1A 1A1", s.fullAddress)
         assertEquals("200 3 IEME RUE", s.street)
     }
+
+    @Test
+    fun theMapsSpellingIsSentWhenTheHouseWasFoundThere() {
+        val s = Stop(1, "2026-12-28", "13-17", "100", "253 RUE MARGUERITE-BOURGE", "EXEMPLEVILLE", "A1A 1A1", emptyList(), null, null, null, null, null, null, false, "253 Rue Marguerite-Bourgeoys")
+        assertEquals("253 Rue Marguerite-Bourgeoys, EXEMPLEVILLE, QC A1A 1A1", s.fullAddress)
+        assertEquals("253 RUE MARGUERITE-BOURGE", s.street)
+    }
 }
