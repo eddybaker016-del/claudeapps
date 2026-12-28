@@ -11,7 +11,7 @@ import org.json.JSONObject
  *  "days":[{"key":"2026-12-15","label":"mar. 15 déc."}, ...],
  *  "stops":[{"n":1, "day":"2026-12-15", "block":"13-17", "client":"100001",
  *            "street":"123 RUE EXEMPLE", "city":"EXEMPLEVILLE", "postal":"A1A 1A1", "lat":45.5, "lon":-73.6,
- *            "s":"7", "e":"2", "note":null, "check":null, "approx":true}, ...]}
+ *            "nav":"123 Rue de l'Exemple", "s":"7", "e":"2", "note":null, "check":null, "approx":true}, ...]}
  */
 data class Tour(
     val id: String,
@@ -46,12 +46,14 @@ data class Stop(
     val check: String?,
     /** The pin is only roughly placed (address not found exactly on the map). */
     val approx: Boolean,
+    /** The same street and house number as the map writes them, when the house was found there. Sent to the navigation apps. */
+    val nav: String? = null,
 ) {
     val hasPlace get() = lat != null && lon != null
     val address get() = listOfNotNull(street, city).joinToString(", ")
     /** Full address for the navigation apps (the documents never print the province). The card shows the receipt's own text. */
     val fullAddress get() = if (street == null) "" else
-        listOfNotNull(searchableStreet(street), city).joinToString(", ") + ", QC" + (postal?.let { " $it" } ?: "")
+        listOfNotNull(nav ?: searchableStreet(street), city).joinToString(", ") + ", QC" + (postal?.let { " $it" } ?: "")
 }
 
 private val ORDINAL = Regex("""\b(\d+)\s*(?:i?[eè]me|i[eè]re|[eè]re|er|re)(?=\s)""", RegexOption.IGNORE_CASE)
@@ -127,6 +129,7 @@ object TourParser {
                 note = s.str("note"),
                 check = s.str("check"),
                 approx = s.optBoolean("approx", false),
+                nav = s.str("nav"),
             )
         }
         val days = j.optJSONArray("days")?.objects()?.map { Day(it.getString("key"), it.str("label") ?: it.getString("key")) }
