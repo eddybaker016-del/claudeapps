@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_description">Rows of up to 6 apps. Fewer apps can have bigger icons.</string>
+    <string name="all_apps_widget_description">Opens all your apps under your own categories.</string>
 </resources>

@@ -44,6 +44,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.example.approw.allapps.AllAppsActivity
+import com.example.approw.allapps.AllAppsWidget
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -63,10 +65,10 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun pinWidget(ctx: Context): Boolean = try {
+private fun pinWidget(ctx: Context, widget: Class<*> = AppRowWidget::class.java): Boolean = try {
     val m = AppWidgetManager.getInstance(ctx)
     m.isRequestPinAppWidgetSupported &&
-        m.requestPinAppWidget(ComponentName(ctx, AppRowWidget::class.java), null, null)
+        m.requestPinAppWidget(ComponentName(ctx, widget), null, null)
 } catch (e: Exception) {
     false
 }
@@ -77,6 +79,7 @@ private fun HomeScreen(refresh: Int) {
     val ctx = LocalContext.current
     var showUpdates by remember { mutableStateOf(false) }
     var pinFailed by remember { mutableStateOf(false) }
+    var allPinFailed by remember { mutableStateOf(false) }
     val ids = remember(refresh) { AppRowWidget.ids(ctx).toList() }
 
     Scaffold(
@@ -109,6 +112,27 @@ private fun HomeScreen(refresh: Int) {
                         style = MaterialTheme.typography.bodySmall,
                         color = if (pinFailed) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("All your apps by category", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Every app on the phone under categories you can change, and hide the ones you don't use. Open it with its button on the home screen or with the All apps icon, which also fits in the bar at the bottom of the home screen.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Button({ ctx.startActivity(Intent(ctx, AllAppsActivity::class.java)) }, Modifier.fillMaxWidth()) { Text("Open all apps") }
+                    OutlinedButton({ allPinFailed = !pinWidget(ctx, AllAppsWidget::class.java) }, Modifier.fillMaxWidth()) {
+                        Text("Add the All apps button")
+                    }
+                    if (allPinFailed) {
+                        Text(
+                            "This phone didn't allow adding it from here. Long-press an empty spot on the home screen, tap Widgets, then find App Row.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                        )
+                    }
                 }
             }
 

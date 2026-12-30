@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
+import com.example.approw.allapps.AllAppsWidget
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -152,6 +153,8 @@ class AppRowWidget : AppWidgetProvider() {
 /** Redraws the widgets after App Row itself is updated. */
 class PackageWatcher : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) AppRowWidget.updateAll(context)
+        if (intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        AppRowWidget.updateAll(context)
+        AllAppsWidget.updateAll(context)
     }
 }
