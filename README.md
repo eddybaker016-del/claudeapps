@@ -6,7 +6,7 @@ Six separate Android apps, each in its own folder. Each one installs on its own,
 |---|---|---|---|
 | Photos | [`photos`](photos/README.md) | Offline gallery: library by month, albums, favorites, a private backup vault, photos to PDF | `Photos.apk` |
 | Dashcam | [`dashcam`](dashcam/README.md) | Road and face camera, loop recording in the background, home screen widget | `Dashcam.apk` |
-| App Row | [`approw`](approw/README.md) | Home screen widget with rows of your apps, icon size per row | `AppRow.apk` |
+| App Row | [`approw`](approw/README.md) | Home screen widget with rows of your apps, icon size per row; an all apps screen with your own categories and hidden apps | `AppRow.apk` |
 | RoadTrace | [`roadtrace`](roadtrace/README.md) | Records drives by itself and paints the streets you've driven red | `RoadTrace.apk` |
 | Tournée | [`tournee`](tournee/README.md) | L'Épicier delivery tours, fetched from a private repo: every stop on a map by time block, Livré, hand-off to TomTom GO / Google Maps, TomTom truck route | `Tournee.apk` |
 | Safe Notes | [`safenotes`](safenotes/README.md) | Encrypted notes and saved passwords (AES-256 + Argon2id), import from Firefox, fingerprint unlock, locks when you leave | `SafeNotes.apk` |
@@ -18,7 +18,7 @@ Six separate Android apps, each in its own folder. Each one installs on its own,
 - Every merge to `main` builds all six apps, signs them, and publishes one release (`Apps 1.0.N`) with the six APKs.
 - Each app has its own version file in the release (`version.json` for Photos, `dashcam-version.json`, `approw-version.json`, `roadtrace-version.json`, `tournee-version.json`, `safenotes-version.json`). An app only gets a new version when its own folder changed, so it doesn't offer an update that is just another app's change.
 - To give every app a fresh version, run **Actions > Build APK > Run workflow** with "all apps" ticked.
-- Every pull request is built first (debug APKs, plus RoadTrace's and Tournée's tests) by **Build check**.
+- Every pull request is built first (debug APKs, plus App Row's, RoadTrace's, Tournée's and Safe Notes' tests) by **Build check**.
 - Every Monday, **Weekly cleanup** deletes merged branches, releases older than the newest 5 (never one an app still updates from; tags stay) and build logs older than 30 days. Run it by hand with "dry run" ticked to see what it would delete.
 
 Needs:
