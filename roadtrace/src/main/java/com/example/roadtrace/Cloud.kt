@@ -153,6 +153,13 @@ class GitHub(private val token: String, private val repo: String) {
         if (code !in 200..299) fail("Uploading $path", code, resp)
     }
 
+    /** Publishes a release: in Eddy's repo that starts Claude's scheduled task. */
+    fun release(tag: String, name: String, text: String) {
+        val body = JSONObject().put("tag_name", tag).put("name", name).put("body", text).toString()
+        val (code, resp) = call("POST", "releases", body)
+        if (code != 201) fail("Sending the signal", code, resp)
+    }
+
     /**
      * Files in a folder: name to sha. Empty when the folder doesn't exist yet.
      * Asks for the git tree, because GitHub's folder listing stops at 1000 files.
@@ -402,6 +409,17 @@ object Sync {
             Settings.setMatchedSha(ctx, name, sha)
             fresh++
         }
+        // The red line button was pressed: signal Claude for the drives that are up there, even if another one failed.
+        var signal: String? = null
+        if (RedLine.wanted(ctx)) {
+            val waiting = waiting(ctx)
+            if (problem == null || waiting.isNotEmpty()) {
+                status("Sending the signal to Claude")
+                signal = RedLine.ask(ctx, gh, waiting)
+                SyncLog.add(ctx, signal)
+            }
+            if (problem == null) RedLine.want(ctx, false) // else ask again once the failed drive is uploaded
+        }
         if (problem != null) {
             if (fresh > 0) Events.changed()
             throw problem
@@ -413,13 +431,23 @@ object Sync {
         } catch (e: Exception) {
             " City borders aren't all here yet; the next sync carries on."
         }
-        val waiting = Settings.uploaded(ctx).count { it in onPhone && !Storage.matchedFile(ctx, it).exists() }
+        if (signal != null) {
+            val live = if (Recorder.live.value != null) " The drive you're on now can be added once it ends." else ""
+            return (if (fresh > 0) "$fresh drive(s) now on the map. " else "") + signal + live
+        }
+        val waiting = waiting(ctx).size
         return buildString {
             append(if (sent == 0) "Nothing new to upload." else "Uploaded $sent drive(s).")
             if (fresh > 0) append(" $fresh drive(s) now on the map.")
             if (waiting > 0) append(" $waiting being matched, usually ready in 1 to 2 minutes.")
             append(cities)
         }
+    }
+
+    /** Drives on this phone that are uploaded but have no red line yet. */
+    fun waiting(ctx: Context): Set<String> {
+        val onPhone = Storage.drives(ctx).map { it.id }.toSet()
+        return Settings.uploaded(ctx).filter { it in onPhone && !Storage.matchedFile(ctx, it).exists() }.toSet()
     }
 
     private fun upload(ctx: Context, gh: GitHub, d: DriveInfo, points: List<DoubleArray>, label: String, status: (String) -> Unit) {
