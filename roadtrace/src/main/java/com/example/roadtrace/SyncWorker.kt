@@ -11,6 +11,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
@@ -24,6 +25,9 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         Recorder.keepAlive(applicationContext)
         if (Settings.token(applicationContext).isBlank()) return@withContext Result.success()
+        if (inputData.getBoolean(ONLY_IF_WAITING, false) && Sync.waiting(applicationContext).isEmpty()) {
+            return@withContext Result.success()
+        }
         try {
             Sync.run(applicationContext, background = true) {}
             Events.changed()
@@ -34,6 +38,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
     }
 
     companion object {
+        private const val ONLY_IF_WAITING = "onlyIfWaiting"
         private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
         /** Sync as soon as there's a connection. */
@@ -52,6 +57,18 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
                 .setInitialDelay(3, TimeUnit.MINUTES)
                 .build()
             WorkManager.getInstance(ctx).enqueueUniqueWork("sync-later", ExistingWorkPolicy.REPLACE, req)
+        }
+
+        /** After the red line button: look a few times for Claude's answer, until it's here. */
+        fun afterSignal(ctx: Context) {
+            for (minutes in listOf(2L, 4L, 7L, 12L, 20L)) {
+                val req = OneTimeWorkRequestBuilder<SyncWorker>()
+                    .setConstraints(online)
+                    .setInitialDelay(minutes, TimeUnit.MINUTES)
+                    .setInputData(workDataOf(ONLY_IF_WAITING to true))
+                    .build()
+                WorkManager.getInstance(ctx).enqueueUniqueWork("sync-signal-$minutes", ExistingWorkPolicy.REPLACE, req)
+            }
         }
 
         /** Also check every hour, so new red lines show up without tapping Sync, and the recorder is restarted if it was killed. */

@@ -48,6 +48,7 @@ import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
@@ -394,7 +395,12 @@ private fun Screen(holder: MapHolder) {
                 CityPanel(c, visited.firstOrNull { it.city.id == c.city?.id }?.visits.orEmpty(), onWhole = { holder.fit(it) }) { cityCard = null }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    // Signals Claude to match the waiting drives now, instead of at the next daily run.
+                    RoundButton(Icons.Outlined.Route, "Make the red line", tint = Color(0xFFFF5252)) {
+                        RedLine.want(ctx, true) // remembered: a sync that's already running, or the next one, sends it
+                        sync()
+                    }
                     Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                         if (syncing || bgStep != null) {
                             CircularProgressIndicator(Modifier.size(48.dp), color = Color.White, strokeWidth = 2.dp)
@@ -660,17 +666,18 @@ private fun RoundButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     size: Int = 44,
+    tint: Color = Color.White,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Box(Modifier.size(size.dp).background(Glass, CircleShape), contentAlignment = Alignment.Center) {
         if (onLongClick == null) {
-            IconButton(onClick) { Icon(icon, label, tint = Color.White, modifier = Modifier.size(22.dp)) }
+            IconButton(onClick) { Icon(icon, label, tint = tint, modifier = Modifier.size(22.dp)) }
         } else {
             Box(
                 Modifier.size(size.dp).clip(CircleShape).combinedClickable(onClick = onClick, onLongClick = onLongClick),
                 contentAlignment = Alignment.Center,
-            ) { Icon(icon, label, tint = Color.White, modifier = Modifier.size(22.dp)) }
+            ) { Icon(icon, label, tint = tint, modifier = Modifier.size(22.dp)) }
         }
     }
 }
@@ -699,6 +706,7 @@ private fun SyncDialog(running: Boolean, step: String?, onSync: () -> Unit, onCl
                         "1. Gets the streets around each new drive from OpenStreetMap.\n" +
                             "2. Uploads the drive and its streets to your private GitHub.\n" +
                             "3. GitHub matches the drive to the streets in 1 to 2 minutes.\n" +
+                            "    The red button does this step now: it signals Claude to match the waiting drives.\n" +
                             "4. Downloads the red lines and draws them.\n" +
                             "5. Gets the borders of new cities from OpenStreetMap.\n" +
                             "It runs by itself after each drive and every hour, and tries again by itself after an error.",
