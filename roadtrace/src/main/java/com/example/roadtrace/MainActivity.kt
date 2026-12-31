@@ -360,6 +360,8 @@ private fun Screen(holder: MapHolder) {
                         if (enabled) showPause = true else Recorder.setEnabled(ctx, true)
                         setupTick.value++
                     })
+                    DropdownMenuItem({ Text("Sync") }, { menu = false; showSync = true },
+                        leadingIcon = { Icon(Icons.Outlined.CloudSync, null) })
                     DropdownMenuItem({ Text("Always-on setup") }, { menu = false; showSetup = true })
                     DropdownMenuItem({ Text("Settings") }, { menu = false; showSettings = true },
                         leadingIcon = { Icon(Icons.Outlined.Settings, null) })
@@ -395,17 +397,14 @@ private fun Screen(holder: MapHolder) {
                 CityPanel(c, visited.firstOrNull { it.city.id == c.city?.id }?.visits.orEmpty(), onWhole = { holder.fit(it) }) { cityCard = null }
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    // Signals Claude to match the waiting drives now, instead of at the next daily run.
-                    RoundButton(Icons.Outlined.Route, "Make the red line", tint = Color(0xFFFF5252)) {
+                // The one button: uploads what's new and signals Claude to make the red line now. Plain Sync is in the menu.
+                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                    if (syncing || bgStep != null) {
+                        CircularProgressIndicator(Modifier.size(48.dp), color = Color.White, strokeWidth = 2.dp)
+                    }
+                    RoundButton(Icons.Outlined.Route, "Make the red line", tint = Color(0xFFFF5252), onLongClick = { showSync = true }) {
                         RedLine.want(ctx, true) // remembered: a sync that's already running, or the next one, sends it
                         sync()
-                    }
-                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                        if (syncing || bgStep != null) {
-                            CircularProgressIndicator(Modifier.size(48.dp), color = Color.White, strokeWidth = 2.dp)
-                        }
-                        RoundButton(Icons.Outlined.CloudSync, "Sync", size = 44, onLongClick = { showSync = true }) { sync() }
                     }
                 }
                 Spacer(Modifier.weight(1f))
@@ -682,7 +681,7 @@ private fun RoundButton(
     }
 }
 
-/** Long-press on Sync: what Sync does, where each drive is, and the recent history with any errors. */
+/** Sync in the menu (or holding the red button): what Sync does, where each drive is, and the recent history with any errors. */
 @Composable
 private fun SyncDialog(running: Boolean, step: String?, onSync: () -> Unit, onClose: () -> Unit) {
     val ctx = LocalContext.current
@@ -774,7 +773,7 @@ private fun DrivesDialog(onClose: () -> Unit, onChanged: () -> Unit) {
                         val state = when {
                             Storage.matchedFile(ctx, d.id).exists() -> "On the map"
                             d.id in uploaded -> "Uploaded, being matched"
-                            else -> "On the phone, tap Sync to upload"
+                            else -> "On the phone, tap the red button to upload"
                         }
                         Card(Modifier.fillMaxWidth()) {
                             Row(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {

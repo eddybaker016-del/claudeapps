@@ -8,7 +8,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** What the recorder did lately, so a missing trip can be explained (shown when you long-press Sync). No places are kept. */
+/** What the recorder did lately, so a missing trip can be explained (shown in Sync, in the menu). No places are kept. */
 object RecorderLog {
     private fun file(ctx: Context) = File(ctx.filesDir, "recorder-log.json")
 
