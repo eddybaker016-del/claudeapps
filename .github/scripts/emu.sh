@@ -11,7 +11,7 @@ adb shell run-as $P ls -l files/clips
 adb shell am instrument -w $P.test/androidx.test.runner.AndroidJUnitRunner | tee ins.txt
 adb logcat -d | grep JOIN
 adb shell ls -l /sdcard/Movies/Dashcam
-mkdir -p out; for c in back front; do adb pull /sdcard/Android/data/$P/files/$c.mp4 out/; ffprobe -v error -show_entries stream=codec_name,duration,nb_frames:stream_side_data=rotation out/$c.mp4; ffmpeg -v error -i out/$c.mp4 -f null - && echo DECODE_OK $c; done
+mkdir -p out; for c in back front; do adb pull /sdcard/Android/data/$P/files/$c.mp4 out/; ffprobe -v error -show_entries stream=codec_name,duration,nb_frames:stream_side_data=rotation out/$c.mp4; ffmpeg -nostdin -y -v error -i out/$c.mp4 -f null - && echo DECODE_OK $c; done
 adb shell am start -W -n $P/.MainActivity -a $P.CLIPS; sleep 4
 txt(){ adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb shell cat /sdcard/u.xml | grep -oE '(text|content-desc)="[^"]+"' | sort -u | tr '\n' ' '; echo; }
 adb shell pm grant $P android.permission.CAMERA; adb exec-out screencap -p > out/1.png; echo LIST; txt
