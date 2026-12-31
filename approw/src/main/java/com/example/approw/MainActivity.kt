@@ -48,6 +48,8 @@ import com.example.approw.allapps.AllAppsActivity
 import com.example.approw.allapps.AllAppsWidget
 import com.example.approw.calendar.AgendaWidget
 import com.example.approw.calendar.MonthWidget
+import com.example.approw.pills.PillsActivity
+import com.example.approw.pills.PillsWidget
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -88,7 +90,7 @@ private fun HomeScreen(refresh: Int) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("App Row") },
+                title = { Text("Widget") },
                 actions = { IconButton({ showUpdates = true }) { Icon(Icons.Outlined.SystemUpdate, "App updates") } },
             )
         },
@@ -110,8 +112,8 @@ private fun HomeScreen(refresh: Int) {
                     )
                     Button({ pinFailed = !pinWidget(ctx) }, Modifier.fillMaxWidth()) { Text("Add a widget to the home screen") }
                     Text(
-                        if (pinFailed) "This phone didn't allow adding it from here. Long-press an empty spot on the home screen, tap Widgets, then find App Row."
-                        else "You can also long-press an empty spot on the home screen, tap Widgets, then find App Row.",
+                        if (pinFailed) "This phone didn't allow adding it from here. Long-press an empty spot on the home screen, tap Widgets, then find Widget."
+                        else "You can also long-press an empty spot on the home screen, tap Widgets, then find Widget.",
                         style = MaterialTheme.typography.bodySmall,
                         color = if (pinFailed) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -131,7 +133,7 @@ private fun HomeScreen(refresh: Int) {
                     }
                     if (allPinFailed) {
                         Text(
-                            "This phone didn't allow adding it from here. Long-press an empty spot on the home screen, tap Widgets, then find App Row.",
+                            "This phone didn't allow adding it from here. Long-press an empty spot on the home screen, tap Widgets, then find Widget.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.tertiary,
                         )
@@ -150,11 +152,23 @@ private fun HomeScreen(refresh: Int) {
                     OutlinedButton({ calPinFailed = !pinWidget(ctx, AgendaWidget::class.java) }, Modifier.fillMaxWidth()) { Text("Add the agenda") }
                     if (calPinFailed) {
                         Text(
-                            "This phone didn't allow adding it from here. Long-press an empty spot on the home screen, tap Widgets, then find App Row.",
+                            "This phone didn't allow adding it from here. Long-press an empty spot on the home screen, tap Widgets, then find Widget.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.tertiary,
                         )
                     }
+                }
+            }
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Pill reminder", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Rings every 10 minutes until you take your pills, and counts how many are left. Tell Claude about a refill or a new time.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Button({ ctx.startActivity(Intent(ctx, PillsActivity::class.java)) }, Modifier.fillMaxWidth()) { Text("Open my pills") }
+                    OutlinedButton({ calPinFailed = !pinWidget(ctx, PillsWidget::class.java) }, Modifier.fillMaxWidth()) { Text("Add the pills widget") }
                 }
             }
 

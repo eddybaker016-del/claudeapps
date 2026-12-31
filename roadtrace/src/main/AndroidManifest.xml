@@ -50,7 +50,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Hands App Row the calendar events from the private repo. Refuses apps not signed with the same key. -->
+        <!-- Hands App Row the calendar events and the medication list from the private repo. Refuses apps not signed with the same key. -->
         <provider
             android:name=".CalendarProvider"
             android:authorities="com.example.roadtrace.calendar"

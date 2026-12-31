@@ -105,7 +105,7 @@ object Updater {
             }
             if (!isGenuine(ctx, file, info.versionCode)) {
                 file.delete()
-                throw SecurityException("The download isn't a genuine App Row update")
+                throw SecurityException("The download isn't a genuine Widget update")
             }
             file
         }
@@ -156,7 +156,7 @@ object Updater {
         MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     /**
-     * Opens Android's installer. The first time, Android asks you to allow installs from App Row.
+     * Opens Android's installer. The first time, Android asks you to allow installs from Widget.
      * Returns false if the phone has no installer screen to open.
      */
     fun install(ctx: Context, file: File): Boolean = try {

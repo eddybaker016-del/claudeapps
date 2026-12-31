@@ -6,7 +6,7 @@ Six separate Android apps, each in its own folder. Each one installs on its own,
 |---|---|---|---|
 | Photos | [`photos`](photos/README.md) | Offline gallery: library by month, albums, favorites, a private backup vault, photos to PDF | `Photos.apk` |
 | Dashcam | [`dashcam`](dashcam/README.md) | Road and face camera, loop recording in the background, home screen widget | `Dashcam.apk` |
-| App Row | [`approw`](approw/README.md) | Home screen widget with rows of your apps, icon size per row; an all apps screen with your own categories and hidden apps | `AppRow.apk` |
+| Widget (was App Row) | [`approw`](approw/README.md) | Home screen widgets: rows of your apps with an icon size per row, calendar, agenda and pill reminder; an all apps screen with your own categories and hidden apps | `AppRow.apk` |
 | RoadTrace | [`roadtrace`](roadtrace/README.md) | Records drives by itself and paints the streets you've driven red | `RoadTrace.apk` |
 | Tournée | [`tournee`](tournee/README.md) | L'Épicier delivery tours, fetched from a private repo: every stop on a map by time block, Livré, hand-off to TomTom GO / Google Maps, TomTom truck route | `Tournee.apk` |
 | Safe Notes | [`safenotes`](safenotes/README.md) | Encrypted notes and saved passwords (AES-256 + Argon2id), import from Firefox, fingerprint unlock, locks when you leave | `SafeNotes.apk` |
