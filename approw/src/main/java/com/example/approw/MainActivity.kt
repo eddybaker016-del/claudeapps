@@ -46,6 +46,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.approw.allapps.AllAppsActivity
 import com.example.approw.allapps.AllAppsWidget
+import com.example.approw.calendar.AgendaWidget
+import com.example.approw.calendar.MonthWidget
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -80,6 +82,7 @@ private fun HomeScreen(refresh: Int) {
     var showUpdates by remember { mutableStateOf(false) }
     var pinFailed by remember { mutableStateOf(false) }
     var allPinFailed by remember { mutableStateOf(false) }
+    var calPinFailed by remember { mutableStateOf(false) }
     val ids = remember(refresh) { AppRowWidget.ids(ctx).toList() }
 
     Scaffold(
@@ -127,6 +130,25 @@ private fun HomeScreen(refresh: Int) {
                         Text("Add the All apps button")
                     }
                     if (allPinFailed) {
+                        Text(
+                            "This phone didn't allow adding it from here. Long-press an empty spot on the home screen, tap Widgets, then find App Row.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                        )
+                    }
+                }
+            }
+
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Calendar and agenda", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "A full month and a list of every event. Tell Claude what to add, change or remove; it shows here by itself, usually within 15 minutes.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Button({ calPinFailed = !pinWidget(ctx, MonthWidget::class.java) }, Modifier.fillMaxWidth()) { Text("Add the calendar") }
+                    OutlinedButton({ calPinFailed = !pinWidget(ctx, AgendaWidget::class.java) }, Modifier.fillMaxWidth()) { Text("Add the agenda") }
+                    if (calPinFailed) {
                         Text(
                             "This phone didn't allow adding it from here. Long-press an empty spot on the home screen, tap Widgets, then find App Row.",
                             style = MaterialTheme.typography.bodySmall,
