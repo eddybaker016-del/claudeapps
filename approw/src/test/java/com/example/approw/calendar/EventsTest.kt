@@ -79,7 +79,7 @@ class EventsTest {
         val t = d("2027-01-10")
         assertEquals(listOf("Now", "Today", "Tomorrow", "2 days"), listOf(-1L, 0, 1, 2).map { Events.countdown(t.plusDays(it), t) })
         // The size of the calendar Eddy uses now still has room for a name, also in a month of 6 weeks.
-        assertEquals(MonthWidget.Fit(true, 1), MonthWidget.fit(215, 6, false))
+        assertEquals(MonthWidget.Fit(true, 1), MonthWidget.fit(214, 6, false))
         assertEquals(MonthWidget.Fit(true, 0), MonthWidget.fit(120, 5, false))
         assertEquals(MonthWidget.Fit(false, 4), MonthWidget.fit(700, 5, false))
     }

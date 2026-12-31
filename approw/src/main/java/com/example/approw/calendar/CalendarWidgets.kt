@@ -132,9 +132,9 @@ class MonthWidget : CalendarWidget() {
     companion object {
         private val LINES = intArrayOf(R.id.cal_e0, R.id.cal_e1, R.id.cal_e2, R.id.cal_e3)
 
-        /** Heights from cal_month.xml (54 around the weeks), cal_day.xml (21 + 16 a line) and cal_day_small.xml (14 + 12 a line). */
+        /** Heights from cal_month.xml (58 around the weeks), cal_day.xml (21 + 16 a line) and cal_day_small.xml (14 + 12 a line). */
         internal fun fit(heightDp: Int, weeks: Int, problem: Boolean): Fit {
-            val week = (heightDp - 54 - if (problem) 16 else 0) / weeks
+            val week = (heightDp - 58 - if (problem) 16 else 0) / weeks
             return if (week >= 53) Fit(false, ((week - 21) / 16).coerceAtMost(4))
             else Fit(true, ((week - 14) / 12).coerceIn(0, 3))
         }
