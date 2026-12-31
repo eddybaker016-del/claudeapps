@@ -48,7 +48,7 @@ internal fun writeWhole(file: File, text: String) {
 
 /**
  * What Sync is doing right now (shown on the map, also for background syncs)
- * and a short history of recent syncs (shown when you long-press Sync).
+ * and a short history of recent syncs (shown in Sync, in the menu).
  */
 object SyncLog {
     class Entry(val time: Long, val text: String, val error: Boolean)
