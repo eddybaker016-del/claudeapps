@@ -24,7 +24,7 @@ Add it: open App Row and tap **Add a widget to the home screen**, or long-press 
 
 Code: [`calendar`](src/main/java/com/example/approw/calendar), separate from the other widgets.
 
-- **Calendar**: a full month with the events written in their days. The arrows change the month; tapping the title goes back to this month and looks for new events. When more events fall on a day than fit, the day number says how many more (`5 +2`).
+- **Calendar**: a full month with the events written in their days. The whole square takes the colour of the event: blue for work and appointments, pink for birthdays, yellow for bills, purple for the rest. The arrows change the month; tapping the title goes back to this month and looks for new events. When more events fall on a day than fit, the day number says how many more (`5 +2`).
 - **Agenda**: every event from today on, in a list that scrolls. Repeating events show their next times only.
 - **Nothing to type or set**: Eddy tells Claude, and Claude writes the event in the private repo. The widgets look for changes about every 15 minutes and keep the last copy when offline.
 - **RoadTrace is needed**: it already has the key to the private repo, so it fetches the events and hands them to App Row (`CalendarProvider.kt`). It refuses apps not signed with the same key.
