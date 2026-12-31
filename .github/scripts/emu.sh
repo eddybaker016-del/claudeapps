@@ -10,10 +10,10 @@ run(){ V=$1; adb uninstall $P; adb install dashcam-$V.apk; adb shell am start -n
  tapon 'content-desc="Start filming"'; sleep 4; state $V-noperm-tap; txt $V-noperm; shot $V-b
  if grep -q 'While using the app' u.txt; then tapon 'text="While using the app"'; sleep 2; dump; tapon 'text="While using the app"'; sleep 2; dump; tapon 'text="Allow"'; sleep 4; state $V-allowed; txt $V-allowed; shot $V-c
   tapon 'content-desc="Stop filming"'; sleep 2; state $V-stopped; txt $V-stopped; sleep 5; fi
- adb shell input keyevent HOME; adb shell pm grant $P android.permission.CAMERA; adb shell pm grant $P android.permission.RECORD_AUDIO; sleep 2; dump
- tapon 'content-desc="Start filming"'; sleep 5; state $V-perm-tap; txt $V-perm; shot $V-d; adb shell run-as $P ls -l files/clips; adb shell input keyevent HOME; sleep 2; dump
+ adb shell pm grant $P android.permission.CAMERA; adb shell pm grant $P android.permission.RECORD_AUDIO; sleep 2; dump
+ tapon 'content-desc="Start filming"'; sleep 5; state $V-perm-tap; txt $V-perm; shot $V-d; adb shell run-as $P ls -l files/clips; dump
  tapon 'content-desc="Stop filming"'; sleep 2; state $V-stop; txt $V-stop; sleep 5; dump
  tapon 'text="Ready to film"'; sleep 4; state $V-words; dump; tapon 'text="Filming the road"'; sleep 2; state $V-words-while-filming; dump; tapon 'content-desc="Stop filming"'; sleep 2; state $V-end; adb shell run-as $P ls -l files/clips; }
-run old; run new
+run new
 adb shell cmd appops get $P CAMERA
 adb logcat -d | grep -E -A12 'FATAL EXCEPTION|PIN '; true

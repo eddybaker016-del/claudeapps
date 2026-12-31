@@ -22,8 +22,6 @@ jobs:
           sudo apt-get install -yq ffmpeg >/dev/null; mkdir clips
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           gradle :dashcam:assembleDebug -q; cp dashcam/build/outputs/apk/debug/dashcam-debug.apk dashcam-new.apk
-          git fetch -q --depth 1 origin main; rm -rf dashcam/src/main; git checkout FETCH_HEAD -- dashcam/src/main
-          gradle :dashcam:assembleDebug -q; cp dashcam/build/outputs/apk/debug/dashcam-debug.apk dashcam-old.apk
           (yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager emulator platform-tools "system-images;android-34;google_apis;x86_64") > /dev/null
           echo no | $ANDROID_HOME/cmdline-tools/latest/bin/avdmanager create avd -n t -k "system-images;android-34;google_apis;x86_64" -d pixel_6
           export PATH=$PATH:$ANDROID_HOME/platform-tools
