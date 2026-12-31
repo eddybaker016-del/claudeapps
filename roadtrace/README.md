@@ -11,7 +11,6 @@ Paints every street you have driven red on a map. It installs as its own app.
 - **Cities**: a city, town or village turns red once your red line enters its official border. Tap a name to see its border and the date and time of each visit. A visit runs from driving in to driving out, so parking overnight is one visit. Borders come from OpenStreetMap and stay on the phone; with no internet they wait for the next sync. **Search cities** in the ⋮ menu answers "have you been there?" for any city or town, and puts a temporary pin on the city you pick, until you close its panel.
 - **Pins**: drop pins with a title, note, photos and a colour. Tap a pin to see a small card, hold it to edit.
 - **Sync**: works offline; uploads wait and retry. Sync in the ⋮ menu (or holding the red button) shows the log in plain words and can sync without signalling Claude.
-- **Calendar events for App Row**: hands App Row the events from `calendar/events.json` in the private repo, only to apps signed with the same key. The GitHub token stays in RoadTrace.
 - **Map**: OpenFreeMap (online, cached on the phone).
 
 Setup: in Settings, paste a fine-grained GitHub token that can write to the private `Claude-apps` repo. Drive data never goes into this public repo.

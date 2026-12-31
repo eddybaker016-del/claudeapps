@@ -1,7 +1,6 @@
 package com.example.approw
 
 import android.content.Context
-import android.net.Uri
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -11,8 +10,7 @@ open class CloudProblem(message: String) : Exception(message)
 /**
  * Reads what Claude wrote for the calendar and the pills, straight from Eddy's private GitHub repo.
  *
- * The app has its own key to that repo. It gets it once: from RoadTrace if that is installed (it already
- * has one), or pasted in [ConnectCard]. After that RoadTrace is not needed any more.
+ * The app has its own key to that repo, pasted once in [ConnectCard]. It has nothing to do with RoadTrace.
  */
 object Cloud {
     const val EVENTS = "events"
@@ -20,7 +18,6 @@ object Cloud {
     const val CONNECT = "Open Widget and connect it to Claude"
     private const val REPO = "eddybaker016-del/Claude-apps"
     private val FILES = mapOf(EVENTS to "calendar/events.json", PILLS to "pills/pills.json")
-    private val ROADTRACE = Uri.parse("content://com.example.roadtrace.calendar")
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("cloud", Context.MODE_PRIVATE)
     private fun key(ctx: Context): String? = prefs(ctx).getString("key", null)
@@ -31,24 +28,13 @@ object Cloud {
 
     /** The file Claude wrote. Throws [CloudProblem] with the reason, or an IOException when offline. Not for the main thread. */
     fun read(ctx: Context, what: String): String {
-        val own = key(ctx)
-        if (own != null) {
-            try {
-                return download(own, what).also { prefs(ctx).edit().putBoolean("refused", false).apply() }
-            } catch (e: Refused) {
-                // The key may have been replaced in RoadTrace since.
-                val newer = fromRoadTrace(ctx, "key")
-                if (newer == null || newer == own) {
-                    prefs(ctx).edit().putBoolean("refused", true).apply()
-                    throw e
-                }
-                return download(newer, what).also { saveKey(ctx, newer) }
-            }
+        val key = key(ctx) ?: throw CloudProblem(CONNECT)
+        return try {
+            download(key, what).also { prefs(ctx).edit().putBoolean("refused", false).apply() }
+        } catch (e: Refused) {
+            prefs(ctx).edit().putBoolean("refused", true).apply()
+            throw e
         }
-        val given = fromRoadTrace(ctx, "key")
-        if (given != null) return download(given, what).also { saveKey(ctx, given) }
-        // An older RoadTrace only hands over the file itself.
-        return fromRoadTrace(ctx, what) ?: throw CloudProblem(CONNECT)
     }
 
     /** Tries a pasted key and keeps it only when it works. */
@@ -78,12 +64,5 @@ object Cloud {
         } finally {
             conn.disconnect()
         }
-    }
-
-    /** Null when RoadTrace isn't there, is too old, or has nothing to give. */
-    private fun fromRoadTrace(ctx: Context, what: String): String? = try {
-        ctx.contentResolver.call(ROADTRACE, what, null, null)?.getString(what)?.takeIf { it.isNotBlank() }
-    } catch (e: Exception) {
-        null
     }
 }
