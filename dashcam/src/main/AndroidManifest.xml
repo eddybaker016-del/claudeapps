@@ -40,6 +40,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Starts filming from the widget without showing the app. -->
+        <activity
+            android:name=".FilmActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Dashcam.Invisible" />
+
         <service
             android:name=".RecorderService"
             android:exported="false"

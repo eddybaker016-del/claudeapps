@@ -3,4 +3,9 @@
     <style name="Theme.Dashcam" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">#FF101214</item>
     </style>
+    <!-- The widget's start button passes through this without showing anything. -->
+    <style name="Theme.Dashcam.Invisible" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
 </resources>
