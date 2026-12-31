@@ -30,8 +30,10 @@ jobs:
           (yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager emulator platform-tools "system-images;android-34;google_apis;x86_64") > /dev/null
           echo no | $ANDROID_HOME/cmdline-tools/latest/bin/avdmanager create avd -n t -k "system-images;android-34;google_apis;x86_64" -d pixel_6
           export PATH=$PATH:$ANDROID_HOME/platform-tools
-          $ANDROID_HOME/emulator/emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect >/dev/null 2>&1 &
-          timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 1; done'; sleep 10
+          df -h / /mnt; ls -l /dev/kvm; cat ~/.android/avd/t.ini || true; ls -R ~/.android ~/.config/.android | head -20 || true
+          adb start-server
+          $ANDROID_HOME/emulator/emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -partition-size 3000 -gpu swiftshader_indirect > emu.txt 2>&1 &
+          for i in $(seq 40); do sleep 4; kill -0 $! || { cat emu.txt; exit 1; }; [ "$(timeout 5 adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; [ $i = 40 ] && { tail -40 emu.txt; adb devices; exit 1; }; done; sleep 8
           bash .github/scripts/emu.sh
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
