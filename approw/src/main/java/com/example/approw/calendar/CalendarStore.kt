@@ -1,17 +1,13 @@
 package com.example.approw.calendar
 
 import android.content.Context
-import android.net.Uri
+import com.example.approw.Cloud
+import com.example.approw.CloudProblem
 import java.io.File
 import java.time.YearMonth
 
-/**
- * The events on the phone. Claude writes them in Eddy's private GitHub repo; RoadTrace, which already
- * has the key to it, fetches them and hands them over. App Row never sees the key.
- */
+/** The events on the phone. Claude writes them in Eddy's private GitHub repo and [Cloud] gets them. */
 object CalendarStore {
-    private val SOURCE = Uri.parse("content://com.example.roadtrace.calendar")
-
     private fun file(ctx: Context) = File(ctx.filesDir, "calendar.json")
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("calendar", Context.MODE_PRIVATE)
 
@@ -36,26 +32,19 @@ object CalendarStore {
     @Synchronized
     fun fetch(ctx: Context) {
         val problem = try {
-            val answer = ctx.contentResolver.call(SOURCE, "events", null, null)
-            val json = answer?.getString("events")
-            if (json != null) {
-                Events.parse(json) // throws when it isn't a real events file
-                val tmp = File(ctx.filesDir, "calendar.tmp")
-                tmp.writeText(json)
-                tmp.renameTo(file(ctx))
-                null
-            } else {
-                answer?.getString("error") ?: UPDATE_ROADTRACE
-            }
-        } catch (e: IllegalArgumentException) {
-            UPDATE_ROADTRACE // RoadTrace is missing, or too old to hand over events
+            val json = Cloud.read(ctx, Cloud.EVENTS)
+            Events.parse(json) // throws when it isn't a real events file
+            val tmp = File(ctx.filesDir, "calendar.tmp")
+            tmp.writeText(json)
+            tmp.renameTo(file(ctx))
+            null
+        } catch (e: CloudProblem) {
+            e.message
         } catch (e: Exception) {
             "Couldn't get your events yet"
         }
         prefs(ctx).edit().putString("problem", problem).apply()
     }
-
-    private const val UPDATE_ROADTRACE = "Update RoadTrace so your events can show here"
 
     /** The month a widget shows. Goes back to the current month by itself on a new day. */
     fun month(ctx: Context, id: Int, today: java.time.LocalDate): YearMonth {

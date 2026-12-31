@@ -63,6 +63,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
+import com.example.approw.Cloud
+import com.example.approw.ConnectCard
 import com.example.approw.UpdateDialog
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -116,6 +118,7 @@ fun PillsScreen(resumed: Int) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Setup(resumed)
+            if (remember(version, resumed) { !Cloud.connected(ctx) } && problem != null) ConnectCard {}
             if (items.isEmpty()) {
                 Text(problem ?: "No pills yet. Tell Claude their names, times and how many you have.")
             }

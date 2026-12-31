@@ -7,11 +7,11 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
-        <!-- RoadTrace hands over the calendar events and the list of pills. -->
+        <!-- RoadTrace, if installed, gives its key to the private repo once. -->
         <package android:name="com.example.roadtrace" />
     </queries>
 
-    <!-- The ONLY use of the internet: checking for and downloading app updates. -->
+    <!-- The internet: app updates, and the calendar and pills from the private GitHub repo. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -126,7 +126,7 @@
             android:exported="false"
             android:permission="android.permission.BIND_REMOTEVIEWS" />
 
-        <!-- Asks RoadTrace for the newest events. -->
+        <!-- Gets the newest events. -->
         <service
             android:name=".calendar.CalendarJob"
             android:exported="false"
@@ -176,7 +176,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Asks RoadTrace for the newest list of pills. -->
+        <!-- Gets the newest list of pills. -->
         <service
             android:name=".pills.FetchJob"
             android:exported="false"

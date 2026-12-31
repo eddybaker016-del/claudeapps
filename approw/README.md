@@ -27,7 +27,7 @@ Code: [`calendar`](src/main/java/com/example/approw/calendar), separate from the
 - **Calendar**: a full month with the events written in their days. The whole square takes the colour of the event: blue for work and appointments, pink for birthdays, yellow for bills, purple for the rest. The arrows change the month; tapping the title goes back to this month and looks for new events. When more events fall on a day than fit, the day number says how many more (`5 +2`).
 - **Agenda**: every event from today on, in a list that scrolls. Repeating events show their next times only.
 - **Nothing to type or set**: Eddy tells Claude, and Claude writes the event in the private repo. The widgets look for changes about every 15 minutes and keep the last copy when offline.
-- **RoadTrace is needed**: it already has the key to the private repo, so it fetches the events and hands them to App Row (`CalendarProvider.kt`). It refuses apps not signed with the same key.
+- **Its own key**: the app reads the private repo itself (`Cloud.kt`). It takes the key from RoadTrace once if that is installed, or Eddy pastes a read-only one under **Connect to Claude**. After that RoadTrace is not needed.
 
 Download `AppRow.apk` from the newest release. It updates itself (from `approw-version.json`).
 
@@ -38,7 +38,7 @@ A pill reminder with its own icon and a one-row home screen widget. Code in the 
 - **Reminder:** at pill time the phone rings, then again every 10 minutes until **Taken** is tapped. **Snooze** keeps it quiet for 30 minutes. It rings from the phone itself, without internet, also after a restart.
 - **Widget:** every pill with its next time. A due pill turns white: tap it when taken. Zz snoozes.
 - **App:** how many pills are left and for how many days (yellow at 7 days or less), Undo, Skip this one, and plus and minus to correct the count.
-- **Claude:** nothing is typed on the phone. Claude writes the list in `pills/pills.json` of a private repo; RoadTrace, which has the key, hands it over (about every 15 minutes, and when the app opens). The format is described next to that file.
+- **Claude:** nothing is typed on the phone. Claude writes the list in `pills/pills.json` of a private repo; the app gets it with the same key as the calendar (about every 15 minutes, and when the app opens). The format is described next to that file.
 
 The list is private: never put real medications in this public repo, not even in tests or examples.
 

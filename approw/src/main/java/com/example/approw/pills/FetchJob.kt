@@ -6,13 +6,13 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
-import android.net.Uri
+import com.example.approw.Cloud
+import com.example.approw.CloudProblem
 import kotlin.concurrent.thread
 
 /**
  * Gets the list Claude writes in Eddy's private GitHub repo, about every 15 minutes and when the app opens.
- * RoadTrace, which already has the key to that repo, fetches it and hands it over. Reminders don't need it:
- * they ring from the phone's own copy, also without internet.
+ * Reminders don't need it: they ring from the phone's own copy, also without internet.
  */
 class FetchJob : JobService() {
 
@@ -28,8 +28,6 @@ class FetchJob : JobService() {
 
     companion object {
         private const val EVERY = 81
-        private val SOURCE = Uri.parse("content://com.example.roadtrace.calendar")
-        private const val UPDATE_ROADTRACE = "Update RoadTrace so your pills can show here"
 
         fun keepGoing(ctx: Context) {
             val jobs = ctx.getSystemService(JobScheduler::class.java)
@@ -47,16 +45,10 @@ class FetchJob : JobService() {
         @Synchronized
         fun fetch(ctx: Context) {
             val problem = try {
-                val answer = ctx.contentResolver.call(SOURCE, "pills", null, null)
-                val json = answer?.getString("pills")
-                if (json != null) {
-                    Pills.save(ctx, json)
-                    null
-                } else {
-                    answer?.getString("error") ?: UPDATE_ROADTRACE
-                }
-            } catch (e: IllegalArgumentException) {
-                UPDATE_ROADTRACE // RoadTrace is missing
+                Pills.save(ctx, Cloud.read(ctx, Cloud.PILLS))
+                null
+            } catch (e: CloudProblem) {
+                e.message
             } catch (e: Exception) {
                 "Couldn't get your pills yet"
             }
