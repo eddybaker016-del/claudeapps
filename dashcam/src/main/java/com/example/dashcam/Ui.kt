@@ -135,12 +135,20 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 
 @Composable
-fun DashcamApp() {
+fun DashcamApp(clipsAsked: Int = 0) {
     var tab by remember { mutableIntStateOf(0) }
     var showUpdates by remember { mutableStateOf(false) }
     val rec by RecorderService.state.collectAsState()
     // The video being watched. It covers the whole app, edge to edge.
     var watching by remember { mutableStateOf<Recording?>(null) }
+
+    // The widget's clips button opens the Videos tab.
+    LaunchedEffect(clipsAsked) {
+        if (clipsAsked > 0) {
+            watching = null
+            tab = 1
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
     Scaffold(

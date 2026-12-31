@@ -5,40 +5,72 @@
     android:background="@drawable/widget_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="5dp">
+    android:padding="6dp">
 
-    <TextView
-        android:id="@+id/w_back"
-        android:layout_width="0dp"
+    <ImageView
+        android:id="@+id/w_clips"
+        android:layout_width="54dp"
         android:layout_height="match_parent"
-        android:layout_weight="1"
-        android:gravity="center"
-        android:maxLines="1"
-        android:text="Road"
-        android:textColor="#FFFFFF"
-        android:textSize="14sp" />
+        android:background="@drawable/widget_key"
+        android:scaleType="center"
+        android:contentDescription="Open your clips"
+        android:src="@drawable/widget_clips" />
 
-    <TextView
-        android:id="@+id/w_front"
+    <LinearLayout
         android:layout_width="0dp"
-        android:layout_height="match_parent"
-        android:layout_marginStart="5dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="11dp"
         android:layout_weight="1"
-        android:gravity="center"
-        android:maxLines="1"
-        android:text="Face"
-        android:textColor="#FFFFFF"
-        android:textSize="14sp" />
+        android:orientation="vertical">
 
-    <TextView
+        <TextView
+            android:id="@+id/w_camera"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Road"
+            android:textColor="#FFFFFF"
+            android:textSize="17sp"
+            android:textStyle="bold" />
+
+        <Chronometer
+            android:id="@+id/w_timer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fontFeatureSettings="tnum"
+            android:maxLines="1"
+            android:textColor="#FFFFFF"
+            android:textSize="17sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/w_status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Ready to film"
+            android:textColor="#C3C3C8"
+            android:textSize="14sp" />
+    </LinearLayout>
+
+    <ImageView
+        android:id="@+id/w_flip"
+        android:layout_width="54dp"
+        android:layout_height="match_parent"
+        android:background="@drawable/widget_key"
+        android:scaleType="center"
+        android:contentDescription="Switch camera"
+        android:src="@drawable/widget_flip" />
+
+    <ImageView
         android:id="@+id/w_button"
-        android:layout_width="0dp"
+        android:layout_width="60dp"
         android:layout_height="match_parent"
         android:layout_marginStart="5dp"
-        android:layout_weight="1.3"
-        android:gravity="center"
-        android:maxLines="1"
-        android:textColor="#FFFFFF"
-        android:textSize="15sp"
-        android:textStyle="bold" />
+        android:scaleType="fitCenter"
+        android:contentDescription="Start filming"
+        android:src="@drawable/widget_record" />
 </LinearLayout>

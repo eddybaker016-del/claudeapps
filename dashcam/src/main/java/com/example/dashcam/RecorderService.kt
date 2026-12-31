@@ -32,6 +32,8 @@ import java.util.concurrent.TimeUnit
 data class RecState(
     val recording: Boolean = false,
     val startedAt: Long = 0L,
+    /** Which camera is filming (Both falls back to the back camera on some phones). */
+    val mode: CameraMode = CameraMode.BACK,
     /** Size of each camera's picture while recording, for the live preview. */
     val previews: Map<Facing, Size> = emptyMap(),
     /** Name tags of the clips being written ("back", "front" or "both"). */
@@ -170,7 +172,7 @@ class RecorderService : Service() {
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Dashcam:recording")
             .apply { acquire() }
-        _state.update { it.copy(recording = true, startedAt = startedAt, message = null) }
+        _state.update { it.copy(recording = true, startedAt = startedAt, mode = s.mode, message = null) }
         DashcamWidget.updateAll(this)
         cam.post { openCameras(s, withSound) }
     }
@@ -195,6 +197,11 @@ class RecorderService : Service() {
             } else if (CameraPicker.canRunTogether(cm, found[0].second, found[1].second) == false) {
                 notice = "This phone can't film with both cameras at once, recording with the back camera only"
                 found = found.take(1)
+            }
+            if (found.size == 1) {
+                val left = if (found[0].first == Facing.FRONT) CameraMode.FRONT else CameraMode.BACK
+                _state.update { it.copy(mode = left) }
+                DashcamWidget.updateAll(this)
             }
         }
         val dual = found.size == 2
@@ -403,6 +410,7 @@ class RecorderService : Service() {
 
     /** Main thread: stops filming, keeps what was recorded. */
     private fun finish(message: String?) {
+        val filmed = _state.value.recording
         val done = CountDownLatch(1)
         cam.post {
             closeRigs()
@@ -413,7 +421,7 @@ class RecorderService : Service() {
         _state.update {
             it.copy(recording = false, previews = emptyMap(), recordingTags = emptySet(), message = message, clipsVersion = it.clipsVersion + 1)
         }
-        DashcamWidget.updateAll(this)
+        if (filmed && message == null) DashcamWidget.showSaved(this) else DashcamWidget.updateAll(this)
         if (message != null) tellStopped(message)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         stopSelf()

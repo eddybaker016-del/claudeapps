@@ -8,13 +8,18 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.View
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
 
 /**
- * Home screen widget: pick Road (back camera) or Face (front camera), then Start. Recording
- * starts in the background, without opening the app (Android allows camera and microphone use
- * when the recording is started from a widget). Tap again to stop.
+ * Home screen widget: the left button opens the clips, the arrows switch between Road (back
+ * camera) and Face (front camera), the round button starts and stops. Recording starts in the
+ * background, without opening the app (Android allows camera and microphone use when the
+ * recording is started from a widget).
  */
 class DashcamWidget : AppWidgetProvider() {
 
@@ -24,16 +29,15 @@ class DashcamWidget : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
-        if (intent.action == ACTION_PICK && !RecorderService.state.value.recording) {
-            val mode = intent.getStringExtra(EXTRA_PICK)?.let { runCatching { CameraMode.valueOf(it) }.getOrNull() } ?: return
-            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_MODE, mode.name).apply()
+        if (intent.action == ACTION_FLIP && !RecorderService.state.value.recording) {
+            val next = if (mode(context) == CameraMode.BACK) CameraMode.FRONT else CameraMode.BACK
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_MODE, next.name).apply()
             updateAll(context)
         }
     }
 
     companion object {
-        private const val ACTION_PICK = "com.example.dashcam.WIDGET_PICK"
-        private const val EXTRA_PICK = "pick"
+        private const val ACTION_FLIP = "com.example.dashcam.WIDGET_FLIP"
         private const val PREFS = "widget"
         private const val KEY_MODE = "mode"
 
@@ -45,32 +49,65 @@ class DashcamWidget : AppWidgetProvider() {
                 ?: CameraMode.BACK
 
         /** Redraws every Dashcam widget (after recording starts or stops). */
-        fun updateAll(ctx: Context) {
+        fun updateAll(ctx: Context, saved: Boolean = false) {
             try {
                 val manager = AppWidgetManager.getInstance(ctx) ?: return
                 val ids = manager.getAppWidgetIds(ComponentName(ctx, DashcamWidget::class.java))
-                if (ids.isNotEmpty()) manager.updateAppWidget(ids, views(ctx))
+                if (ids.isNotEmpty()) manager.updateAppWidget(ids, views(ctx, saved))
             } catch (e: Exception) {
                 // No widget host on this phone.
             }
         }
 
-        private fun views(ctx: Context): RemoteViews {
-            val recording = RecorderService.state.value.recording
+        /** Says "Clip saved" for a few seconds after filming stops, then goes back to ready. */
+        fun showSaved(ctx: Context) {
+            val app = ctx.applicationContext
+            updateAll(app, saved = true)
+            Handler(Looper.getMainLooper()).postDelayed({ updateAll(app) }, 4_000L)
+        }
+
+        private fun views(ctx: Context, saved: Boolean = false): RemoteViews {
+            val state = RecorderService.state.value
+            val recording = state.recording
             val mode = mode(ctx)
             val v = RemoteViews(ctx.packageName, R.layout.widget_dashcam)
 
-            listOf(R.id.w_back to CameraMode.BACK, R.id.w_front to CameraMode.FRONT).forEach { (id, m) ->
-                v.setInt(id, "setBackgroundResource", if (m == mode) R.drawable.widget_chip_on else R.drawable.widget_chip_off)
-                v.setOnClickPendingIntent(
-                    id,
-                    PendingIntent.getBroadcast(
-                        ctx, m.ordinal,
-                        Intent(ctx, DashcamWidget::class.java).setAction(ACTION_PICK).putExtra(EXTRA_PICK, m.name),
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                    ),
-                )
-            }
+            v.setOnClickPendingIntent(
+                R.id.w_clips,
+                PendingIntent.getActivity(
+                    ctx, 13,
+                    Intent(ctx, MainActivity::class.java).setAction(MainActivity.ACTION_CLIPS),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
+            v.setOnClickPendingIntent(
+                R.id.w_flip,
+                PendingIntent.getBroadcast(
+                    ctx, 14,
+                    Intent(ctx, DashcamWidget::class.java).setAction(ACTION_FLIP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
+
+            // While filming, a running timer takes the place of the camera's name.
+            v.setViewVisibility(R.id.w_flip, if (recording) View.GONE else View.VISIBLE)
+            v.setViewVisibility(R.id.w_camera, if (recording) View.GONE else View.VISIBLE)
+            v.setViewVisibility(R.id.w_timer, if (recording) View.VISIBLE else View.GONE)
+            val filmedFor = if (recording) System.currentTimeMillis() - state.startedAt else 0L
+            v.setChronometer(R.id.w_timer, SystemClock.elapsedRealtime() - filmedFor, null, recording)
+            v.setTextViewText(R.id.w_camera, if (mode == CameraMode.FRONT) "Face" else "Road")
+            v.setTextViewText(
+                R.id.w_status,
+                when {
+                    recording -> when (state.mode) {
+                        CameraMode.BACK -> "Filming the road"
+                        CameraMode.FRONT -> "Filming your face"
+                        CameraMode.DUAL -> "Filming both"
+                    }
+                    saved -> "Clip saved"
+                    else -> "Ready to film"
+                },
+            )
 
             val canFilm = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
             val button = when {
@@ -93,8 +130,8 @@ class DashcamWidget : AppWidgetProvider() {
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
             }
-            v.setTextViewText(R.id.w_button, if (recording) "■  Stop" else "●  Start")
-            v.setInt(R.id.w_button, "setBackgroundResource", if (recording) R.drawable.widget_stop else R.drawable.widget_start)
+            v.setImageViewResource(R.id.w_button, if (recording) R.drawable.widget_stop else R.drawable.widget_record)
+            v.setContentDescription(R.id.w_button, if (recording) "Stop filming" else "Start filming")
             v.setOnClickPendingIntent(R.id.w_button, button)
             return v
         }
