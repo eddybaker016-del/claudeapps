@@ -20,6 +20,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) handle(intent)
+        Thread { runCatching { FullVideo.tidyShared(applicationContext) } }.start()
         enableEdgeToEdge()
         setContent {
             DashcamTheme { DashcamApp(clipsAsked) }
