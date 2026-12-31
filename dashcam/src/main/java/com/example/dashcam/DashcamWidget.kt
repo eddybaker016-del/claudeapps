@@ -1,19 +1,16 @@
 package com.example.dashcam
 
-import android.Manifest
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.widget.RemoteViews
-import androidx.core.content.ContextCompat
 
 /**
  * Home screen widget: the left button opens the clips, the arrows switch between Road (back
@@ -29,6 +26,7 @@ class DashcamWidget : AppWidgetProvider() {
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
+        if (intent.action == ACTION_REFRESH) updateAll(context)
         if (intent.action == ACTION_FLIP && !RecorderService.state.value.recording) {
             val next = if (mode(context) == CameraMode.BACK) CameraMode.FRONT else CameraMode.BACK
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_MODE, next.name).apply()
@@ -38,11 +36,12 @@ class DashcamWidget : AppWidgetProvider() {
 
     companion object {
         private const val ACTION_FLIP = "com.example.dashcam.WIDGET_FLIP"
+        private const val ACTION_REFRESH = "com.example.dashcam.WIDGET_REFRESH"
         private const val PREFS = "widget"
         private const val KEY_MODE = "mode"
 
         /** The widget's own camera choice: Road or Face. */
-        private fun mode(ctx: Context): CameraMode =
+        fun mode(ctx: Context): CameraMode =
             ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_MODE, null)
                 ?.let { runCatching { CameraMode.valueOf(it) }.getOrNull() }
                 ?.takeIf { it != CameraMode.DUAL }
@@ -109,27 +108,28 @@ class DashcamWidget : AppWidgetProvider() {
                 },
             )
 
-            val canFilm = ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-            val button = when {
-                recording -> PendingIntent.getService(
+            val button = if (recording) {
+                PendingIntent.getService(
                     ctx, 10,
                     Intent(ctx, RecorderService::class.java).setAction(RecorderService.ACTION_STOP),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
-                canFilm -> PendingIntent.getForegroundService(
-                    ctx, 11,
-                    Intent(ctx, RecorderService::class.java)
-                        .setAction(RecorderService.ACTION_START)
-                        .putExtra(RecorderService.EXTRA_MODE, mode.name),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-                )
-                // Camera not allowed yet: open the app, which asks for it.
-                else -> PendingIntent.getActivity(
-                    ctx, 12,
-                    Intent(ctx, MainActivity::class.java),
+            } else {
+                PendingIntent.getActivity(
+                    ctx, 15,
+                    Intent(ctx, FilmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
             }
+            // The words start filming too, so a tap beside the button works. While filming they do
+            // nothing (a stray touch must not stop it); only the clips button opens the app.
+            val refresh = PendingIntent.getBroadcast(
+                ctx, 16,
+                Intent(ctx, DashcamWidget::class.java).setAction(ACTION_REFRESH),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            v.setOnClickPendingIntent(R.id.w_words, if (recording) refresh else button)
+            v.setOnClickPendingIntent(R.id.w_root, refresh)
             v.setImageViewResource(R.id.w_button, if (recording) R.drawable.widget_stop else R.drawable.widget_record)
             v.setContentDescription(R.id.w_button, if (recording) "Stop filming" else "Start filming")
             v.setOnClickPendingIntent(R.id.w_button, button)
