@@ -121,14 +121,14 @@ class DashcamWidget : AppWidgetProvider() {
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
             }
-            // The words start filming too, so a tap beside the button works. While filming they do
-            // nothing (a stray touch must not stop it); only the clips button opens the app.
+            // Only the round button starts and stops filming (Eddy's choice). A tap anywhere else
+            // just redraws the widget, so it can't start filming or open the app by accident.
             val refresh = PendingIntent.getBroadcast(
                 ctx, 16,
                 Intent(ctx, DashcamWidget::class.java).setAction(ACTION_REFRESH),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            v.setOnClickPendingIntent(R.id.w_words, if (recording) refresh else button)
+            v.setOnClickPendingIntent(R.id.w_words, refresh)
             v.setOnClickPendingIntent(R.id.w_root, refresh)
             v.setImageViewResource(R.id.w_button, if (recording) R.drawable.widget_stop else R.drawable.widget_record)
             v.setContentDescription(R.id.w_button, if (recording) "Stop filming" else "Start filming")
