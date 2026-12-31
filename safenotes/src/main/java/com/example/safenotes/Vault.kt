@@ -43,6 +43,13 @@ internal fun decodeNote(id: String, bytes: ByteArray): Note {
     return Note(id, j.optString("t"), j.optString("b"), j.optLong("c"), j.optLong("u"), j.optBoolean("p"), login)
 }
 
+/**
+ * When the text or the password last changed. Pinning doesn't count: importing from a browser compares
+ * this date with the browser's, and a pinned entry would look newer than a password changed there.
+ */
+internal fun changedAt(old: Note?, new: Note, now: Long): Long =
+    if (old != null && new == old.copy(pinned = new.pinned, updated = new.updated)) old.updated else now
+
 class WrongPasswordException : Exception("Wrong password")
 
 /** How the password is stretched into a key. Stored next to the vault so it can be raised later. */

@@ -66,6 +66,20 @@ class LoginsTest {
         assertEquals("pin 12", n.body)
     }
 
+    @Test fun pinningDoesNotHideANewerPasswordInFirefox() {
+        val mine = plan(emptyList(), csv(line("https://a.test", "me", "one"))).added.single() // saved here at 5000
+        val pinned = mine.copy(pinned = true).let { it.copy(updated = changedAt(mine, it, now = 8000)) }
+        val p = plan(listOf(pinned), csv(line("https://a.test", "me", "two", changed = 7000)), now = 9000)
+        assertEquals("two", p.updated.single().login!!.password)
+    }
+
+    @Test fun anyOtherChangeMovesTheDate() {
+        val mine = Note("x", "Site", "note", 1, 5000, false, Login("https://a.test", "me", "one"))
+        assertEquals(8000, changedAt(null, mine, 8000))
+        assertEquals(8000, changedAt(mine, mine.copy(body = "new"), 8000))
+        assertEquals(8000, changedAt(mine, mine.copy(pinned = true, login = mine.login!!.copy(password = "two")), 8000))
+    }
+
     @Test fun passwordChangedHereIsNotOverwritten() {
         val have = plan(emptyList(), csv(line("https://a.test", "me", "one"))).added
             .map { it.copy(updated = 9000, login = it.login!!.copy(password = "mine")) }

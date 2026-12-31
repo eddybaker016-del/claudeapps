@@ -871,8 +871,8 @@ private fun SettingsDialog(onClose: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Sync puts your drives in your private GitHub repo. Claude checks it every hour, " +
-                        "works out the streets you drove, and Sync brings the red lines back.",
+                    "Sync puts your drives in your private GitHub repo. GitHub works out which streets you drove, " +
+                        "usually in a minute or two, and Sync brings the red lines back.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(

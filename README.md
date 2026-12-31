@@ -18,7 +18,7 @@ Six separate Android apps, each in its own folder. Each one installs on its own,
 - Every merge to `main` builds all six apps, signs them, and publishes one release (`Apps 1.0.N`) with the six APKs.
 - Each app has its own version file in the release (`version.json` for Photos, `dashcam-version.json`, `approw-version.json`, `roadtrace-version.json`, `tournee-version.json`, `safenotes-version.json`). An app only gets a new version when its own folder changed, so it doesn't offer an update that is just another app's change.
 - To give every app a fresh version, run **Actions > Build APK > Run workflow** with "all apps" ticked.
-- Every pull request is built first (debug APKs, plus App Row's, RoadTrace's, Tournée's and Safe Notes' tests) by **Build check**.
+- Every pull request is built first (debug APKs, plus the tests of every app but Photos, which has none) by **Build check**.
 - Every Monday, **Weekly cleanup** deletes merged branches, releases older than the newest 5 (never one an app still updates from; tags stay) and build logs older than 30 days. Run it by hand with "dry run" ticked to see what it would delete.
 
 Needs:
@@ -31,4 +31,4 @@ Open the folder in Android Studio. To build signed release APKs, add a `keystore
 
 ## Adding another app
 
-Add a new folder (Gradle module) with its own package name, then add it to `settings.gradle.kts`, to the gradle lines in `.github/workflows/build-apk.yml` and `build-check.yml`, and to `APPS` in `.github/scripts/versions.py`.
+Add a new folder (Gradle module) with its own package name, then add it to `settings.gradle.kts`, to the gradle lines in `.github/workflows/build-apk.yml` and `build-check.yml`, and to `APPS` in `.github/scripts/versions.py`. Also add its APK and version file to the release step in `build-apk.yml`.

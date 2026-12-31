@@ -164,7 +164,7 @@ object Session {
     fun togglePin(n: Note) {
         val i = notes.indexOfFirst { it.id == n.id }
         if (i < 0) return
-        val changed = n.copy(pinned = !n.pinned, updated = System.currentTimeMillis())
+        val changed = n.copy(pinned = !n.pinned)
         vault!!.save(changed)
         notes[i] = changed
     }
@@ -207,7 +207,8 @@ object Session {
             (login == null || login.url.isBlank() && login.username.isBlank() && login.password.isEmpty())
         if (old == null && empty) return
         val title = if (login != null) editTitle.ifBlank { siteName(login.url) } else editTitle
-        val n = Note(id, title, editBody, editCreated, System.currentTimeMillis(), editPinned, login)
+        val now = System.currentTimeMillis()
+        val n = Note(id, title, editBody, editCreated, now, editPinned, login).let { it.copy(updated = changedAt(old, it, now)) }
         v.save(n)
         if (old == null) notes.add(n) else notes[notes.indexOf(old)] = n
         dirty = false
@@ -324,8 +325,8 @@ fun shareEncrypted(ctx: Context, bytes: ByteArray, name: String) {
         .setType("application/octet-stream")
         .putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    Session.away = true
     ctx.startActivity(Intent.createChooser(send, "Send encrypted file to…").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    Session.away = true // only once it's open: if that fails, leaving the app must lock as usual
 }
 
 /** A safe file name from a note title. */

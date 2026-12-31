@@ -115,7 +115,7 @@ private fun PermissionScreen(onAllow: () -> Unit) {
         Text("See all your photos and videos", style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Photos needs access to your pictures and videos to show them here. They never leave your phone.",
+            "Photos needs access to your pictures and videos to show them here. They never leave your phone, except albums you choose to share with Claude.",
             style = MaterialTheme.typography.bodyMedium,
             textAlign = TextAlign.Center,
         )
