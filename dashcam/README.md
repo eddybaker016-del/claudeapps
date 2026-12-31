@@ -12,7 +12,7 @@ A dashcam and bodycam app for Android. It installs as its own app, next to the o
 - **Loop recording**: films in clips of 1, 3, 5 or 10 minutes and deletes the oldest clips once the videos reach the space you picked (2 to 32 GB). Lock a clip in the viewer to keep it forever. With loop off, recording stops when the phone is nearly full.
 - **Private storage**: videos are saved inside the app's private storage, not in the phone gallery. Watch, lock, share, save to the gallery (Movies/Dashcam) or delete them on the Videos tab. Uninstalling the app deletes them.
 
-**Home screen widget** (one row, 4x1): long-press the home screen, Widgets, Dashcam. Pick Road or Face and tap Start: it records in the background without opening the app. Tap Stop to end.
+**Home screen widget** (one row, 4x1): long-press the home screen, Widgets, Dashcam. The arrows switch between Road and Face, and the round red button films in the background without opening the app, with a running timer. Tap it again to stop. The left button opens your clips.
 
 Download `Dashcam.apk` from the newest release. It updates itself (from `dashcam-version.json`).
 
