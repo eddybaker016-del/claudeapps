@@ -7,8 +7,6 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
-        <!-- RoadTrace, if installed, gives its key to the private repo once. -->
-        <package android:name="com.example.roadtrace" />
     </queries>
 
     <!-- The internet: app updates, and the calendar and pills from the private GitHub repo. -->

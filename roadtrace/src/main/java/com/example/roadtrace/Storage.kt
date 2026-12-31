@@ -230,7 +230,7 @@ object Storage {
         try {
             val o = JSONObject()
             unlocked.forEach { (k, v) -> o.put(k, v) }
-            File(root(ctx), "unlocked.json").writeText(o.toString())
+            writeWhole(File(root(ctx), "unlocked.json"), o.toString())
         } catch (e: Exception) {
         }
     }
@@ -239,16 +239,25 @@ object Storage {
 
     private fun choicesFile(ctx: Context) = File(root(ctx), "choices.json")
 
-    fun choices(ctx: Context): Map<String, Int> = try {
-        val o = JSONObject(choicesFile(ctx).readText())
-        o.keys().asSequence().associateWith { o.getInt(it) }
-    } catch (e: Exception) {
-        emptyMap()
-    }
+    fun choices(ctx: Context): Map<String, Int> = readChoices(choicesFile(ctx))
 
-    fun setChoice(ctx: Context, key: String, option: Int) {
-        val o = try { JSONObject(choicesFile(ctx).readText()) } catch (e: Exception) { JSONObject() }
-        o.put(key, option)
-        choicesFile(ctx).writeText(o.toString())
+    fun setChoice(ctx: Context, key: String, option: Int) = saveChoice(choicesFile(ctx), key, option)
+}
+
+internal fun readChoices(file: File): Map<String, Int> = try {
+    val o = JSONObject(file.readText())
+    o.keys().asSequence().associateWith { o.getInt(it) }
+} catch (e: Exception) {
+    emptyMap()
+}
+
+internal fun saveChoice(file: File, key: String, option: Int) = synchronized(Storage) {
+    val o = try {
+        JSONObject(file.readText())
+    } catch (e: Exception) {
+        setAside(file)
+        JSONObject()
     }
+    o.put(key, option)
+    writeWhole(file, o.toString())
 }

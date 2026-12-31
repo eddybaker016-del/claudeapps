@@ -27,7 +27,7 @@ Code: [`calendar`](src/main/java/com/example/approw/calendar), separate from the
 - **Calendar**: a full month with the events written in their days. The whole square takes the colour of the event: blue for work and appointments, pink for birthdays, yellow for bills, purple for the rest. The arrows change the month; tapping the title goes back to this month and looks for new events. When more events fall on a day than fit, the day number says how many more (`5 +2`).
 - **Agenda**: every event from today on, in a list that scrolls. Repeating events show their next times only.
 - **Nothing to type or set**: Eddy tells Claude, and Claude writes the event in the private repo. The widgets look for changes about every 15 minutes and keep the last copy when offline.
-- **Its own key**: the app reads the private repo itself (`Cloud.kt`). It takes the key from RoadTrace once if that is installed, or Eddy pastes a read-only one under **Connect to Claude**. After that RoadTrace is not needed.
+- **Its own key**: the app reads the private repo itself (`Cloud.kt`). Eddy pastes a read-only key once under **Connect to Claude**. RoadTrace is not needed.
 
 Download `AppRow.apk` from the newest release. It updates itself (from `approw-version.json`).
 

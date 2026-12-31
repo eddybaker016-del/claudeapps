@@ -51,6 +51,24 @@ class StorageTest {
     }
 
     @Test
+    fun aPickKeepsTheEarlierPicks() {
+        val f = File(dir.root, "choices.json")
+        saveChoice(f, "a#0", 1)
+        saveChoice(f, "b#2", -1)
+        assertEquals(mapOf("a#0" to 1, "b#2" to -1), readChoices(f))
+        assertEquals(listOf("choices.json"), dir.root.list()!!.toList())
+    }
+
+    @Test
+    fun unreadablePicksAreSetAsideNotOverwritten() {
+        val f = File(dir.root, "choices.json")
+        f.writeText("{\"a#0\":1,\"b") // the phone died while writing
+        saveChoice(f, "c#0", 0)
+        assertEquals(mapOf("c#0" to 0), readChoices(f))
+        assertEquals("{\"a#0\":1,\"b", File(dir.root, "choices.json.damaged").readText())
+    }
+
+    @Test
     fun onlyFilesAreTakenFromAGitHubFolder() {
         val answer = """{"sha":"x","tree":[{"path":"a.json","type":"blob","sha":"1"},{"path":"old","type":"tree","sha":"2"}],"truncated":false}"""
         assertEquals(mapOf("a.json" to "1"), treeFiles(answer))

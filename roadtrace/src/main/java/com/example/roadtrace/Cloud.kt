@@ -46,6 +46,13 @@ internal fun writeWhole(file: File, text: String) {
     tmp.renameTo(file)
 }
 
+/** Keeps a file that can't be read under another name, so the next save doesn't wipe what is still in it. */
+internal fun setAside(file: File) {
+    if (!file.exists()) return
+    val first = File(file.path + ".damaged")
+    file.renameTo(if (first.exists()) File("${first.path}-${System.currentTimeMillis()}") else first)
+}
+
 /**
  * What Sync is doing right now (shown on the map, also for background syncs)
  * and a short history of recent syncs (shown in Sync, in the menu).

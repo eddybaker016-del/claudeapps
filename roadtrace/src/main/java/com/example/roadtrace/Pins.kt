@@ -38,6 +38,38 @@ val PIN_COLORS = intArrayOf(
 /** Icons a pin can show. */
 val PIN_ICONS = listOf("", "⭐", "❤️", "🏠", "🍔", "☕", "⛽", "🅿️", "🏞️", "🏖️", "🏔️", "📷", "🛒", "🏨", "⚠️", "🚩")
 
+/** The saved pins, newest first. None if there are none yet, or if the file can't be read. */
+internal fun readPins(file: File): List<Pin> = parsePins(file) ?: emptyList()
+
+private fun parsePins(file: File): List<Pin>? = try {
+    val arr = JSONArray(file.readText())
+    List(arr.length()) { i ->
+        val o = arr.getJSONObject(i)
+        val ph = o.optJSONArray("photos") ?: JSONArray()
+        Pin(
+            o.getString("id"), o.getDouble("lat"), o.getDouble("lon"), o.getLong("time"),
+            o.optString("title"), o.optString("note"), List(ph.length()) { ph.getString(it) },
+            o.optInt("color", 0), o.optString("icon", ""),
+        )
+    }.sortedByDescending { it.time }
+} catch (e: Exception) {
+    null
+}
+
+/** Reads the pins, changes them and saves them as one step, so two changes at once can't undo each other. */
+internal fun changePins(file: File, change: (List<Pin>) -> List<Pin>) = synchronized(Pins) {
+    val now = parsePins(file) ?: emptyList<Pin>().also { setAside(file) }
+    val arr = JSONArray()
+    change(now).forEach { p ->
+        arr.put(
+            JSONObject().put("id", p.id).put("lat", p.lat).put("lon", p.lon).put("time", p.time)
+                .put("title", p.title).put("note", p.note).put("photos", JSONArray(p.photos))
+                .put("color", p.color).put("icon", p.icon),
+        )
+    }
+    writeWhole(file, arr.toString())
+}
+
 /**
  * Pins and their photos stay on this phone only, in
  * Android/data/com.example.roadtrace/files/pins (pins.json + photos/).
@@ -48,61 +80,40 @@ object Pins {
     private fun file(ctx: Context) = File(dir(ctx), "pins.json")
     fun photo(ctx: Context, name: String) = File(photosDir(ctx), name)
 
-    @Synchronized
-    fun all(ctx: Context): List<Pin> = try {
-        val arr = JSONArray(file(ctx).readText())
-        List(arr.length()) { i ->
-            val o = arr.getJSONObject(i)
-            val ph = o.optJSONArray("photos") ?: JSONArray()
-            Pin(
-                o.getString("id"), o.getDouble("lat"), o.getDouble("lon"), o.getLong("time"),
-                o.optString("title"), o.optString("note"), List(ph.length()) { ph.getString(it) },
-                o.optInt("color", 0), o.optString("icon", ""),
-            )
-        }.sortedByDescending { it.time }
-    } catch (e: Exception) {
-        emptyList()
+    fun all(ctx: Context): List<Pin> = readPins(file(ctx))
+
+    private fun change(ctx: Context, change: (List<Pin>) -> List<Pin>) {
+        changePins(file(ctx), change)
+        Events.changed()
     }
 
-    @Synchronized
-    private fun write(ctx: Context, pins: List<Pin>) {
-        val arr = JSONArray()
-        pins.forEach { p ->
-            arr.put(
-                JSONObject().put("id", p.id).put("lat", p.lat).put("lon", p.lon).put("time", p.time)
-                    .put("title", p.title).put("note", p.note).put("photos", JSONArray(p.photos))
-                    .put("color", p.color).put("icon", p.icon),
-            )
-        }
-        val tmp = File(dir(ctx), "pins.json.tmp")
-        tmp.writeText(arr.toString())
-        tmp.renameTo(file(ctx))
+    /** Adds photos to the pin as it is saved now, so a name or note changed meanwhile stays. */
+    private fun addPhotos(ctx: Context, pinId: String, names: List<String>): Pin? {
+        change(ctx) { all -> all.map { if (it.id == pinId) it.copy(photos = it.photos + names) else it } }
+        return get(ctx, pinId)
     }
 
     fun get(ctx: Context, id: String) = all(ctx).firstOrNull { it.id == id }
 
     fun add(ctx: Context, lat: Double, lon: Double, time: Long = System.currentTimeMillis()): Pin {
         val p = Pin(UUID.randomUUID().toString().take(8), lat, lon, time, "", "", emptyList())
-        write(ctx, all(ctx) + p)
-        Events.changed()
+        change(ctx) { it + p }
         return p
     }
 
     fun save(ctx: Context, pin: Pin) {
-        write(ctx, all(ctx).map { if (it.id == pin.id) pin else it })
-        Events.changed()
+        change(ctx) { all -> all.map { if (it.id == pin.id) pin else it } }
     }
 
     fun delete(ctx: Context, pin: Pin) {
+        change(ctx) { all -> all.filter { it.id != pin.id } }
         pin.photos.forEach { photo(ctx, it).delete() }
-        write(ctx, all(ctx).filter { it.id != pin.id })
-        Events.changed()
     }
 
     fun removePhoto(ctx: Context, pin: Pin, name: String): Pin {
-        photo(ctx, name).delete()
         val p = pin.copy(photos = pin.photos - name)
         save(ctx, p)
+        photo(ctx, name).delete()
         return p
     }
 
@@ -116,14 +127,13 @@ object Pins {
             file.delete()
             return pin
         }
-        val p = pin.copy(photos = pin.photos + file.name)
-        save(ctx, p)
-        return p
+        return addPhotos(ctx, pinId, listOf(file.name))
     }
 
     /** Copies photos picked from the phone's gallery into the pin (the originals are left alone). */
     fun import(ctx: Context, pinId: String, uris: List<Uri>): Pin? {
-        var pin = get(ctx, pinId) ?: return null
+        val pin = get(ctx, pinId) ?: return null
+        val added = mutableListOf<String>()
         uris.forEachIndexed { i, uri ->
             try {
                 val type = ctx.contentResolver.getType(uri) ?: ""
@@ -135,12 +145,11 @@ object Pins {
                 }
                 val f = photo(ctx, "${pin.id}_${System.currentTimeMillis()}_$i.$ext")
                 ctx.contentResolver.openInputStream(uri)?.use { input -> f.outputStream().use { input.copyTo(it) } }
-                if (f.length() > 0) pin = pin.copy(photos = pin.photos + f.name) else f.delete()
+                if (f.length() > 0) added += f.name else f.delete()
             } catch (e: Exception) {
             }
         }
-        save(ctx, pin)
-        return pin
+        return addPhotos(ctx, pinId, added)
     }
 
     /** Where and when a gallery photo was taken, if the photo says (to place a new pin from it). */
