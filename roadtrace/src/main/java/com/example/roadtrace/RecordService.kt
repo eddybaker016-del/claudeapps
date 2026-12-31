@@ -53,6 +53,7 @@ object Recorder {
         // After a pause the car may have gone anywhere: don't draw a line from the old parking spot.
         if (on) e.remove("park_lat").remove("park_lon")
         e.apply()
+        Watchdog.schedule(ctx)
         if (on) {
             androidx.work.WorkManager.getInstance(ctx).cancelUniqueWork("resume")
             start(ctx)
@@ -78,6 +79,7 @@ object Recorder {
             .build()
         androidx.work.WorkManager.getInstance(ctx)
             .enqueueUniqueWork("resume", androidx.work.ExistingWorkPolicy.REPLACE, req)
+        Watchdog.schedule(ctx)
     }
 
     /** Catches a timed pause that ended while the phone was asleep or off. */
@@ -145,12 +147,16 @@ object Recorder {
         }
     }
 
-    /** Every hour: starts the recorder again if Android killed it, instead of waiting for the app to be opened. */
+    /** Every 15 minutes: starts the recorder again if Android killed it, instead of waiting for the app to be opened. */
     fun keepAlive(ctx: Context) {
         resumeIfDue(ctx)
         warnIfBlind(ctx)
         if (RecordService.running || !enabled(ctx) || !canRunAlways(ctx)) return
-        RecorderLog.add(ctx, "The recorder had stopped; starting it again")
+        // Said once per stop: when Android keeps refusing the start, the log shouldn't fill up with it.
+        if (!prefs(ctx).getBoolean("restarting", false)) {
+            prefs(ctx).edit().putBoolean("restarting", true).apply()
+            RecorderLog.add(ctx, "The recorder had stopped; starting it again")
+        }
         start(ctx)
     }
 
@@ -169,7 +175,44 @@ object Recorder {
 class BootReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         Recorder.resumeIfDue(ctx)
+        Watchdog.schedule(ctx) // a restart of the phone clears alarms
         if (Recorder.enabled(ctx) && Recorder.canRunAlways(ctx)) Recorder.start(ctx)
+    }
+}
+
+/**
+ * Keeps recording on unless Eddy paused it: an alarm every 15 minutes that also rings while the phone
+ * sleeps and without internet, and starts the recorder again if it was killed. During a timed pause it
+ * rings when the pause ends; when paused until turned back on, there's no alarm.
+ */
+class Watchdog : android.content.BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        try {
+            Recorder.keepAlive(ctx)
+        } finally {
+            schedule(ctx)
+        }
+    }
+
+    companion object {
+        internal const val EVERY_MS = 15 * 60_000L
+
+        /** When to look next, or null when recording is off until Eddy turns it back on. */
+        internal fun nextCheck(enabled: Boolean, resumeAt: Long, now: Long): Long? = when {
+            enabled -> now + EVERY_MS
+            resumeAt > 0 -> maxOf(resumeAt, now + 1000L)
+            else -> null
+        }
+
+        fun schedule(ctx: Context) {
+            val alarms = ctx.getSystemService(android.app.AlarmManager::class.java)
+            val ring = PendingIntent.getBroadcast(
+                ctx, 3, Intent(ctx, Watchdog::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            val at = nextCheck(Recorder.enabled(ctx), Recorder.resumeAt(ctx), System.currentTimeMillis())
+            if (at == null) alarms.cancel(ring)
+            else alarms.setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, at, ring)
+        }
     }
 }
 
@@ -200,6 +243,7 @@ class RecordService : Service(), LocationListener {
     private var wake: PowerManager.WakeLock? = null
     private var sinceFlush = 0
     private var started = false
+    private var gpsFailed = false
 
     // The trip ends after PARK_MS within ANCHOR_M of one spot.
     private var anchor: Location? = null
@@ -229,6 +273,8 @@ class RecordService : Service(), LocationListener {
             if (!goForeground()) return START_NOT_STICKY
             started = true
             running = true
+            Recorder.prefs(this).edit().remove("restarting").apply()
+            Watchdog.schedule(this)
             RecorderLog.add(this, "Recorder started")
             val app = applicationContext
             Thread {
@@ -300,15 +346,16 @@ class RecordService : Service(), LocationListener {
 
     @SuppressLint("MissingPermission")
     private fun startGps() {
-        if (wake != null) return
         // Without this the phone falls asleep and the readings come late or not at all.
-        wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+        if (wake == null) wake = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RoadTrace:gps").apply { acquire() }
         try {
             getSystemService(LocationManager::class.java)
                 .requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
         } catch (e: Exception) {
-            RecorderLog.add(this, "GPS didn't start (${e.javaClass.simpleName})")
+            if (!gpsFailed) RecorderLog.add(this, "GPS didn't start (${e.javaClass.simpleName}); trying again every minute")
+            gpsFailed = true
+            handler.postDelayed({ if (started) startGps() }, 60_000L)
         }
     }
 

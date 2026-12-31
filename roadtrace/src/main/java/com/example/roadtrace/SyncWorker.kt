@@ -71,7 +71,7 @@ class SyncWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, 
             }
         }
 
-        /** Also check every hour, so new red lines show up without tapping Sync, and the recorder is restarted if it was killed. */
+        /** Also check every hour, so new red lines show up without tapping Sync. Only with internet; [Watchdog] keeps the recorder going. */
         fun hourly(ctx: Context) {
             val req = PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.HOURS).setConstraints(online).build()
             WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("sync-hourly", ExistingPeriodicWorkPolicy.KEEP, req)
