@@ -10,8 +10,9 @@ import android.os.Bundle
 import android.os.Process
 
 /**
- * Gives App Row the calendar events and the medication list Claude wrote in the private repo, so the
- * GitHub token stays in RoadTrace and Eddy doesn't have to enter it again. It can only read those two files.
+ * Lets Widget (App Row) get the calendar events and the medication list Claude wrote in the private repo.
+ * Since January 2027 it takes the GitHub key once and then reads the repo itself; older versions ask for
+ * the files here each time. Only for apps signed with the same key.
  */
 class CalendarProvider : ContentProvider() {
 
@@ -21,8 +22,12 @@ class CalendarProvider : ContentProvider() {
             throw SecurityException("Only for apps signed with the same key")
         }
         val out = Bundle()
-        val file = FILES[method] ?: return out
         val token = Settings.token(ctx)
+        if (method == "key") { // so Widget can go on without RoadTrace
+            if (callingPackage == "com.example.approw") out.putString("key", token)
+            return out
+        }
+        val file = FILES[method] ?: return out
         if (token.isBlank()) {
             out.putString("error", "Add your GitHub token in RoadTrace settings")
             return out

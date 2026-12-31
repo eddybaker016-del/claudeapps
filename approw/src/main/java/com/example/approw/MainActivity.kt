@@ -35,6 +35,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -48,10 +49,13 @@ import com.example.approw.allapps.AllAppsActivity
 import com.example.approw.allapps.AllAppsWidget
 import com.example.approw.calendar.AgendaWidget
 import com.example.approw.calendar.MonthWidget
+import com.example.approw.pills.FetchJob
+import com.example.approw.pills.Pills
 import com.example.approw.pills.PillsActivity
 import com.example.approw.pills.PillsWidget
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.concurrent.thread
 
 /** The app's own screen: add a widget, edit the ones on the home screen, check for updates. */
 class MainActivity : ComponentActivity() {
@@ -66,6 +70,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refresh.intValue++ // a widget may have been added or removed meanwhile
+        thread { FetchJob.fetch(applicationContext) }
     }
 }
 
@@ -85,6 +90,10 @@ private fun HomeScreen(refresh: Int) {
     var pinFailed by remember { mutableStateOf(false) }
     var allPinFailed by remember { mutableStateOf(false) }
     var calPinFailed by remember { mutableStateOf(false) }
+    // Pills are fetched when the app opens, and that also tells if it is connected.
+    val pillsVersion by Pills.version.collectAsState()
+    val connected = remember(pillsVersion, refresh) { Cloud.connected(ctx) }
+    val pillsProblem = remember(pillsVersion, refresh) { Pills.problem(ctx) }
     val ids = remember(refresh) { AppRowWidget.ids(ctx).toList() }
 
     Scaffold(
@@ -103,6 +112,7 @@ private fun HomeScreen(refresh: Int) {
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            if (!connected && pillsProblem != null) ConnectCard {}
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Put your apps in a row", style = MaterialTheme.typography.titleMedium)
@@ -248,7 +258,7 @@ fun UpdateDialog(onClose: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    "Version ${BuildConfig.VERSION_NAME}. The internet is only used to check for and download app updates.",
+                    "Version ${BuildConfig.VERSION_NAME}. The internet is only used for app updates and to get your calendar and pills from your private GitHub repo.",
                     style = MaterialTheme.typography.bodySmall,
                 )
                 when (val s = state) {
