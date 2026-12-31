@@ -723,7 +723,10 @@ private fun Thumb(file: File, inProgress: Boolean, label: String?) {
     }
 }
 
-/** One video, shown whole at its true shape, as large as fits in its box. */
+/**
+ * One video, shown whole at its true shape, as large as fits in its box. When [file] changes, the
+ * same view goes on with the new one, so the picture stays up between the pieces of a drive.
+ */
 @Composable
 private fun VideoSurface(
     file: File,
@@ -732,11 +735,17 @@ private fun VideoSurface(
     players: SnapshotStateList<MediaPlayer>,
     startAt: () -> Int,
     playing: () -> Boolean,
-    onEnded: () -> Unit,
+    onEnded: (File) -> Unit,
     onError: () -> Unit,
     modifier: Modifier,
 ) {
-    var aspect by remember(file.path) { mutableFloatStateOf(0f) }
+    var aspect by remember { mutableFloatStateOf(0f) }
+    var loaded by remember { mutableStateOf<File?>(null) }
+    val now by rememberUpdatedState(file)
+    val at by rememberUpdatedState(startAt)
+    val wanted by rememberUpdatedState(playing)
+    val ended by rememberUpdatedState(onEnded)
+    val failed by rememberUpdatedState(onError)
     Box(modifier, contentAlignment = align) {
         AndroidView(
             modifier = if (aspect > 0f) Modifier.aspectRatio(aspect) else Modifier.fillMaxSize(),
@@ -748,18 +757,25 @@ private fun VideoSurface(
                         if (mp.videoWidth > 0 && mp.videoHeight > 0) aspect = mp.videoWidth.toFloat() / mp.videoHeight
                         // Back from another app: Android made a new player, so forget the old one and carry on where it was.
                         (tag as? MediaPlayer)?.let { old -> players.remove(old) }
-                        val at = startAt()
-                        if (at > 0) mp.seekTo(at)
+                        val from = at()
+                        if (from > 0) mp.seekTo(from)
                         tag = mp
                         players += mp
-                        if (playing()) mp.start()
+                        mp.start()
+                        // Started and stopped again: that puts the picture on screen.
+                        if (!wanted()) mp.pause()
                     }
-                    setOnCompletionListener { onEnded() }
+                    setOnCompletionListener { ended(now) }
                     setOnErrorListener { _, _, _ ->
-                        onError()
+                        failed()
                         true
                     }
-                    setVideoPath(file.path)
+                }
+            },
+            update = { view ->
+                if (loaded != file) {
+                    loaded = file
+                    view.setVideoPath(file.path)
                 }
             },
             onRelease = {
@@ -1009,41 +1025,40 @@ private fun PlayerScreen(rec: Drive, onClose: () -> Unit, onChanged: () -> Unit)
         ) {
             val boxW = maxWidth
             val boxH = maxHeight
-            // A fresh player for each piece.
-            key(index) {
-                val shown = index
-                piece.clips.forEach { clip ->
-                    val small = dual && camLabel(clip) == "Front"
-                    VideoSurface(
-                        clip.file,
-                        onTop = small,
-                        align = if (small) Alignment.BottomEnd else Alignment.Center,
-                        players = players,
-                        startAt = { position },
-                        playing = { playing },
-                        onEnded = {
-                            when {
-                                shown != index -> {} // the other camera's video already moved on
-                                index < rec.pieces.lastIndex -> goTo(index + 1, 0)
-                                else -> {
-                                    playing = false
-                                    showControls = true
-                                }
+            piece.clips.forEach { clip ->
+                val small = dual && camLabel(clip) == "Front"
+                VideoSurface(
+                    clip.file,
+                    onTop = small,
+                    align = if (small) Alignment.BottomEnd else Alignment.Center,
+                    players = players,
+                    startAt = { position },
+                    playing = { playing },
+                    onEnded = { file ->
+                        when {
+                            // The other camera's video already moved on.
+                            piece.clips.none { it.file == file } -> {}
+                            index < rec.pieces.lastIndex -> goTo(index + 1, 0)
+                            else -> {
+                                playing = false
+                                showControls = true
                             }
-                        },
-                        onError = {
-                            Toast.makeText(ctx, "This phone couldn't play the ${camLabel(clip).lowercase()} video", Toast.LENGTH_LONG).show()
-                        },
-                        modifier = if (small) {
-                            // Your face, small in the bottom corner, above the buttons.
-                            Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
-                                .padding(end = 12.dp, bottom = 150.dp)
-                                .width(boxW * 0.32f).height(boxH * 0.28f)
-                        } else {
-                            Modifier.fillMaxSize()
-                        },
-                    )
-                }
+                        }
+                    },
+                    onError = {
+                        Toast.makeText(ctx, "This phone couldn't play the ${camLabel(clip).lowercase()} video", Toast.LENGTH_LONG).show()
+                        // A piece cut off by a crash must not stop the rest.
+                        if (!dual && index < rec.pieces.lastIndex) goTo(index + 1, 0)
+                    },
+                    modifier = if (small) {
+                        // Your face, small in the bottom corner, above the buttons.
+                        Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
+                            .padding(end = 12.dp, bottom = 150.dp)
+                            .width(boxW * 0.32f).height(boxH * 0.28f)
+                    } else {
+                        Modifier.fillMaxSize()
+                    },
+                )
             }
         }
 
