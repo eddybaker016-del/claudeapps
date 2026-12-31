@@ -101,22 +101,31 @@ class MonthWidget : CalendarWidget() {
             val inMonth = YearMonth.from(day) == month
             val weekend = day.dayOfWeek == DayOfWeek.SATURDAY || day.dayOfWeek == DayOfWeek.SUNDAY
             if (inMonth) {
-                val back = if (day == today) R.color.cal_today else if (weekend) R.color.cal_weekend else R.color.cal_day
+                val back = when {
+                    events.isNotEmpty() -> CalendarWidgets.square(events[0].event.kind)
+                    day == today -> R.color.cal_today
+                    weekend -> R.color.cal_weekend
+                    else -> R.color.cal_day
+                }
                 setInt(R.id.cal_cell, "setBackgroundColor", ctx.getColor(back))
+                // Today stays green behind its number when the square has an event's colour.
+                if (day == today && events.isNotEmpty()) setInt(R.id.cal_number, "setBackgroundColor", ctx.getColor(R.color.cal_today))
             }
             val shown = minOf(events.size, fit.lines)
             // The ones that don't fit are counted next to the day number.
             val more = if (events.size > shown && shown > 0) " +${events.size - shown}" else ""
             setTextViewText(R.id.cal_number, "${day.dayOfMonth}$more")
             setTextColor(R.id.cal_number, ctx.getColor(if (inMonth) R.color.cal_text else R.color.cal_faint))
-            if (shown == 0 && events.isNotEmpty()) {
+            if (shown == 0 && events.isNotEmpty() && !inMonth) {
                 // Too low for names: the day number takes the event's colour.
                 setInt(R.id.cal_number, "setBackgroundResource", CalendarWidgets.chip(events[0].event.kind))
                 setTextColor(R.id.cal_number, ctx.getColor(R.color.cal_on_color))
             }
             for (i in 0 until shown) {
                 setTextViewText(LINES[i], events[i].event.title)
-                setInt(LINES[i], "setBackgroundResource", CalendarWidgets.chip(events[i].event.kind))
+                // The first event already colours the whole square, so its name goes straight on it.
+                if (i == 0 && inMonth) setTextColor(LINES[i], ctx.getColor(R.color.cal_text))
+                else setInt(LINES[i], "setBackgroundResource", CalendarWidgets.chip(events[i].event.kind))
                 setViewVisibility(LINES[i], View.VISIBLE)
             }
         }
@@ -172,6 +181,13 @@ object CalendarWidgets {
         Kind.BIRTHDAY -> R.drawable.cal_chip_birthday
         Kind.BILL -> R.drawable.cal_chip_bill
         Kind.OTHER -> R.drawable.cal_chip_other
+    }
+
+    fun square(kind: Kind) = when (kind) {
+        Kind.APPOINTMENT -> R.color.cal_day_appointment
+        Kind.BIRTHDAY -> R.color.cal_day_birthday
+        Kind.BILL -> R.color.cal_day_bill
+        Kind.OTHER -> R.color.cal_day_other
     }
 
     fun weekday(d: LocalDate): String = d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)

@@ -8,5 +8,10 @@
     <color name="cal_day">#383838</color>
     <color name="cal_weekend">#5C2A2A</color>
     <color name="cal_today">#1B6B34</color>
+    <!-- The whole square of a day with an event, by what the event is about. -->
+    <color name="cal_day_appointment">#1F62C4</color>
+    <color name="cal_day_birthday">#B03A70</color>
+    <color name="cal_day_bill">#8F6A00</color>
+    <color name="cal_day_other">#6B4BB8</color>
     <color name="cal_on_color">#14161F</color>
 </resources>
