@@ -6,6 +6,9 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import java.io.File
+import java.io.FileDescriptor
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -77,11 +80,37 @@ object Clips {
         return freeBytes(ctx) >= MIN_FREE_BYTES
     }
 
-    /** Copies a clip to the phone's Movies/Dashcam folder so it shows in the gallery. */
+    /** Saves a clip to the phone's Movies/Dashcam folder so it shows in the gallery. */
     fun exportToGallery(ctx: Context, clip: Clip): Boolean = try {
+        toGallery(ctx, clip.name) { fd ->
+            FileOutputStream(fd).let { out -> clip.file.inputStream().use { it.copyTo(out) } }
+        }
+        true
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * Saves [files], the clips of one camera in order, to the gallery as one full video (or a few
+     * parts, see [FullVideo.plan]). Returns how many videos were saved.
+     */
+    fun exportJoined(ctx: Context, files: List<File>, onBytes: (Long) -> Unit, cancelled: () -> Boolean): Int {
+        val parts = FullVideo.plan(files)
+        var before = 0L
+        parts.forEachIndexed { i, part ->
+            toGallery(ctx, FullVideo.name(part, i, parts.size)) { fd ->
+                FullVideo.join(part, fd, { onBytes(before + it) }, cancelled)
+            }
+            before += part.sumOf { it.length() }
+        }
+        return parts.size
+    }
+
+    /** Makes a new gallery video and lets [write] fill it. Nothing is left behind if that fails. */
+    private fun toGallery(ctx: Context, name: String, write: (FileDescriptor) -> Unit) {
         if (Build.VERSION.SDK_INT >= 29) {
             val values = ContentValues().apply {
-                put(MediaStore.Video.Media.DISPLAY_NAME, clip.name)
+                put(MediaStore.Video.Media.DISPLAY_NAME, name)
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
                 put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Dashcam")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
@@ -89,7 +118,7 @@ object Clips {
             val resolver = ctx.contentResolver
             val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: error("No gallery")
             try {
-                resolver.openOutputStream(uri)!!.use { out -> clip.file.inputStream().use { it.copyTo(out) } }
+                resolver.openFileDescriptor(uri, "rw")!!.use { write(it.fileDescriptor) }
                 values.clear()
                 values.put(MediaStore.Video.Media.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
@@ -101,11 +130,17 @@ object Clips {
             @Suppress("DEPRECATION")
             val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "Dashcam")
             dir.mkdirs()
-            clip.file.copyTo(File(dir, clip.name), overwrite = true)
+            val file = File(dir, name)
+            try {
+                RandomAccessFile(file, "rw").use {
+                    it.setLength(0)
+                    write(it.fd)
+                }
+            } catch (e: Exception) {
+                file.delete()
+                throw e
+            }
         }
-        true
-    } catch (e: Exception) {
-        false
     }
 
     fun formatSize(bytes: Long): String = when {

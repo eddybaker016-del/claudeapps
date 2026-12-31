@@ -132,6 +132,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
+import kotlinx.coroutines.Job
+import kotlin.coroutines.cancellation.CancellationException
 import java.util.Locale
 
 @Composable
@@ -140,7 +142,7 @@ fun DashcamApp(clipsAsked: Int = 0) {
     var showUpdates by remember { mutableStateOf(false) }
     val rec by RecorderService.state.collectAsState()
     // The video being watched. It covers the whole app, edge to edge.
-    var watching by remember { mutableStateOf<Recording?>(null) }
+    var watching by remember { mutableStateOf<Drive?>(null) }
 
     // The widget's clips button opens the Videos tab.
     LaunchedEffect(clipsAsked) {
@@ -510,42 +512,27 @@ private fun camLabel(clip: Clip): String = when (clip.name.substringAfterLast('_
     else -> "Back"
 }
 
-/** One recording: a single video, or the back and front videos filmed together with Both. */
-private class Recording(val stamp: String, val clips: List<Clip>) {
-    val paths: Set<String> = clips.map { it.file.path }.toSet()
-    val key: String = clips.joinToString("|") { it.file.path }
-    val size: Long get() = clips.sumOf { it.size }
-    val anyLocked: Boolean get() = clips.any { it.locked }
-    val allLocked: Boolean get() = clips.all { it.locked }
-}
-
-/** Puts the back and front videos that started at the same moment together, back first. */
-private fun group(clips: List<Clip>): List<Recording> =
-    clips.groupBy { it.name.substringBeforeLast('_') }
-        .map { (stamp, list) -> Recording(stamp, list.sortedBy { camLabel(it) != "Back" }) }
-        .sortedByDescending { it.stamp }
-
-private fun title(rec: Recording): String {
+private fun title(rec: Drive): String {
     val date = runCatching { showFormat.format(nameFormat.parse(rec.stamp)!!) }.getOrDefault(rec.stamp)
     val cams = when {
-        rec.clips.size > 1 || camLabel(rec.clips.first()) == "Both" -> "Back + Front"
+        rec.pieces.first().clips.size > 1 || camLabel(rec.clips.first()) == "Both" -> "Back + Front"
         else -> "${camLabel(rec.clips.first())} camera"
     }
     return "$date · $cams"
 }
 
 @Composable
-private fun VideosScreen(rec: RecState, onPlay: (Recording) -> Unit) {
+private fun VideosScreen(rec: RecState, onPlay: (Drive) -> Unit) {
     val ctx = LocalContext.current
     var refresh by remember { mutableIntStateOf(0) }
     val clips by produceState(emptyList<Clip>(), rec.clipsVersion, refresh) {
         value = withContext(Dispatchers.IO) { Clips.list(ctx) }
     }
-    val recordings = remember(clips) { group(clips) }
     // While recording, the newest clip of each camera is still being written.
     val busy = if (rec.recording) {
         rec.recordingTags.mapNotNull { tag -> clips.filter { !it.locked && it.name.endsWith("_$tag.mp4") }.maxByOrNull { it.name }?.file?.path }.toSet()
     } else emptySet()
+    val recordings = remember(clips, busy) { Drives.group(clips, busy) }
     // Paths of the videos picked for deleting. Press and hold a recording to start picking.
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -585,7 +572,7 @@ private fun VideosScreen(rec: RecState, onPlay: (Recording) -> Unit) {
             item {
                 Text(
                     if (selecting) "Tap recordings to add or remove them."
-                    else "${clips.size} videos · ${Clips.formatSize(clips.sumOf { it.size })} · press and hold to select several",
+                    else "${recordings.size} videos · ${Clips.formatSize(clips.sumOf { it.size })} · press and hold to select several",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(16.dp),
                 )
@@ -614,14 +601,14 @@ private fun VideosScreen(rec: RecState, onPlay: (Recording) -> Unit) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         // The back and front videos of one recording sit side by side.
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            r.clips.forEach { clip ->
-                                Thumb(clip.file, clip.file.path in busy, if (r.clips.size > 1) camLabel(clip) else null)
+                            r.pieces.first().clips.forEach { clip ->
+                                Thumb(clip.file, clip.file.path in busy, if (r.pieces.first().clips.size > 1) camLabel(clip) else null)
                             }
                         }
                         Text(title(r), style = MaterialTheme.typography.bodyMedium)
                         Text(
                             if (inProgress) "Recording now"
-                            else Clips.formatSize(r.size) + durationText(r.clips.first().file),
+                            else Clips.formatSize(r.size) + if (r.pieces.size > 1) " · ${clock(r.lengthMs)}" else durationText(r.clips.first().file),
                             style = MaterialTheme.typography.bodySmall,
                             color = if (inProgress) Color(0xFFFF6B5E) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                         )
@@ -634,14 +621,15 @@ private fun VideosScreen(rec: RecState, onPlay: (Recording) -> Unit) {
 
     if (confirmDelete) {
         val picked = clips.filter { it.file.path in selected }
+        val pickedDrives = recordings.count { r -> r.paths.any { it in selected } }
         val lockedCount = picked.count { it.locked }
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text(if (picked.size == 1) "Delete this video?" else "Delete ${picked.size} videos?") },
+            title = { Text(if (pickedDrives == 1) "Delete this video?" else "Delete $pickedDrives videos?") },
             text = {
                 Text(
                     "They're deleted from the app for good (${Clips.formatSize(picked.sumOf { it.size })})." +
-                        if (lockedCount > 0) " $lockedCount of them ${if (lockedCount == 1) "is" else "are"} locked." else "",
+                        if (lockedCount > 0) " Some of it is locked." else "",
                 )
             },
             confirmButton = {
@@ -665,6 +653,20 @@ private fun VideosScreen(rec: RecState, onPlay: (Recording) -> Unit) {
 private object Thumbs {
     val cache = LruCache<String, Bitmap>(60)
     val durations = LruCache<String, Long>(500)
+
+    /** Exact length of a video, or null when it can't be read. */
+    fun duration(file: File): Long? {
+        durations.get(file.path)?.let { return it }
+        val r = MediaMetadataRetriever()
+        return try {
+            r.setDataSource(file.path)
+            r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.also { durations.put(file.path, it) }
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { r.release() }
+        }
+    }
 
     fun load(file: File): Bitmap? {
         val key = file.path + file.length()
@@ -690,8 +692,7 @@ private object Thumbs {
 
 private fun durationText(file: File): String {
     val ms = Thumbs.durations.get(file.path) ?: return ""
-    val s = ms / 1000
-    return String.format(Locale.US, " · %d:%02d", s / 60, s % 60)
+    return " · ${clock(ms)}"
 }
 
 @Composable
@@ -729,8 +730,8 @@ private fun VideoSurface(
     onTop: Boolean,
     align: Alignment,
     players: SnapshotStateList<MediaPlayer>,
-    resumeAt: () -> Int,
-    onStarted: () -> Unit,
+    startAt: () -> Int,
+    playing: () -> Boolean,
     onEnded: () -> Unit,
     onError: () -> Unit,
     modifier: Modifier,
@@ -746,14 +747,12 @@ private fun VideoSurface(
                     setOnPreparedListener { mp ->
                         if (mp.videoWidth > 0 && mp.videoHeight > 0) aspect = mp.videoWidth.toFloat() / mp.videoHeight
                         // Back from another app: Android made a new player, so forget the old one and carry on where it was.
-                        (tag as? MediaPlayer)?.let { old ->
-                            players.remove(old)
-                            mp.seekTo(resumeAt())
-                        }
+                        (tag as? MediaPlayer)?.let { old -> players.remove(old) }
+                        val at = startAt()
+                        if (at > 0) mp.seekTo(at)
                         tag = mp
                         players += mp
-                        mp.start()
-                        onStarted()
+                        if (playing()) mp.start()
                     }
                     setOnCompletionListener { onEnded() }
                     setOnErrorListener { _, _, _ ->
@@ -806,27 +805,45 @@ private fun SeekLine(position: Float, duration: Float, onScrub: (Float) -> Unit,
     }
 }
 
-private fun clock(ms: Int): String {
+private fun clock(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
+    if (s >= 3600) return String.format(Locale.US, "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60)
     return String.format(Locale.US, "%d:%02d", s / 60, s % 60)
 }
+
+/** What the player was asked to do with the video, while it asks "this part or all of it?". */
+private enum class Act(val label: String) { LOCK("Lock"), SHARE("Share"), SAVE("Save") }
 
 /**
  * Full-screen player, edge to edge over the whole app. The video shows whole at its true shape
  * (never stretched or cropped) and every button floats on top; tap the video to show or hide
  * them. A Both recording plays as one picture: the road big, your face small in the corner.
+ * A drive filmed in short pieces plays through as one video.
  */
 @Composable
-private fun PlayerScreen(rec: Recording, onClose: () -> Unit, onChanged: () -> Unit) {
+private fun PlayerScreen(rec: Drive, onClose: () -> Unit, onChanged: () -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var confirmDelete by remember { mutableStateOf(false) }
-    val dual = rec.clips.size > 1
+    val dual = rec.pieces.first().clips.size > 1
+    val several = rec.pieces.size > 1
+    // Which piece is on screen. position is the place inside it.
+    var index by remember { mutableIntStateOf(0) }
+    val piece = rec.pieces[index]
+    // How long each piece is: from the clock at first, then the exact lengths from the files.
+    val lengths by produceState(rec.pieces.map { (it.end - it.start).coerceAtLeast(1L) }) {
+        value = withContext(Dispatchers.IO) { rec.pieces.mapIndexed { i, p -> p.clips.mapNotNull { Thumbs.duration(it.file) }.maxOrNull()?.coerceAtLeast(1L) ?: value[i] } }
+    }
+    var asking by remember { mutableStateOf<Act?>(null) }
+    // 0..1 while a full video is being made, null otherwise.
+    var making by remember { mutableStateOf<Float?>(null) }
+    var job by remember { mutableStateOf<Job?>(null) }
     val players = remember { mutableStateListOf<MediaPlayer>() }
     var playing by remember { mutableStateOf(true) }
     var showControls by remember { mutableStateOf(true) }
     var position by remember { mutableIntStateOf(0) }
-    var duration by remember { mutableIntStateOf(0) }
+    val duration = lengths.sum()
+    val before = lengths.take(index).sum()
     var dragging by remember { mutableStateOf<Float?>(null) }
     var touched by remember { mutableIntStateOf(0) }
 
@@ -838,7 +855,6 @@ private fun PlayerScreen(rec: Recording, onClose: () -> Unit, onChanged: () -> U
             val p = players.firstOrNull()
             if (p != null) runCatching {
                 position = p.currentPosition
-                duration = players.maxOf { it.duration }
             }
             delay(250)
         }
@@ -853,16 +869,131 @@ private fun PlayerScreen(rec: Recording, onClose: () -> Unit, onChanged: () -> U
 
     fun playAll() = players.forEach { runCatching { it.start() } }.also { playing = true }
     fun pauseAll() = players.forEach { runCatching { it.pause() } }.also { playing = false }
-    fun seekAll(ms: Int) = players.forEach { runCatching { it.seekTo(ms) } }
 
-    fun save() {
-        scope.launch {
-            val ok = withContext(Dispatchers.IO) { rec.clips.all { Clips.exportToGallery(ctx, it) } }
-            Toast.makeText(ctx, if (ok) "Saved to Movies/Dashcam" else "Couldn't save the video", Toast.LENGTH_SHORT).show()
+    /** Shows piece [i] from [ms]. The players of another piece are replaced by the new one's. */
+    fun goTo(i: Int, ms: Int) {
+        position = ms
+        if (i == index) {
+            players.forEach { runCatching { it.seekTo(ms) } }
+        } else {
+            players.clear()
+            index = i
         }
     }
+
+    /** Jumps to a place in the whole drive. */
+    fun seekTo(ms: Long) {
+        var left = ms
+        lengths.forEachIndexed { i, len ->
+            if (left < len || i == lengths.lastIndex) return goTo(i, left.coerceIn(0L, (len - 1).coerceAtLeast(0L)).toInt())
+            left -= len
+        }
+    }
+
+    fun toast(text: String) = Toast.makeText(ctx, text, Toast.LENGTH_SHORT).show()
+
+    /** Runs [work] once per camera on the joined clips, with a progress box that can be cancelled. */
+    fun make(failed: String, work: (List<File>, (Long) -> Unit, () -> Boolean) -> Unit, done: () -> Unit) {
+        making = 0f
+        job = scope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val me = coroutineContext[Job]!!
+                    var before2 = 0L
+                    // Back and front saved as separate videos stay separate.
+                    rec.clips.groupBy { camLabel(it) }.values.forEach { cam ->
+                        val files = cam.map { it.file }
+                        var shown = 0
+                        work(files, { bytes ->
+                            val pct = ((before2 + bytes) * 100 / rec.size.coerceAtLeast(1L)).toInt()
+                            if (pct > shown) {
+                                shown = pct
+                                making = pct / 100f
+                            }
+                        }, { !me.isActive })
+                        before2 += files.sumOf { it.length() }
+                    }
+                }
+                done()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(ctx, failed, Toast.LENGTH_LONG).show()
+            } finally {
+                making = null
+            }
+        }
+    }
+
+    fun save(whole: Boolean) {
+        if (!whole) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) { piece.clips.all { Clips.exportToGallery(ctx, it) } }
+                toast(if (ok) "Saved to Movies/Dashcam" else "Couldn't save the video")
+            }
+            return
+        }
+        if (!FullVideo.hasRoom(ctx, rec.clips.map { it.file })) return toast("Not enough free space for the full video")
+        var saved = 0
+        make("Couldn't save the full video", { files, onBytes, cancelled -> saved += Clips.exportJoined(ctx, files, onBytes, cancelled) }) {
+            toast(
+                when (saved) {
+                    0 -> "Couldn't save the full video"
+                    1 -> "Full video saved to Movies/Dashcam"
+                    else -> "Saved to Movies/Dashcam as $saved videos"
+                },
+            )
+        }
+    }
+
+    fun send(files: List<File>) {
+        val uris = ArrayList(files.map { FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", it) })
+        val send = (
+            if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.first())
+            else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            ).setType("video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        ctx.startActivity(Intent.createChooser(send, "Share video"))
+    }
+
+    fun share(whole: Boolean) {
+        if (!whole) return send(piece.clips.map { it.file })
+        if (!FullVideo.hasRoom(ctx, rec.clips.map { it.file })) return toast("Not enough free space for the full video")
+        val made = mutableListOf<File>()
+        FullVideo.clearShared(ctx)
+        make("Couldn't make the full video", { files, onBytes, cancelled -> made += FullVideo.forSharing(ctx, files, onBytes, cancelled) }) {
+            if (made.isEmpty()) toast("Couldn't make the full video") else send(made)
+        }
+    }
+
+    fun lock(whole: Boolean) {
+        val clips = if (whole) rec.clips else piece.clips
+        val lock = !clips.all { it.locked }
+        if (clips.filter { it.locked != lock }.all { Clips.setLocked(ctx, it, lock) }) {
+            toast(if (lock) "Locked: loop recording won't replace it" else "Unlocked: loop recording may replace it")
+        }
+        onChanged()
+    }
+
+    var saveWhole by remember { mutableStateOf(false) }
     val storagePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) save() else Toast.makeText(ctx, "Storage access is needed to save to the phone", Toast.LENGTH_SHORT).show()
+        if (ok) save(saveWhole) else toast("Storage access is needed to save to the phone")
+    }
+
+    fun run(act: Act, whole: Boolean) = when (act) {
+        Act.LOCK -> lock(whole)
+        Act.SHARE -> share(whole)
+        Act.SAVE -> if (Build.VERSION.SDK_INT < 29 && !granted(ctx, Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
+            saveWhole = whole
+            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        } else {
+            save(whole)
+        }
+    }
+
+    /** A drive in several pieces: ask whether it's about this part or all of it. */
+    fun ask(act: Act) {
+        touched++
+        if (several) asking = act else run(act, false)
     }
     val shade = Color.Black.copy(alpha = 0.55f)
 
@@ -878,31 +1009,41 @@ private fun PlayerScreen(rec: Recording, onClose: () -> Unit, onChanged: () -> U
         ) {
             val boxW = maxWidth
             val boxH = maxHeight
-            rec.clips.forEach { clip ->
-                val small = dual && camLabel(clip) == "Front"
-                VideoSurface(
-                    clip.file,
-                    onTop = small,
-                    align = if (small) Alignment.BottomEnd else Alignment.Center,
-                    players = players,
-                    resumeAt = { if (position < duration - 500) position else 0 },
-                    onStarted = { playing = true },
-                    onEnded = {
-                        playing = false
-                        showControls = true
-                    },
-                    onError = {
-                        Toast.makeText(ctx, "This phone couldn't play the ${camLabel(clip).lowercase()} video", Toast.LENGTH_LONG).show()
-                    },
-                    modifier = if (small) {
-                        // Your face, small in the bottom corner, above the buttons.
-                        Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
-                            .padding(end = 12.dp, bottom = 150.dp)
-                            .width(boxW * 0.32f).height(boxH * 0.28f)
-                    } else {
-                        Modifier.fillMaxSize()
-                    },
-                )
+            // A fresh player for each piece.
+            key(index) {
+                val shown = index
+                piece.clips.forEach { clip ->
+                    val small = dual && camLabel(clip) == "Front"
+                    VideoSurface(
+                        clip.file,
+                        onTop = small,
+                        align = if (small) Alignment.BottomEnd else Alignment.Center,
+                        players = players,
+                        startAt = { position },
+                        playing = { playing },
+                        onEnded = {
+                            when {
+                                shown != index -> {} // the other camera's video already moved on
+                                index < rec.pieces.lastIndex -> goTo(index + 1, 0)
+                                else -> {
+                                    playing = false
+                                    showControls = true
+                                }
+                            }
+                        },
+                        onError = {
+                            Toast.makeText(ctx, "This phone couldn't play the ${camLabel(clip).lowercase()} video", Toast.LENGTH_LONG).show()
+                        },
+                        modifier = if (small) {
+                            // Your face, small in the bottom corner, above the buttons.
+                            Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
+                                .padding(end = 12.dp, bottom = 150.dp)
+                                .width(boxW * 0.32f).height(boxH * 0.28f)
+                        } else {
+                            Modifier.fillMaxSize()
+                        },
+                    )
+                }
             }
         }
 
@@ -912,34 +1053,11 @@ private fun PlayerScreen(rec: Recording, onClose: () -> Unit, onChanged: () -> U
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClose) { Icon(Icons.Outlined.Close, "Close", tint = Color.White) }
                     Spacer(Modifier.weight(1f))
-                    IconButton({
-                        val lock = !rec.allLocked
-                        if (rec.clips.filter { it.locked != lock }.all { Clips.setLocked(ctx, it, lock) }) {
-                            Toast.makeText(
-                                ctx,
-                                if (lock) "Locked: loop recording won't replace it" else "Unlocked: loop recording may replace it",
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                        onChanged()
-                    }) {
+                    IconButton({ ask(Act.LOCK) }) {
                         Icon(if (rec.allLocked) Icons.Outlined.LockOpen else Icons.Outlined.Lock, if (rec.allLocked) "Unlock" else "Lock", tint = Color.White)
                     }
-                    IconButton({
-                        val uris = ArrayList(rec.clips.map { FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", it.file) })
-                        val send = (
-                            if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris.first())
-                            else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                            ).setType("video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        ctx.startActivity(Intent.createChooser(send, "Share video"))
-                    }) { Icon(Icons.Outlined.Share, "Share", tint = Color.White) }
-                    IconButton({
-                        if (Build.VERSION.SDK_INT < 29 && !granted(ctx, Manifest.permission.WRITE_EXTERNAL_STORAGE)) {
-                            storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                        } else {
-                            save()
-                        }
-                    }) { Icon(Icons.Outlined.Download, "Save to phone gallery", tint = Color.White) }
+                    IconButton({ ask(Act.SHARE) }) { Icon(Icons.Outlined.Share, "Share", tint = Color.White) }
+                    IconButton({ ask(Act.SAVE) }) { Icon(Icons.Outlined.Download, "Save to phone gallery", tint = Color.White) }
                     IconButton({ confirmDelete = true }) { Icon(Icons.Outlined.Delete, "Delete", tint = Color.White) }
                 }
                 Text(
@@ -951,14 +1069,14 @@ private fun PlayerScreen(rec: Recording, onClose: () -> Unit, onChanged: () -> U
             }
 
             // YouTube-style: one big play/pause in the middle...
-            val ended = !playing && duration > 0 && position >= duration - 400
+            val ended = !playing && duration > 0 && index == rec.pieces.lastIndex && before + position >= duration - 400
             Box(
                 Modifier.align(Alignment.Center).size(72.dp).clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.45f))
                     .clickable {
                         when {
                             ended -> {
-                                seekAll(0)
+                                goTo(0, 0)
                                 playAll()
                             }
                             playing -> pauseAll()
@@ -992,19 +1110,19 @@ private fun PlayerScreen(rec: Recording, onClose: () -> Unit, onChanged: () -> U
                     .padding(start = 14.dp, end = 14.dp, top = 24.dp, bottom = 6.dp),
             ) {
                 Text(
-                    "${clock(dragging?.toInt() ?: position)} / ${clock(duration)}",
+                    "${clock(dragging?.toLong() ?: (before + position))} / ${clock(duration)}",
                     color = Color.White,
                     style = MaterialTheme.typography.labelMedium,
                 )
                 SeekLine(
-                    position = dragging ?: position.toFloat(),
+                    position = dragging ?: (before + position).toFloat(),
                     duration = duration.toFloat(),
                     onScrub = {
                         dragging = it
                         touched++
                     },
                     onDone = {
-                        dragging?.let { seekAll(it.toInt()) }
+                        dragging?.let { seekTo(it.toLong()) }
                         dragging = null
                     },
                 )
@@ -1012,11 +1130,48 @@ private fun PlayerScreen(rec: Recording, onClose: () -> Unit, onChanged: () -> U
         }
     }
 
+    asking?.let { act ->
+        AlertDialog(
+            onDismissRequest = { asking = null },
+            title = { Text("${act.label} which one?") },
+            text = {
+                Column {
+                    listOf(
+                        true to "Full video, ${clock(duration)}, ${Clips.formatSize(rec.size)}" + if (rec.allLocked && act == Act.LOCK) " (locked)" else "",
+                        false to "Only this part, ${clock(lengths[index])}" + if (piece.clips.all { it.locked } && act == Act.LOCK) " (locked)" else "",
+                    ).forEach { (whole, label) ->
+                        TextButton({
+                            asking = null
+                            run(act, whole)
+                        }, Modifier.fillMaxWidth()) { Text(label, Modifier.fillMaxWidth()) }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton({ asking = null }) { Text("Cancel") } },
+        )
+    }
+
+    making?.let { done ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Making one full video") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("${(done * 100).toInt()}%. Keep the app open.")
+                    LinearProgressIndicator(progress = { done }, modifier = Modifier.fillMaxWidth())
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton({ job?.cancel() }) { Text("Cancel") } },
+        )
+    }
+
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text(if (dual) "Delete both videos?" else "Delete this video?") },
-            text = { Text(if (dual) "The back and front videos are deleted from the app for good." else "It's deleted from the app for good.") },
+            text = { Text(if (dual) "The back and front videos are deleted from the app for good." else if (several) "The full video, ${clock(duration)}, is deleted from the app for good." else "It's deleted from the app for good.") },
             confirmButton = {
                 TextButton({
                     rec.clips.forEach { it.file.delete() }
