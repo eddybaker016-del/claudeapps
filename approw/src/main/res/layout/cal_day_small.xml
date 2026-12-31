@@ -11,6 +11,7 @@
         android:id="@+id/cal_cell"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:gravity="center_vertical"
         android:orientation="vertical">
 
         <TextView
@@ -20,7 +21,7 @@
             android:gravity="center"
             android:includeFontPadding="false"
             android:textColor="@color/cal_text"
-            android:textSize="11dp"
+            android:textSize="12dp"
             android:textStyle="bold" />
 
         <TextView
