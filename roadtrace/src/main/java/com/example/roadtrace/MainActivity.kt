@@ -47,7 +47,10 @@ import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.GpsFixed
 import androidx.compose.material.icons.outlined.MyLocation
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Route
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
@@ -61,6 +64,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -140,6 +144,7 @@ class MainActivity : ComponentActivity() {
         if (hasLocation(this)) holder.startLocation()
         Recorder.resumeIfDue(this)
         Recorder.warnIfBlind(this, appOpen = true)
+        Watchdog.schedule(this)
         Recorder.start(this) // always on: (re)start it whenever the app is opened
         setupTick.value++
     }
@@ -344,29 +349,35 @@ private fun Screen(holder: MapHolder) {
             Spacer(Modifier.weight(1f))
             Box {
                 RoundButton(Icons.Outlined.MoreVert, "Menu") { menu = true }
-                DropdownMenu(menu, { menu = false }) {
-                    DropdownMenuItem({ Text("Search cities") }, { menu = false; showSearch = true },
-                        leadingIcon = { Icon(Icons.Outlined.Search, null) })
-                    DropdownMenuItem({ Text("Drives") }, { menu = false; showDrives = true },
-                        leadingIcon = { Icon(Icons.AutoMirrored.Outlined.List, null) })
-                    DropdownMenuItem({ Text("Places and photos") }, { menu = false; showPlaces = true },
-                        leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, null) })
-                    DropdownMenuItem({ Text("Add pins from photos") }, {
-                        menu = false
-                        pickPhotoPins.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }, leadingIcon = { Icon(Icons.Outlined.AddPhotoAlternate, null) })
-                    DropdownMenuItem({ Text(if (enabled) "Pause or turn off…" else "Turn recording on") }, {
+                DropdownMenu(
+                    menu, { menu = false },
+                    shape = RoundedCornerShape(16.dp), containerColor = Color(0xFF1E2226),
+                ) {
+                    MenuItem(
+                        if (enabled) "Pause recording" else "Resume recording",
+                        if (enabled) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        note = if (enabled) "Always on" else pausedText(ctx, resumeAt),
+                        tint = Color(0xFFFF5252),
+                    ) {
                         menu = false
                         if (enabled) showPause = true else Recorder.setEnabled(ctx, true)
                         setupTick.value++
-                    })
-                    DropdownMenuItem({ Text("Sync") }, { menu = false; showSync = true },
-                        leadingIcon = { Icon(Icons.Outlined.CloudSync, null) })
-                    DropdownMenuItem({ Text("Always-on setup") }, { menu = false; showSetup = true })
-                    DropdownMenuItem({ Text("Settings") }, { menu = false; showSettings = true },
-                        leadingIcon = { Icon(Icons.Outlined.Settings, null) })
-                    DropdownMenuItem({ Text("Check for updates") }, { menu = false; showUpdates = true },
-                        leadingIcon = { Icon(Icons.Outlined.SystemUpdate, null) })
+                    }
+                    MenuItem("Always-on setup", Icons.Outlined.GpsFixed, note = if (needsSetup) "Something is missing" else null) {
+                        menu = false; showSetup = true
+                    }
+                    MenuLine()
+                    MenuItem("Search cities", Icons.Outlined.Search) { menu = false; showSearch = true }
+                    MenuItem("Drives", Icons.AutoMirrored.Outlined.List) { menu = false; showDrives = true }
+                    MenuItem("Places and photos", Icons.Outlined.PhotoLibrary) { menu = false; showPlaces = true }
+                    MenuItem("Add pins from photos", Icons.Outlined.AddPhotoAlternate) {
+                        menu = false
+                        pickPhotoPins.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }
+                    MenuLine()
+                    MenuItem("Sync", Icons.Outlined.CloudSync) { menu = false; showSync = true }
+                    MenuItem("Settings", Icons.Outlined.Settings) { menu = false; showSettings = true }
+                    MenuItem("Check for updates", Icons.Outlined.SystemUpdate) { menu = false; showUpdates = true }
                 }
             }
         }
@@ -467,7 +478,7 @@ private fun Screen(holder: MapHolder) {
     if (showPause) {
         AlertDialog(
             onDismissRequest = { showPause = false },
-            title = { Text("Pause or turn off") },
+            title = { Text("Pause recording") },
             text = {
                 Column {
                     Text("It starts again by itself after:", style = MaterialTheme.typography.bodyMedium)
@@ -502,6 +513,33 @@ private fun Screen(holder: MapHolder) {
 }
 
 private val Glass = Color(0xCC1E2226)
+
+/** One line of the ⋮ menu: an icon, the name and, when there's something to say, a small note under it. */
+@Composable
+private fun MenuItem(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    note: String? = null,
+    tint: Color = Color(0xFFCFD8DC),
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = {
+            Column {
+                Text(label, color = Color.White)
+                note?.let { Text(it, color = Color(0xFFB0BEC5), style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        onClick = onClick,
+        leadingIcon = { Icon(icon, null, tint = tint) },
+    )
+}
+
+@Composable
+private fun MenuLine() = HorizontalDivider(Modifier.padding(vertical = 4.dp), color = Color(0x33FFFFFF))
+
+private fun pausedText(ctx: Context, resumeAt: Long) =
+    if (resumeAt > 0) "Paused until ${DateFormat.getTimeFormat(ctx).format(Date(resumeAt))}" else "Paused until you turn it on"
 
 /** What the panel at the bottom shows after a tap on a city's name. */
 private class CityCard(val name: String, val city: City?, val note: String? = null, val searched: Boolean = false)
