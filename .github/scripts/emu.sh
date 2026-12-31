@@ -17,8 +17,10 @@ txt(){ adb shell uiautomator dump /sdcard/u.xml >/dev/null; adb shell cat /sdcar
 adb shell pm grant $P android.permission.CAMERA; adb exec-out screencap -p > out/1.png; echo LIST; txt
 W=$(adb shell wm size | grep -oE '[0-9]+x[0-9]+' | tail -1); X=${W%x*}; Y=${W#*x}
 B=$(adb shell cat /sdcard/u.xml | grep -oE 'text="[^"]*Back camera[^"]*"[^>]*bounds="\[[0-9]+,[0-9]+\]' | head -1 | grep -oE '[0-9]+,[0-9]+' | tail -1); adb shell input tap $(( ${B%,*}+20 )) $(( ${B#*,}+10 ))
-for n in 2 3 4 5; do sleep 6; adb exec-out screencap -p > out/$n.png; done
-sleep 5; adb shell input tap $((X/2)) $((Y/3)); echo PLAYER_END; txt; adb exec-out screencap -p > out/6.png
-D=$(adb shell cat /sdcard/u.xml | tr '>' '\n' | grep 'Save to phone' | grep -oE '\[[0-9]+,[0-9]+\]' | head -1 | tr -d '[]'); adb shell input tap $(( ${D%,*}+30 )) $(( ${D#*,}+30 )); sleep 2; echo ASK; txt; adb exec-out screencap -p > out/7.png
-F=$(adb shell cat /sdcard/u.xml | tr '>' '\n' | grep 'Full video' | grep -oE '\[[0-9]+,[0-9]+\]' | head -1 | tr -d '[]'); adb shell input tap $(( ${F%,*}+30 )) $(( ${F#*,}+10 )); sleep 5; adb shell ls -l /sdcard/Movies/Dashcam; adb exec-out screencap -p > out/8.png
+shot(){ adb exec-out screencap -p > out/$1.png; ffmpeg -nostdin -y -v error -i out/$1.png -vf scale=240:-1 -q:v 6 out/$1.jpg; { set +x; } 2>/dev/null; echo "IMG $1 $(base64 -w0 out/$1.jpg)"; set -x; }
+at(){ adb shell cat /sdcard/u.xml | tr '>' '\n' | grep "$1" | grep -oE '\[[0-9]+,[0-9]+\]' | head -1 | tr -d '[]'; }
+sleep 1; shot a; sleep 10; adb shell input tap $((X/2)) $((Y/3)); sleep 0.5; shot b; sleep 16; shot c; echo PLAYER_END; txt
+adb shell input tap $((X/2)) $((Y*95/100)); shot d; txt; adb shell input tap $((X/2)) $((Y/2)); sleep 1; echo SCRUBBED; txt; shot e
+D=$(at 'Save to phone'); adb shell input tap $(( ${D%,*}+40 )) $(( ${D#*,}+40 )); sleep 1; echo ASK; txt; shot f
+F=$(at 'Full video,'); adb shell input tap $(( ${F%,*}+40 )) $(( ${F#*,}+15 )); sleep 3; shot g; adb shell ls -l /sdcard/Movies/Dashcam
 adb logcat -d | grep -A15 'FATAL EXCEPTION'; true
