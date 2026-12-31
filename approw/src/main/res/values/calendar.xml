@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="cal_month_description">A full month with your events. Tell Claude what to add.</string>
+    <string name="cal_agenda_description">Every event you told Claude, in one list.</string>
+    <color name="cal_text">#FFFFFF</color>
+    <color name="cal_dim">#C4C4C4</color>
+    <color name="cal_faint">#6B6B6B</color>
+    <color name="cal_day">#1E1E1E</color>
+    <color name="cal_weekend">#4B1919</color>
+    <color name="cal_today">#005019</color>
+    <color name="cal_on_color">#14161F</color>
+</resources>

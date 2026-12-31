@@ -20,4 +20,13 @@ An **All apps** button for the home screen, the size of an app icon, opens a scr
 
 Add it: open App Row and tap **Add a widget to the home screen**, or long-press the home screen, Widgets, App Row.
 
+## Calendar and agenda
+
+Code: [`calendar`](src/main/java/com/example/approw/calendar), separate from the other widgets.
+
+- **Calendar**: a full month with the events written in their days. The arrows change the month; tapping the title goes back to this month and looks for new events. When more events fall on a day than fit, the day number says how many more (`5 +2`).
+- **Agenda**: every event from today on, in a list that scrolls. Repeating events show their next times only.
+- **Nothing to type or set**: Eddy tells Claude, and Claude writes the event in the private repo. The widgets look for changes about every 15 minutes and keep the last copy when offline.
+- **RoadTrace is needed**: it already has the key to the private repo, so it fetches the events and hands them to App Row (`CalendarProvider.kt`). It refuses apps not signed with the same key.
+
 Download `AppRow.apk` from the newest release. It updates itself (from `approw-version.json`).

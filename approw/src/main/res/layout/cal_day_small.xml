@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A day when the widget is a third of the screen: a number and a line for an event. The gap between days is this padding. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="0dp"
+    android:layout_height="match_parent"
+    android:layout_weight="1"
+    android:paddingEnd="1dp"
+    android:paddingBottom="1dp">
+
+    <LinearLayout
+        android:id="@+id/cal_cell"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/cal_number"
+            android:layout_width="match_parent"
+            android:layout_height="13dp"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:textColor="@color/cal_text"
+            android:textSize="11dp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/cal_e0"
+            android:layout_width="match_parent"
+            android:layout_height="11dp"
+            android:layout_marginTop="1dp"
+            android:ellipsize="none"
+            android:gravity="center_vertical"
+            android:includeFontPadding="false"
+            android:paddingStart="2dp"
+            android:singleLine="true"
+            android:textColor="@color/cal_on_color"
+            android:textSize="9.5dp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/cal_e1"
+            android:layout_width="match_parent"
+            android:layout_height="11dp"
+            android:layout_marginTop="1dp"
+            android:ellipsize="none"
+            android:gravity="center_vertical"
+            android:includeFontPadding="false"
+            android:paddingStart="2dp"
+            android:singleLine="true"
+            android:textColor="@color/cal_on_color"
+            android:textSize="9.5dp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/cal_e2"
+            android:layout_width="match_parent"
+            android:layout_height="11dp"
+            android:layout_marginTop="1dp"
+            android:ellipsize="none"
+            android:gravity="center_vertical"
+            android:includeFontPadding="false"
+            android:paddingStart="2dp"
+            android:singleLine="true"
+            android:textColor="@color/cal_on_color"
+            android:textSize="9.5dp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/cal_e3"
+            android:layout_width="match_parent"
+            android:layout_height="11dp"
+            android:layout_marginTop="1dp"
+            android:ellipsize="none"
+            android:gravity="center_vertical"
+            android:includeFontPadding="false"
+            android:paddingStart="2dp"
+            android:singleLine="true"
+            android:textColor="@color/cal_on_color"
+            android:textSize="9.5dp"
+            android:visibility="gone" />
+    </LinearLayout>
+</LinearLayout>

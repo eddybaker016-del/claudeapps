@@ -7,10 +7,13 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- RoadTrace hands over the calendar events. -->
+        <package android:name="com.example.roadtrace" />
     </queries>
 
     <!-- The ONLY use of the internet: checking for and downloading app updates. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
@@ -82,6 +85,42 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/all_apps_widget" />
         </receiver>
+
+        <!-- Calendar and agenda: they only show the events Eddy tells Claude. -->
+        <receiver
+            android:name=".calendar.MonthWidget"
+            android:exported="false"
+            android:label="Calendar">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/cal_month_widget" />
+        </receiver>
+
+        <receiver
+            android:name=".calendar.AgendaWidget"
+            android:exported="false"
+            android:label="Agenda">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/cal_agenda_widget" />
+        </receiver>
+
+        <service
+            android:name=".calendar.AgendaService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <!-- Asks RoadTrace for the newest events. -->
+        <service
+            android:name=".calendar.CalendarJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <!-- Redraws the widgets after App Row itself is updated. -->
         <receiver
