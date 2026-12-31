@@ -2,4 +2,5 @@
 <resources>
     <string name="widget_description">Rows of up to 6 apps. Fewer apps can have bigger icons.</string>
     <string name="all_apps_widget_description">Opens all your apps under your own categories.</string>
+    <string name="pills_widget_description">Your pills in one row: tap one when you take it.</string>
 </resources>

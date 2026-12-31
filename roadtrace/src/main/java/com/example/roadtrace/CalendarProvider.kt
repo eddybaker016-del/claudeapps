@@ -10,8 +10,8 @@ import android.os.Bundle
 import android.os.Process
 
 /**
- * Gives App Row's calendar widgets the events Claude wrote in the private repo, so the GitHub token
- * stays in RoadTrace and Eddy doesn't have to enter it again. It can only read that one file.
+ * Gives App Row the calendar events and the medication list Claude wrote in the private repo, so the
+ * GitHub token stays in RoadTrace and Eddy doesn't have to enter it again. It can only read those two files.
  */
 class CalendarProvider : ContentProvider() {
 
@@ -21,20 +21,24 @@ class CalendarProvider : ContentProvider() {
             throw SecurityException("Only for apps signed with the same key")
         }
         val out = Bundle()
-        if (method != "events") return out
+        val file = FILES[method] ?: return out
         val token = Settings.token(ctx)
         if (token.isBlank()) {
             out.putString("error", "Add your GitHub token in RoadTrace settings")
             return out
         }
         try {
-            out.putString("events", String(GitHub(token, Settings.repo(ctx)).read("calendar/events.json")))
+            out.putString(method, String(GitHub(token, Settings.repo(ctx)).read(file)))
         } catch (e: SyncError) {
-            out.putString("error", "RoadTrace couldn't read your events from GitHub")
+            out.putString("error", "RoadTrace couldn't read your $method from GitHub")
         } catch (e: Exception) {
             out.putString("error", "No internet yet")
         }
         return out
+    }
+
+    private companion object {
+        val FILES = mapOf("events" to "calendar/events.json", "pills" to "pills/pills.json")
     }
 
     override fun onCreate() = true

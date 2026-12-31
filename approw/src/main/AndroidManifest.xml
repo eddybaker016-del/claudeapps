@@ -7,7 +7,7 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
-        <!-- RoadTrace hands over the calendar events. -->
+        <!-- RoadTrace hands over the calendar events and the list of pills. -->
         <package android:name="com.example.roadtrace" />
     </queries>
 
@@ -16,11 +16,21 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- Pill reminders: ring at the exact minute, also while the phone sleeps and after a restart. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
-        android:label="App Row"
+        android:label="Widget"
         android:theme="@style/Theme.AppRow">
 
         <activity
@@ -119,6 +129,56 @@
         <!-- Asks RoadTrace for the newest events. -->
         <service
             android:name=".calendar.CalendarJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Pills: how many are left, the one-row widget and the reminders. Has its own icon. -->
+        <activity
+            android:name=".pills.PillsActivity"
+            android:exported="true"
+            android:icon="@mipmap/ic_pills"
+            android:label="Pills"
+            android:launchMode="singleTask"
+            android:roundIcon="@mipmap/ic_pills"
+            android:taskAffinity="com.example.approw.pills">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".pills.PillsWidget"
+            android:exported="false"
+            android:label="Pills">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/pills_widget" />
+        </receiver>
+
+        <!-- The alarm, and the Taken and Snooze buttons on the notification and the widget. -->
+        <receiver
+            android:name=".pills.PillReceiver"
+            android:exported="false" />
+
+        <!-- Sets the alarm again when Android has dropped it or the clock changed. -->
+        <receiver
+            android:name=".pills.RestartReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Asks RoadTrace for the newest list of pills. -->
+        <service
+            android:name=".pills.FetchJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
