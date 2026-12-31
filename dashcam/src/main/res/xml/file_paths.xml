@@ -3,4 +3,6 @@
     <cache-path name="updates" path="updates/" />
     <!-- Clips are shared with other apps only when you tap Share. -->
     <files-path name="clips" path="clips/" />
+    <!-- Full videos joined for sharing; deleted again later. -->
+    <cache-path name="shared" path="shared/" />
 </paths>

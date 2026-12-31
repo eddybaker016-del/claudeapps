@@ -10,6 +10,7 @@ A dashcam and bodycam app for Android. It installs as its own app, next to the o
   - High: 1080p, 30 fps, high bitrate, about 90 MB per minute.
   (Phones without an H.265 encoder use H.264, which takes a bit more space.)
 - **Loop recording**: films in clips of 1, 3, 5 or 10 minutes and deletes the oldest clips once the videos reach the space you picked (2 to 32 GB). Lock a clip in the viewer to keep it forever. With loop off, recording stops when the phone is nearly full.
+- **Full videos**: the short clips of one drive show and play as one full video on the Videos tab, by themselves. Loop recording trims it from the start when space runs out. Save and Share can join it into one MP4 (the picture is copied as is, no quality loss), or take only the part on screen.
 - **Private storage**: videos are saved inside the app's private storage, not in the phone gallery. Watch, lock, share, save to the gallery (Movies/Dashcam) or delete them on the Videos tab. Uninstalling the app deletes them.
 
 **Home screen widget** (one row, 4x1): long-press the home screen, Widgets, Dashcam. The arrows switch between Road and Face, and the round red button films in the background without opening the app, with a running timer. Tap it again to stop. The left button opens your clips.
