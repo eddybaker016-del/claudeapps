@@ -213,7 +213,7 @@ private fun Context.view(path: String) {
 @Composable fun CleanerApp(m: CleanerModel) {
     val snack = remember { SnackbarHostState() }
     var confirmEmpty by rememberSaveable { mutableStateOf(false) }
-    BackHandler(m.page != Page.Home) { m.page = Page.Home }
+    BackHandler(m.page != Page.Home) { m.open(Page.Home) }
     LaunchedEffect(m.message) {
         val msg = m.message ?: return@LaunchedEffect
         val r = snack.showSnackbar(msg.text, if (msg.undo.isNotEmpty()) "Undo" else null, duration = SnackbarDuration.Long)
@@ -251,7 +251,7 @@ private fun Context.view(path: String) {
 @Composable private fun TopLine(m: CleanerModel) = Row(
     Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 20.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
-    IconButton({ m.page = Page.Home }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+    IconButton({ m.open(Page.Home) }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
     Text(m.page.title, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
 }
 
@@ -365,7 +365,7 @@ private fun LazyListScope.home(m: CleanerModel) {
 
 /** [value] null: still looking. */
 @Composable private fun Line(m: CleanerModel, p: Page, icon: ImageVector, sub: String, value: String?) = Column {
-    Row(Modifier.fillMaxWidth().clickable { m.page = p }.padding(20.dp, 13.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clickable { m.open(p) }.padding(20.dp, 13.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
         Tile { Icon(icon, null) }
         Words(p.title, sub)
         if (value == null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(value, fontWeight = FontWeight.Bold)

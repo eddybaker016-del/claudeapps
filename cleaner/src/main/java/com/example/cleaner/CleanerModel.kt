@@ -33,7 +33,11 @@ class CleanerModel(app: Application) : AndroidViewModel(app) {
     val phone = Phone(app)
     private val trash = Trash(phone.root)
 
-    var page by mutableStateOf(Page.Home)
+    var page by mutableStateOf(Page.Home); private set
+
+    /** A message from the page before would cover the bottom of the new one. */
+    fun open(p: Page) { page = p; message = null }
+
     var files by mutableStateOf(phone.canSeeFiles()); private set
     var usage by mutableStateOf(phone.canSeeUsage()); private set
     var scanning by mutableStateOf(false); private set
