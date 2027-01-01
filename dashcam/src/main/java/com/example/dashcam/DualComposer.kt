@@ -192,6 +192,7 @@ class DualComposer(
             recorder = r
             recorderStarted = true
             currentFile = file
+            RecorderService.clipsChanged()
         } catch (e: Exception) {
             destroyEncoderSurface()
             runCatching { r.release() }
