@@ -84,6 +84,7 @@ class CleanerModel(app: Application) : AndroidViewModel(app) {
         scanJob?.cancel()
         scanned = true; scanning = true; blurStep = null
         scanJob = viewModelScope.launch {
+            val me = coroutineContext[Job]
             try {
                 val (all, found) = withContext(Dispatchers.IO) {
                     trash.purge(System.currentTimeMillis())
@@ -101,7 +102,8 @@ class CleanerModel(app: Application) : AndroidViewModel(app) {
                 scanning = false
                 checkBlur(all, found)
             } finally {
-                scanning = false; blurStep = null
+                // A scan that was replaced ends after the new one began, and must not mark that one as finished.
+                if (scanJob === me) { scanning = false; blurStep = null }
             }
         }
     }
@@ -152,7 +154,7 @@ class CleanerModel(app: Application) : AndroidViewModel(app) {
 
     private fun adjust(list: List<Item>, sign: Int) {
         var media = 0L; var other = 0L
-        list.forEach { if (it.group in Page.Photos.groups) media += it.size else other += it.size }
+        list.forEach { if (Rules.isMedia(Entry(it.path, it.size, it.modified))) media += it.size else other += it.size }
         used = used?.let { it.copy(photos = it.photos + sign * media, files = it.files + sign * other) }
     }
 
