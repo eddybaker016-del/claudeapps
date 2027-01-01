@@ -10,7 +10,10 @@ data class Entry(val path: String, val size: Long, val modified: Long) {
     val ext get() = name.substringAfterLast('.', "").lowercase()
 }
 
-enum class Group { Duplicates, Blurry, Screenshots, Videos, Leftovers, Installers, Downloads, Largest }
+enum class Group { Duplicates, Similar, Blurry, Screenshots, Videos, ChatPhotos, ChatVideos, ChatOther, Junk, Empty, Leftovers, Installers, Downloads, Largest }
+
+/** Groups that hold nothing of yours. These are deleted for good, not moved to the trash. */
+val THROWAWAY = setOf(Group.Junk, Group.Empty)
 
 /** Something you could clean. [size], [modified] and [count] let the trash check that nothing changed since the scan. */
 data class Item(
@@ -21,7 +24,7 @@ data class Item(
     val note: String = "",
     /** Ticked as soon as it is found. Only for things that are surely safe. */
     val suggested: Boolean = false,
-    /** For a duplicate: the identical file that stays. */
+    /** For a copy or a look-alike: the photo that stays. */
     val keeper: String? = null,
     /** For a folder: what is in it. */
     val inside: Inside? = null,
@@ -130,7 +133,7 @@ object Rules {
             .filter { it.isDirectory && !Files.isSymbolicLink(it.toPath()) && !belongs(it.name, apps) }
             .mapNotNull { d ->
                 val inside = look(root, d)
-                if (!inside.readable) return@mapNotNull null
+                if (!inside.readable || inside.count == 0) return@mapNotNull null // an empty one is offered as empty
                 val from = removed.firstOrNull { belongs(d.name, listOf(it)) }
                 Item(
                     Group.Leftovers, d.path, inside.size, d.lastModified(),
@@ -139,6 +142,80 @@ object Rules {
                 )
             }
             .sortedByDescending { it.size }
+    }
+
+    // ---- Junk ----
+
+    private val TEMP = setOf("tmp", "temp", "crdownload", "part", "partial", "log")
+
+    /** Temporary files, logs, downloads that never finished, and small previews the gallery makes again by itself. */
+    fun junk(root: File, all: List<Entry>, leftovers: List<Item>, now: Long): List<Item> = all.mapNotNull { e ->
+        val rel = e.path.removePrefix(root.path + "/")
+        if (rel.startsWith("Android/") || leftovers.any { e.path.startsWith(it.path + "/") }) return@mapNotNull null
+        val folders = rel.split('/').dropLast(1)
+        val note = when {
+            ".thumbnails" in folders -> if (e.name.startsWith(".")) null else "Old preview"
+            folders.any { it.startsWith(".") } -> null
+            // A file still being written is newer than this.
+            e.ext in TEMP && now - e.modified > 2 * DAY -> if (e.ext == "log") "Log" else if (e.ext.startsWith("t")) "Temporary file" else "Unfinished download"
+            else -> null
+        }
+        note?.let { Item(Group.Junk, e.path, e.size, e.modified, it, true) }
+    }
+
+    /** Folders with no file anywhere inside. Android's own folders stay, and so do new ones. */
+    fun emptyFolders(root: File, now: Long): List<Item> {
+        val out = ArrayList<Item>()
+        /** True if [d] holds no file at all. */
+        fun visit(d: File, depth: Int): Boolean {
+            val list = d.listFiles() ?: return false
+            val empty = list.map { f -> if (Files.isSymbolicLink(f.toPath()) || !f.isDirectory) false else if (f.name.startsWith(".") || depth == 0 && f.name == "Android") false else visit(f, depth + 1) }
+            val all = empty.all { it }
+            val mayGo = all && depth > 0 && norm(d.name) !in SYSTEM_FOLDERS && now - d.lastModified() > DAY
+            if (!mayGo) list.forEachIndexed { i, f -> if (empty[i] && norm(f.name) !in SYSTEM_FOLDERS && now - f.lastModified() > DAY) out += Item(Group.Empty, f.path, 0, f.lastModified(), "Empty folder", true) }
+            return mayGo
+        }
+        visit(root, 0)
+        return out
+    }
+
+    // ---- Chats ----
+
+    private val CHAT = listOf("Android/media/com.whatsapp", "WhatsApp/", "Telegram/", "Android/media/org.telegram", "Pictures/Telegram/", "Movies/Telegram/", "Pictures/Messenger/", "Movies/Messenger/", "Android/media/com.facebook.orca/", "Pictures/Signal/", "Movies/Signal/", "Pictures/Viber/", "Android/media/com.viber")
+
+    /** Photos, videos and voice messages kept by chat apps. Never their message backups. */
+    fun isChat(root: File, e: Entry): Boolean {
+        val rel = e.path.removePrefix(root.path + "/")
+        return CHAT.any { rel.startsWith(it) } && !rel.contains("/Databases/") && !rel.contains("/Backups/")
+    }
+
+    // ---- Look-alikes ----
+
+    /** What was measured in a photo: how sharp it is, and a fingerprint of the picture (0 if it is too plain to compare). */
+    data class Look(val sharp: Double, val print: Long)
+
+    /** Photos taken within an hour of each other that look nearly the same. The sharpest one stays. */
+    fun similar(photos: List<Pair<Entry, Look>>): List<Item> {
+        val list = photos.filter { it.second.print != 0L }.sortedBy { it.first.modified }
+        val group = IntArray(list.size) { it }
+        fun top(i: Int): Int { var x = i; while (group[x] != x) x = group[x]; return x }
+        for (i in list.indices) for (j in maxOf(0, i - 12) until i)
+            if (list[i].first.modified - list[j].first.modified < 3_600_000 && java.lang.Long.bitCount(list[i].second.print xor list[j].second.print) <= 6) group[top(i)] = top(j)
+        return list.indices.groupBy { top(it) }.values.filter { it.size > 1 }.flatMap { g ->
+            val best = g.map { list[it] }.sortedWith(compareByDescending<Pair<Entry, Look>> { it.second.sharp }.thenByDescending { it.first.size }).first().first
+            g.map { list[it].first }.filter { it != best }.map { Item(Group.Similar, it.path, it.size, it.modified, keeper = best.path) }
+        }
+    }
+
+    // ---- Folder sizes ----
+
+    data class Sized(val name: String, val path: String, val size: Long, val folder: Boolean, val files: Int)
+
+    /** What is directly inside [dir], biggest first. */
+    fun inside(dir: String, all: List<Entry>): List<Sized> {
+        val at = "$dir/"
+        return all.filter { it.path.startsWith(at) }.groupBy { it.path.substring(at.length).substringBefore('/') }
+            .map { (n, l) -> Sized(n, at + n, l.sumOf { it.size }, l.size > 1 || l[0].path != at + n, l.size) }.sortedByDescending { it.size }
     }
 
     // ---- Files ----
@@ -168,6 +245,8 @@ object Rules {
         }
         fun add(g: Group, e: Entry, note: String = "", on: Boolean = false) { if (used.add(e.path)) out += Item(g, e.path, e.size, e.modified, note, on) }
 
+        for (e in files.sortedByDescending { it.size }) if (isChat(root, e))
+            add(if (isPhoto(e)) Group.ChatPhotos else if (isVideo(e)) Group.ChatVideos else Group.ChatOther, e, if (now - e.modified > OLD) "Older than 3 months" else "")
         for (e in files) if (isScreenshot(e) && now - e.modified > OLD) add(Group.Screenshots, e)
         for (e in files.filter { isVideo(it) && it.size >= BIG_VIDEO }.sortedByDescending { it.size }) add(Group.Videos, e)
         for (e in files) if (isApk(e) && !inApp(e)) when (apkState(e)) {

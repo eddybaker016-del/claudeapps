@@ -43,15 +43,27 @@ class Trash(private val root: File) {
         if (!f.path.startsWith(root.path + "/") || "/../" in f.path || f.path.startsWith(dir.path) || Files.isSymbolicLink(f.toPath())) return false
         if (i.inside != null) return f.isDirectory && f.parentFile == root && Rules.look(root, f) == i.inside
         if (!f.isFile || f.length() != i.size || f.lastModified() != i.modified) return false
-        return i.keeper == null || File(i.keeper).let { it.isFile && it.length() == i.size }
+        return i.keeper == null || File(i.keeper).let { it.isFile && (i.group != Group.Duplicates || it.length() == i.size) }
+    }
+
+    /** Deletes junk, empty folders and installers for good. Anything else, or anything that changed, is refused. */
+    fun throwAway(i: Item): Boolean {
+        val f = File(i.path)
+        if (i.group == Group.Empty) {
+            if (!f.path.startsWith(root.path + "/") || f.path.startsWith(dir.path) || Files.isSymbolicLink(f.toPath())) return false
+            // delete() refuses a folder that holds something, so a file that appeared meanwhile is safe.
+            return f.walkBottomUp().filter { it.isDirectory }.toList().all { it.delete() }
+        }
+        return (i.group == Group.Junk || i.group == Group.Installers) && unchanged(i, f) && f.delete()
     }
 
     fun list(): List<Trashed> = dir.listFiles().orEmpty().filter { it.isDirectory }.mapNotNull { slot ->
         val payload = File(slot, "item").listFiles()?.firstOrNull() ?: return@mapNotNull null
-        val j = runCatching { JSONObject(File(slot, INFO).readText()) }.getOrNull()
-        // Without its note, it can still be restored, to Download.
-        if (j == null) Trashed(slot.name, File(root, "Download/${payload.name}").path, payload.length(), slot.lastModified(), payload)
-        else Trashed(slot.name, j.getString("from"), j.getLong("size"), j.getLong("at"), payload)
+        // Without a complete note, it can still be restored, to Download.
+        runCatching {
+            val j = JSONObject(File(slot, INFO).readText())
+            Trashed(slot.name, j.getString("from"), j.getLong("size"), j.getLong("at"), payload)
+        }.getOrElse { Trashed(slot.name, File(root, "Download/${payload.name}").path, payload.length(), slot.lastModified(), payload) }
     }.sortedByDescending { it.at }
 
     /** Puts it back where it was. If something else has that name now, it goes beside it. Returns the new path. */

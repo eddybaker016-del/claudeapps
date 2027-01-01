@@ -20,7 +20,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,6 +49,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.AutoDelete
+import androidx.compose.material.icons.outlined.Event
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.PhoneAndroid
+import androidx.compose.material.icons.outlined.PhotoSizeSelectLarge
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Folder
@@ -57,6 +67,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -66,6 +77,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -213,7 +225,17 @@ private fun Context.view(path: String) {
 @Composable fun CleanerApp(m: CleanerModel) {
     val snack = remember { SnackbarHostState() }
     var confirmEmpty by rememberSaveable { mutableStateOf(false) }
-    BackHandler(m.page != Page.Home) { m.open(Page.Home) }
+    val up = {
+        // On the folder page, back goes one folder up first.
+        if (m.page == Page.Folders && m.folder != m.phone.root.path) m.folder = m.folder.substringBeforeLast('/') else m.open(Page.Home)
+    }
+    BackHandler(m.page != Page.Home) { up() }
+    val res = CacheService.result
+    LaunchedEffect(res) {
+        if (res == null) return@LaunchedEffect
+        m.message = Message(if (res.done == 0) "The cache could not be cleared this way on this phone. Use Open instead" else "Cache of ${res.done} apps cleared" + if (res.missed > 0) ", ${res.missed} skipped" else "")
+        CacheService.result = null
+    }
     LaunchedEffect(m.message) {
         val msg = m.message ?: return@LaunchedEffect
         val r = snack.showSnackbar(msg.text, if (msg.undo.isNotEmpty()) "Undo" else null, duration = SnackbarDuration.Long)
@@ -222,15 +244,19 @@ private fun Context.view(path: String) {
     }
     CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
         Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-            if (m.page != Page.Home) TopLine(m)
+            if (m.page != Page.Home) TopLine(m, up)
             Box(Modifier.weight(1f)) {
                 // Each page starts at its own top.
-                LazyColumn(Modifier.fillMaxSize(), state = remember(m.page) { androidx.compose.foundation.lazy.LazyListState() }) {
+                LazyColumn(Modifier.fillMaxSize(), state = remember(m.page, m.folder) { androidx.compose.foundation.lazy.LazyListState() }) {
                     when (m.page) {
                         Page.Home -> home(m)
                         Page.Apps -> apps(m)
                         Page.Cache -> cache(m)
                         Page.Trash -> trash(m)
+                        Page.Browsers -> browsers(m)
+                        Page.Folders -> folders(m)
+                        Page.Auto -> automatic(m)
+                        Page.Status -> status(m)
                         else -> groups(m, m.page)
                     }
                 }
@@ -248,10 +274,10 @@ private fun Context.view(path: String) {
     )
 }
 
-@Composable private fun TopLine(m: CleanerModel) = Row(
+@Composable private fun TopLine(m: CleanerModel, up: () -> Unit) = Row(
     Modifier.fillMaxWidth().statusBarsPadding().padding(start = 4.dp, end = 20.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
-    IconButton({ m.open(Page.Home) }) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
+    IconButton(up) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Back") }
     Text(m.page.title, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
 }
 
@@ -264,10 +290,18 @@ private fun hasFoot(m: CleanerModel) = m.page == Page.Trash && m.trashed.isNotEm
         if (m.page == Page.Trash) BigButton("Empty trash, free ${size(m.trashed.sumOf { it.size })}", !m.busy, onClick = onEmpty)
         else {
             val c = m.chosen(m.page)
+            val bytes = c.sumOf { it.size }
             BigButton(
-                when { m.busy -> "Moving…"; c.isEmpty() -> "Tick what you want to clean"; else -> "Move ${c.size} to trash, ${size(c.sumOf { it.size })}" },
+                when {
+                    m.shrinkStep != null -> "Making smaller, ${m.shrinkStep}"
+                    m.busy -> "Cleaning…"
+                    c.isEmpty()  -> if (m.page == Page.Shrink) "Tick the photos to make smaller" else "Tick what you want to clean"
+                    m.page == Page.Shrink -> "Make ${c.size} smaller, ${size(bytes)} now"
+                    m.page == Page.Junk -> "Delete ${c.size}, ${size(bytes)}"
+                    else -> "Move ${c.size} to trash, ${size(bytes)}"
+                },
                 c.isNotEmpty() && !m.busy,
-            ) { m.move(m.page) }
+            ) { when (m.page) { Page.Shrink -> m.shrink(); Page.Junk -> m.throwAway(m.page); else -> m.move(m.page) } }
         }
     }
 }
@@ -296,20 +330,67 @@ private fun LazyListScope.home(m: CleanerModel) {
         }
     }
     if (!m.usage) item { AskUsage() }
+    if (m.files && !m.scanning) item { CleanNow(m) }
     item { Text("What you could clean", Modifier.padding(start = 20.dp, top = 20.dp, bottom = 4.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold) }
     fun found(p: Page) = when {
         !m.files -> ""
         m.scanning -> null
-        else -> m.on(p).sumOf { it.size }.let { if (it > 0) size(it) else if (m.on(p).isEmpty()) "Clean" else "" }
+        else -> m.on(p).sumOf { it.size }.let { if (it > 0) size(it) else if (m.on(p).isEmpty()) "Clean" else "${m.on(p).size}" }
     }
-    item { Line(m, Page.Photos, Icons.Outlined.Image, m.blurStep?.let { "Looking for blurry photos, $it" } ?: "Duplicates, blurry, screenshots", found(Page.Photos)) }
+    val a = m.apps
+    item { Line(m, Page.Junk, Icons.Outlined.AutoDelete, "Temporary files, old previews, empty folders", found(Page.Junk)) }
+    item { Line(m, Page.Cache, Icons.Outlined.Timelapse, "Temporary files inside your apps", if (!m.usage) "" else a?.let { size(it.cache.sumOf { c -> c.size } + maxOf(0, it.shared)) }) }
+    item { Line(m, Page.Browsers, Icons.Outlined.Public, m.browsers.joinToString { it.label }.ifBlank { "History, cookies and cache" }, "") }
+    item { Line(m, Page.Photos, Icons.Outlined.Image, m.blurStep?.let { "Looking at your photos, $it" } ?: "Copies, look-alikes, blurry, screenshots", found(Page.Photos)) }
+    if (m.on(Page.Chats).isNotEmpty()) item { Line(m, Page.Chats, Icons.Outlined.Forum, "WhatsApp, Telegram and others", found(Page.Chats)) }
     item { Line(m, Page.Files, Icons.Outlined.Folder, "Downloads, installers, big files", found(Page.Files)) }
     item { Line(m, Page.Leftovers, Icons.Outlined.FolderOff, "From apps you already removed", found(Page.Leftovers)) }
-    val a = m.apps
-    item { Line(m, Page.Apps, Icons.Outlined.Apps, "Not opened in 3 months or more", if (!m.usage) "" else a?.let { if (it.unused.isEmpty()) "Clean" else size(it.unused.sumOf { u -> u.size }) }) }
-    item { Line(m, Page.Cache, Icons.Outlined.Timelapse, "Temporary files from your apps", if (!m.usage) "" else a?.let { size(it.cache.sumOf { c -> c.size } + maxOf(0, it.shared)) }) }
+    item { Line(m, Page.Apps, Icons.Outlined.Apps, a?.all?.count { it.unused }?.let { if (it > 0) "$it not opened in 3 months or more" else null } ?: "Size, last opened, internet used", if (!m.usage) "" else a?.let { size(it.all.sumOf { u -> u.size }) }) }
     item { Line(m, Page.Trash, Icons.Outlined.Delete, if (m.trashed.isEmpty()) "Empty" else "${m.trashed.size} you can restore", if (m.trashed.isEmpty()) "" else size(m.trashed.sumOf { it.size })) }
+    item { Text("Tools", Modifier.padding(start = 20.dp, top = 24.dp, bottom = 4.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+    item { Line(m, Page.Shrink, Icons.Outlined.PhotoSizeSelectLarge, "Same photo, less space", "") }
+    item { Line(m, Page.Folders, Icons.Outlined.PieChart, "See what takes the space", "") }
+    item { Line(m, Page.Auto, Icons.Outlined.Event, if (m.auto.weekly) "On, every week" else "Off", "") }
+    item { Line(m, Page.Status, Icons.Outlined.PhoneAndroid, "Battery, memory, storage", "") }
     end()
+}
+
+private fun turnOn(ctx: Context) = ctx.go(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+
+/** One press for everything that is surely safe. You see the list first. */
+@Composable private fun CleanNow(m: CleanerModel) {
+    var ask by rememberSaveable { mutableStateOf(false) }
+    val cache = m.apps?.cache.orEmpty()
+    val cacheSize = if (CacheService.ready) cache.sumOf { it.size } else 0L
+    val parts = Quick.entries.filter { if (it == Quick.Cache) cacheSize > 0 else m.quick(it).isNotEmpty() }
+    fun bytes(q: Quick) = if (q == Quick.Cache) cacheSize else m.quick(q).sumOf { it.size }
+    Column(Modifier.padding(20.dp, 16.dp, 20.dp, 0.dp)) {
+        BigButton(if (m.busy) "Cleaning…" else if (parts.isEmpty()) "Nothing left for Clean now" else "Clean now, ${size(parts.sumOf(::bytes))}", parts.isNotEmpty() && !m.busy) { ask = true }
+    }
+    if (ask) {
+        var off by remember { mutableStateOf(setOf<Quick>()) }
+        AlertDialog(
+            onDismissRequest = { ask = false },
+            title = { Text("Clean now") },
+            text = {
+                Column {
+                    parts.forEach { q ->
+                        val (t, sub) = when (q) {
+                            Quick.Junk -> "Junk files" to "Deleted for good"
+                            Quick.Installers -> "Installers of apps you have" to "Deleted for good"
+                            Quick.Copies -> "Exact copies of photos" to "Moved to the trash, one always stays"
+                            Quick.Cache -> "Cache of ${cache.size} apps" to "Android's settings open by themselves for a moment"
+                        }
+                        Row(Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { off = if (q in off) off - q else off + q }.semantics { selected = q !in off }.padding(vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                            Words(t, sub); Text(size(bytes(q)), fontWeight = FontWeight.SemiBold); Tick(q !in off)
+                        }
+                    }
+                }
+            },
+            confirmButton = { Button({ ask = false; val go = parts.toSet() - off; m.cleanNow(go) { if (Quick.Cache in go) CacheService.clean(cache) } }, enabled = off.size < parts.size) { Text("Clean") } },
+            dismissButton = { TextButton({ ask = false }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable private fun Ask(title: String, text: String, button: String, onClick: () -> Unit) =
@@ -370,11 +451,17 @@ private fun LazyListScope.home(m: CleanerModel) {
         Words(p.title, sub)
         if (value == null) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text(value, fontWeight = FontWeight.Bold)
     }
-    if (p != Page.Trash) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    if (p != Page.Trash && p != Page.Status) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 private val HEAD = mapOf(
     Group.Duplicates to ("Duplicates" to "Exact copies. One always stays."),
+    Group.Similar to ("Look-alikes" to "Taken close together. The sharpest one stays. Look before you tick."),
+    Group.ChatPhotos to ("Photos" to "Biggest first. In the chat, they no longer open after this."),
+    Group.ChatVideos to ("Videos" to "Biggest first"),
+    Group.ChatOther to ("Voice messages and files" to "Biggest first"),
+    Group.Junk to ("Junk files" to "Nothing of yours. Deleted for good."),
+    Group.Empty to ("Empty folders" to "No file anywhere inside"),
     Group.Blurry to ("Blurry photos" to "Hold a photo to see it big. Cleaner can be wrong."),
     Group.Screenshots to ("Old screenshots" to "Older than 3 months"),
     Group.Videos to ("Big videos" to "Over 100 MB, biggest first"),
@@ -387,21 +474,23 @@ private val HEAD = mapOf(
 private fun LazyListScope.groups(m: CleanerModel, p: Page) {
     if (!m.files) { item { Small("Allow files on the first page, then Cleaner can look here.", Modifier.padding(20.dp)) }; return }
     if (m.scanning) { item { Box(Modifier.fillMaxWidth().padding(64.dp), Alignment.Center) { CircularProgressIndicator() } }; return }
-    if (p == Page.Photos) m.blurStep?.let { note("Looking for blurry photos, $it") }
+    if (p == Page.Photos) m.blurStep?.let { note("Looking for look-alikes and blurry photos, $it") }
     if (m.on(p).isEmpty()) { none("All clean", "Nothing to clean here."); end(); return }
-    for (g in p.groups) {
+    if (p == Page.Shrink) note("Photos over 3 MB from your camera. Each keeps its number of pixels, date and place, and loses a little fine detail. Live photos become still ones. The original goes to the trash, so the space comes back when you empty it.")
+    for (g in if (p == Page.Shrink) listOf(Group.Largest) else p.groups) {
         val list = m.on(p).filter { it.group == g }
         if (list.isEmpty()) continue
+        val head = if (p == Page.Shrink) "Big photos" to "Biggest first" else HEAD[g]!!
         item(key = g) {
             Row(Modifier.padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) { Text(HEAD[g]!!.first, fontSize = 18.sp, fontWeight = FontWeight.Bold); Small(HEAD[g]!!.second) }
+                Column(Modifier.weight(1f)) { Text(head.first, fontSize = 18.sp, fontWeight = FontWeight.Bold); Small(head.second) }
                 TextButton({ m.tickAll(list) }) { Text(if (list.all { it.path in m.ticked }) "Untick all" else "Tick all", fontWeight = FontWeight.SemiBold) }
             }
         }
-        when (g) {
-            Group.Duplicates, Group.Blurry, Group.Screenshots -> {
+        when (if (p == Page.Shrink) Group.Blurry else g) {
+            Group.Duplicates, Group.Similar, Group.Blurry, Group.Screenshots, Group.ChatPhotos -> {
                 // For duplicates, the one that stays comes first, then its copies.
-                val cells: List<Pair<String, Item?>> = if (g == Group.Duplicates) list.groupBy { it.keeper!! }.flatMap { (k, v) -> listOf(k to null) + v.map { it.path to it } } else list.map { it.path to it }
+                val cells: List<Pair<String, Item?>> = if (g == Group.Duplicates || g == Group.Similar) list.groupBy { it.keeper!! }.flatMap { (k, v) -> listOf(k to null) + v.map { it.path to it } } else list.map { it.path to it }
                 items(cells.chunked(3), key = { g.name + it.first().first }) { row ->
                     Row(Modifier.padding(horizontal = 20.dp, vertical = 2.dp), Arrangement.spacedBy(4.dp)) {
                         row.forEach { (path, i) -> Photo(m, path, i) }
@@ -447,7 +536,7 @@ private fun LazyListScope.groups(m: CleanerModel, p: Page) {
         Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { m.tick(i) }.semantics { selected = i.path in m.ticked }.padding(20.dp, 8.dp),
         Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
     ) {
-        Box(Modifier.clickable(onClickLabel = "Open") { ctx.view(i.path) }) { FileTile(m, i.path, false) }
+        Box(Modifier.clickable(onClickLabel = "Open") { ctx.view(i.path) }) { FileTile(m, i.path, i.group == Group.Empty) }
         val where = i.path.removePrefix(m.phone.root.path + "/").substringBeforeLast('/', "phone storage")
         Words(i.name, i.note.ifBlank { "In $where" })
         Text(size(i.size), fontWeight = FontWeight.SemiBold)
@@ -477,20 +566,145 @@ private fun LazyListScope.groups(m: CleanerModel, p: Page) {
     }
 }
 
+private enum class Order(val title: String) { Unused("Not used"), Size("Biggest"), Data("Most internet"), Name("A to Z") }
+
+@Composable private fun AppsPage(m: CleanerModel, all: List<AppInfo>) {
+    val ctx = LocalContext.current
+    var order by rememberSaveable { mutableStateOf(if (all.any { it.unused }) Order.Unused else Order.Size) }
+    var picked by rememberSaveable { mutableStateOf(listOf<String>()) }
+    // Android asks about one app at a time, so the next question opens when one is answered.
+    var queue by remember { mutableStateOf(listOf<String>()) }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { queue = queue.drop(1); if (queue.isEmpty()) picked = emptyList() }
+    LaunchedEffect(queue) { queue.firstOrNull()?.let { p -> runCatching { ask.launch(ctx.pkg(Intent.ACTION_DELETE, p).putExtra(Intent.EXTRA_RETURN_RESULT, true)) }.onFailure { queue = emptyList() } } }
+    val list = when (order) {
+        Order.Unused -> all.filter { it.unused }
+        Order.Size -> all
+        Order.Data -> all.sortedByDescending { it.data }
+        Order.Name -> all.sortedBy { it.label.lowercase() }
+    }
+    val chosen = picked.filter { p -> all.any { it.pkg == p } }
+    Column {
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) {
+            Order.entries.forEach { FilterChip(order == it, { order = it }, { Text(it.title) }) }
+        }
+        Small("Android asks you before each app is removed. A removed app does not go to the trash.", Modifier.padding(20.dp, 6.dp))
+        if (chosen.isNotEmpty()) Box(Modifier.padding(20.dp, 6.dp)) { BigButton("Uninstall ${chosen.size}, ${size(all.filter { it.pkg in chosen }.sumOf { it.size })}") { queue = chosen } }
+        if (list.isEmpty()) Small("You opened every app in the last 3 months.", Modifier.padding(20.dp, 24.dp))
+        list.forEach { a ->
+            androidx.compose.runtime.key(a.pkg) {
+                Row(
+                    Modifier.fillMaxWidth().clickable(role = Role.Checkbox) { picked = if (a.pkg in picked) picked - a.pkg else picked + a.pkg }.semantics { selected = a.pkg in picked }.padding(20.dp, 8.dp),
+                    Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.clickable(onClickLabel = "Open its settings") { ctx.go(ctx.pkg(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, a.pkg)) }) { AppIcon(m, a.pkg) }
+                    val days = (System.currentTimeMillis() - a.lastUsed) / Rules.DAY
+                    val last = when {
+                        a.lastUsed < 365 * Rules.DAY -> "No opening on record"
+                        days < 1 -> "Used today"
+                        days < 60 -> "Last used $days ${if (days == 1L) "day" else "days"} ago"
+                        else -> "Last used ${days / 30} months ago"
+                    }
+                    val extra = when { order == Order.Data -> "${size(a.data)} of internet in 30 days"; a.unused && a.widget -> "$last. It has a widget you may be using"; else -> last }
+                    Words(a.label, extra)
+                    Text(size(a.size), fontWeight = FontWeight.SemiBold)
+                    Tick(a.pkg in picked)
+                }
+            }
+        }
+    }
+}
+
 private fun LazyListScope.apps(m: CleanerModel) {
-    val list = m.apps?.unused
     if (!m.usage) { item { AskUsage() }; return }
-    if (list == null) { item { Box(Modifier.fillMaxWidth().padding(64.dp), Alignment.Center) { CircularProgressIndicator() } }; return }
-    if (list.isEmpty()) { none("All clean", "You use every app on this phone."); return }
-    note("Android asks you before each app is removed. An app removed here does not go to the trash.")
-    items(list, key = { it.pkg }) { a ->
+    val a = m.apps
+    if (a == null) { item { Box(Modifier.fillMaxWidth().padding(64.dp), Alignment.Center) { CircularProgressIndicator() } }; return }
+    item { AppsPage(m, a.all) }
+    end()
+}
+
+private fun LazyListScope.browsers(m: CleanerModel) {
+    note("Android doesn't let any app erase another app's history. Cleaner takes you to the right page, and you confirm there.")
+    if (m.browsers.isEmpty()) none("No browser found", "")
+    items(m.browsers, key = { it.pkg }) { b ->
         val ctx = LocalContext.current
-        Row(Modifier.fillMaxWidth().padding(20.dp, 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-            AppIcon(m, a.pkg)
-            val months = (System.currentTimeMillis() - a.lastUsed) / (30 * Rules.DAY)
-            val last = if (a.lastUsed < 86_400_000L * 365) "No opening on record" else "Last opened $months months ago"
-            Words(a.label, "${size(a.size)}. $last" + if (a.widget) ". It has a widget you may be using" else "")
-            Pill("Uninstall", "Uninstall ${a.label}") { ctx.go(ctx.pkg(Intent.ACTION_DELETE, a.pkg)) }
+        val firefox = FIREFOX[b.pkg]
+        val cache = m.apps?.cache?.firstOrNull { it.pkg == b.pkg }
+        Column(Modifier.padding(20.dp, 6.dp).fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(card).padding(18.dp), Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                AppIcon(m, b.pkg); Words(b.label, if (!m.usage) "" else cache?.let { "Cache: ${size(it.size)}" } ?: "Cache: almost nothing")
+            }
+            if (firefox == null) Small("For history and cookies: open it, then its menu, then History or Settings, then Delete browsing data.")
+            BigButton(if (firefox != null) "Delete history and cookies" else "Open ${b.label}") {
+                val open = ctx.packageManager.getLaunchIntentForPackage(b.pkg)
+                val page = firefox?.let { Intent(Intent.ACTION_VIEW, Uri.parse("$it://settings_delete_browsing_data")).setPackage(b.pkg) }
+                ctx.go(*listOfNotNull(page, open).toTypedArray())
+            }
+            if (cache != null) TextButton({
+                if (CacheService.ready) CacheService.clean(listOf(cache)) else ctx.go(ctx.pkg(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, b.pkg))
+            }) { Text(if (CacheService.ready) "Clear its cache, ${size(cache.size)}" else "Open its page to clear the cache", fontWeight = FontWeight.SemiBold) }
+        }
+    }
+    end()
+}
+
+/** Firefox can open its "Delete browsing data" page directly, by this address. */
+private val FIREFOX = mapOf("org.mozilla.firefox" to "fenix", "org.mozilla.firefox_beta" to "fenix-beta", "org.mozilla.fenix" to "fenix-nightly")
+
+private fun LazyListScope.folders(m: CleanerModel) {
+    if (!m.files || m.scanning) { item { Small(if (m.files) "Still scanning…" else "Allow files on the first page first.", Modifier.padding(20.dp)) }; return }
+    item {
+        val ctx = LocalContext.current
+        val list by produceState<List<Rules.Sized>?>(null, m.folder, m.all) { value = withContext(Dispatchers.Default) { Rules.inside(m.folder, m.all) } }
+        Column {
+            val rel = m.folder.removePrefix(m.phone.root.path).trim('/')
+            Small(if (rel.isEmpty()) "Your files. What apps keep inside themselves is on the Apps page." else rel, Modifier.padding(20.dp, 6.dp))
+            val top = list?.firstOrNull()?.size ?: 1
+            list?.take(300)?.forEach { f ->
+                Row(Modifier.fillMaxWidth().clickable { if (f.folder) m.folder = f.path else ctx.view(f.path) }.padding(20.dp, 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+                    FileTile(m, f.path, f.folder)
+                    Column(Modifier.weight(1f)) {
+                        Text(f.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Box(Modifier.padding(top = 6.dp).fillMaxWidth(maxOf(0.01f, f.size.toFloat() / maxOf(1, top))).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Amber))
+                    }
+                    Text(size(f.size), fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+    end()
+}
+
+private fun LazyListScope.automatic(m: CleanerModel) {
+    item {
+        var weekly by remember { mutableStateOf(m.auto.weekly) }
+        var warn by remember { mutableStateOf(m.auto.warn) }
+        val allow = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+            warn = ok; m.auto.warn = ok
+            if (!ok) m.message = Message("Allow notifications for Cleaner in Android's settings first")
+        }
+        Switch2("Clean junk every week", "Only junk files and empty folders. Never your photos, files or apps.", weekly) { weekly = it; m.auto.weekly = it }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        Switch2("Tell me when the phone is almost full", "One message a week at most, when less than 10% is free.", warn) {
+            if (it && android.os.Build.VERSION.SDK_INT >= 33) allow.launch(android.Manifest.permission.POST_NOTIFICATIONS) else { warn = it; m.auto.warn = it }
+        }
+        if (m.auto.lastRun > 0) Small("Last cleaned on ${java.text.DateFormat.getDateInstance().format(m.auto.lastRun)}, ${size(m.auto.lastFreed)} freed.", Modifier.padding(20.dp, 12.dp))
+    }
+    end()
+}
+
+@Composable private fun Switch2(title: String, sub: String, on: Boolean, set: (Boolean) -> Unit) =
+    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = set).padding(20.dp, 14.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+        Words(title, sub); Switch(on, null)
+    }
+
+private fun LazyListScope.status(m: CleanerModel) {
+    item {
+        val list = remember { runCatching { m.phone.status() }.getOrDefault(emptyList()) }
+        Column(Modifier.padding(horizontal = 20.dp)) {
+            list.forEach { (k, v) ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 13.dp), Arrangement.spacedBy(16.dp)) { Text(k, Modifier.weight(1f), color = dim); Text(v, Modifier.weight(1.3f), fontWeight = FontWeight.SemiBold) }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
         }
     }
     end()
@@ -500,13 +714,27 @@ private fun LazyListScope.cache(m: CleanerModel) {
     if (!m.usage) { item { AskUsage() }; return }
     val a = m.apps
     if (a == null) { item { Box(Modifier.fillMaxWidth().padding(64.dp), Alignment.Center) { CircularProgressIndicator() } }; return }
+    if (a.cache.isNotEmpty()) item {
+        val ctx = LocalContext.current
+        val all = size(a.cache.sumOf { it.size })
+        if (CacheService.ready) Ask(
+            "Every app in one press, $all",
+            "Android's settings open by themselves and go through ${a.cache.size} apps. Don't touch the screen; Stop is at the top.",
+            "Clear all, $all",
+        ) { CacheService.clean(a.cache) }
+        else Ask(
+            "Every app in one press, $all",
+            "Android only allows this with the Accessibility switch. With it, Cleaner presses Clear cache on each app's page for you. It only works in Android's settings app, and only when you press the button. Turn it on for Cleaner under Installed apps. If it is gray, open Cleaner in Settings > Apps, tap ⋮ and choose Allow restricted settings first.",
+            "Turn it on",
+        ) { turnOn(ctx) }
+    }
     if (a.shared != 0L && m.files) item {
         val clear = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
             if (r.resultCode == android.app.Activity.RESULT_OK) m.message = Message("Cache cleared")
         }
         Ask(
-            "All apps at once" + if (a.shared > 0) ", ${size(a.shared)}" else "",
-            "Android lets a cleaner clear this part in one tap, after you say yes.",
+            "Shared part" + if (a.shared > 0) ", ${size(a.shared)}" else "",
+            "Files that apps keep in the shared storage. Android asks you first.",
             if (a.shared > 0) "Clear ${size(a.shared)}" else "Clear",
         ) {
             runCatching { clear.launch(Intent(StorageManager.ACTION_CLEAR_APP_CACHE)) }.onFailure { m.message = Message("This phone doesn't offer it. Use the list below.") }
@@ -526,7 +754,7 @@ private fun LazyListScope.cache(m: CleanerModel) {
                 Pill("Open", "Open ${c.label}") { ctx.go(ctx.pkg(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, c.pkg)) }
             }
         }
-        note("You stay signed in and keep your data. Apps fill their cache again as you use them. Caches under 20 MB are not listed.")
+        note("You stay signed in and keep your data. Apps fill their cache again as you use them. Caches under 2 MB are not listed.")
     } else if (a.shared == 0L) none("All clean", "Apps will slowly fill it again. That is normal.")
     end()
 }

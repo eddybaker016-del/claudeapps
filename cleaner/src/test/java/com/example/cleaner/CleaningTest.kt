@@ -149,6 +149,12 @@ class CleaningTest {
         t.purge(now + 31 * Rules.DAY); assertEquals(0, t.list().size)
     }
 
+    @Test fun incompleteNoteCanStillBeRestored() {
+        file("Download/old.pdf", daysOld = 91); val t = Trash(root); t.put(sorted().single(), now)
+        File(root, "${Rules.TRASH}/${t.list().single().id}/info.json").writeText("{\"size\":5}")
+        assertEquals(File(root, "Download/old.pdf").path, t.restore(t.list().single()))
+    }
+
     @Test fun damagedNoteCanStillBeRestored() {
         file("Download/old.pdf", daysOld = 91); val t = Trash(root); t.put(sorted().single(), now)
         File(root, "${Rules.TRASH}/${t.list().single().id}/info.json").writeText("{")
@@ -167,5 +173,69 @@ class CleaningTest {
     @Test fun sizes() {
         assertEquals("1.2 GB", size(1_200_000_000)); assertEquals("340 MB", size(340_000_000)); assertEquals("256 GB", size(256_000_000_000))
         assertEquals("1.0 GB", size(999_900_000)); assertNull(Rules.hash(Entry("/nope", 1, 1)))
+    }
+
+    private fun allFiles() = ArrayList<Entry>().also { l -> Rules.walk(root) { l += it } }
+
+    @Test fun junkIsOnlyOldTemporaryFilesAndPreviews() {
+        file("Download/a.crdownload", daysOld = 3); file("Download/busy.crdownload", daysOld = 1); file("Movies/x.tmp", daysOld = 9); file("app.log", daysOld = 9)
+        file("DCIM/.thumbnails/1.jpg"); file("DCIM/.thumbnails/.nomedia"); file(".secret/b.tmp", daysOld = 9); file("Android/media/app/c.tmp", daysOld = 9)
+        file("OldGame/d.tmp", daysOld = 9); file("Documents/real.pdf", daysOld = 9)
+        val left = Rules.leftovers(root, phone, emptyList())
+        val j = Rules.junk(root, allFiles(), left, now)
+        assertEquals(setOf("Download/a.crdownload", "Movies/x.tmp", "app.log", "DCIM/.thumbnails/1.jpg"), j.map { it.path.removePrefix(root.path + "/") }.toSet())
+        assertTrue(j.all { Trash(root).throwAway(it) })
+        assertTrue(File(root, "Documents/real.pdf").exists()); assertTrue(File(root, "OldGame/d.tmp").exists())
+    }
+
+    private fun oldDir(p: String) = File(root, p).apply { mkdirs() }
+    private fun age() = root.walkBottomUp().filter { it.isDirectory }.forEach { it.setLastModified(now - 5 * Rules.DAY) }
+
+    @Test fun emptyFolders() {
+        oldDir("Zed/a/b"); oldDir("Podcasts"); oldDir("DCIM/Camera"); oldDir("Android/x"); oldDir(".hid/a"); oldDir("Pictures/Trip"); file("Full/deep/x.txt", 1); oldDir("Full/none")
+        age()
+        val e = Rules.emptyFolders(root, now)
+        assertEquals(setOf("Zed", "Pictures/Trip", "Full/none"), e.map { it.path.removePrefix(root.path + "/") }.toSet())
+        file("Pictures/Trip/new.jpg") // appeared after the scan
+        val t = Trash(root)
+        assertEquals(listOf(false), e.filter { it.name == "Trip" }.map { t.throwAway(it) })
+        assertTrue(File(root, "Pictures/Trip/new.jpg").exists())
+        assertTrue(t.throwAway(e.first { it.name == "Zed" })); assertFalse(File(root, "Zed").exists())
+    }
+
+    @Test fun throwAwayRefusesYourFiles() {
+        val f = file("Download/old.pdf", daysOld = 91)
+        assertFalse(Trash(root).throwAway(sorted().single())); assertTrue(f.exists())
+    }
+
+    @Test fun chatsWithoutTheirBackups() {
+        file("Android/media/com.whatsapp/WhatsApp/Media/a.jpg", fill = 1); file("Android/media/com.whatsapp/WhatsApp/Media/v.opus", fill = 2)
+        file("Android/media/com.whatsapp/WhatsApp/Databases/msgstore.db", fill = 3, bytes = 90_000); file("Android/media/com.whatsapp/WhatsApp/Backups/w.zip", fill = 4)
+        val s = sorted()
+        assertEquals(1, s.of(Group.ChatPhotos).size); assertEquals(1, s.of(Group.ChatOther).size); assertEquals(2, s.size)
+        assertTrue(s.none { it.suggested })
+    }
+
+    @Test fun lookAlikes() {
+        fun p(n: String, min: Int, sharp: Double, print: Long) = Entry("/d/$n.jpg", 100, now + min * 60_000L) to Rules.Look(sharp, print)
+        val a = 0x1234567890ABCDEFL
+        val s = Rules.similar(listOf(p("a", 0, 0.3, a), p("b", 1, 0.9, a xor 3), p("c", 2, 0.5, a.inv()), p("late", 300, 0.2, a), p("plain1", 3, 0.1, 0), p("plain2", 4, 0.1, 0)))
+        assertEquals(listOf("a.jpg"), s.map { it.name }); assertTrue(s[0].keeper!!.endsWith("b.jpg")); assertFalse(s[0].suggested)
+    }
+
+    @Test fun fingerprints() {
+        val w = 180; val h = 160
+        val a = IntArray(w * h) { (120 + 80 * Math.sin(it % w / 25.0) * Math.cos(it / w / 20.0)).toInt() }
+        val brighter = IntArray(w * h) { a[it] + 9 }
+        val other = IntArray(w * h) { (120 + 80 * Math.cos(it % w / 11.0 + it / w / 30.0)).toInt() }
+        fun far(x: IntArray, y: IntArray) = java.lang.Long.bitCount(Blur.print(x, w, h) xor Blur.print(y, w, h))
+        assertTrue(far(a, brighter) <= 2); assertTrue(far(a, other) > 10); assertEquals(0L, Blur.print(IntArray(w * h) { 90 }, w, h))
+    }
+
+    @Test fun folderSizes() {
+        file("a/b/x.bin", 10); file("a/y.bin", 30); file("z.bin", 5)
+        val top = Rules.inside(root.path, allFiles())
+        assertEquals(listOf("a", "z.bin"), top.map { it.name }); assertEquals(40L, top[0].size); assertTrue(top[0].folder); assertFalse(top[1].folder)
+        assertEquals(listOf("y.bin", "b"), Rules.inside(root.path + "/a", allFiles()).map { it.name })
     }
 }
