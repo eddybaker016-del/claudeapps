@@ -145,7 +145,7 @@ private fun NewsApp(m: NewsModel, dark: Boolean) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f)) {
                 when (m.view) {
-                    View.News -> HorizontalPager(pager, beyondViewportPageCount = 1, key = { it }) { NewsPage(m, Tab.entries[it], dark) }
+                    View.News -> HorizontalPager(pager, key = { it }) { NewsPage(m, Tab.entries[it], dark) }
                     View.Saved -> SavedPage(m, look(m.settings.tab, dark))
                     View.Feeds -> key(m.settings.tab) { FeedsPage(m, m.settings.tab, look(m.settings.tab, dark)) }
                 }

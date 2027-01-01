@@ -86,9 +86,9 @@ class NewsModel(app: Application) : AndroidViewModel(app) {
             val got = withContext(Dispatchers.IO) { runCatching { fetch(f).stories } }
             got.onSuccess { stories ->
                 val at = System.currentTimeMillis()
-                // No date in the feed: the time the app first saw the story.
+                // No date in the feed, or one that is still to come: the time the app first saw the story.
                 val before = loaded[f.url]?.stories.orEmpty().associate { it.link to it.time }
-                val l = Loaded(at, stories.take(60).map { it.copy(time = it.time ?: before[it.link] ?: at) })
+                val l = Loaded(at, stories.take(60).map { it.copy(time = it.time?.takeIf { t -> t <= at } ?: before[it.link] ?: at) })
                 loaded[f.url] = l
                 failed.remove(f.url)
                 withContext(writer) { store.keep(f.url, l) }
