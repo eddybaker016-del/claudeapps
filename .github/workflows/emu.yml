@@ -1,0 +1,29 @@
+name: News emulator check
+on: {push: {branches: [tmp-news-check]}}
+permissions: {contents: read}
+jobs:
+  emu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy: {fail-fast: false, matrix: {api: [28, 35]}}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with: {distribution: temurin, java-version: 17}
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with: {gradle-version: "8.9"}
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          (gradle :news:assembleDebug -q > g.txt 2>&1; echo built) &
+          (which ffmpeg || sudo apt-get install -yq ffmpeg >/dev/null 2>&1) &
+          I="system-images;android-${{ matrix.api }};google_apis;x86_64"
+          (yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager emulator platform-tools "$I") > /dev/null
+          echo no | $ANDROID_HOME/cmdline-tools/latest/bin/avdmanager create avd -n t -k "$I" -d pixel_6 >/dev/null
+          wait; cat g.txt
+          export PATH=$PATH:$ANDROID_HOME/platform-tools ANDROID_AVD_HOME=$HOME/.config/.android/avd; adb start-server
+          $ANDROID_HOME/emulator/emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect > emu.txt 2>&1 &
+          for i in $(seq 50); do sleep 4; [ "$(timeout 5 adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; done; sleep 8
+          timeout 400 bash .github/scripts/emu.sh
