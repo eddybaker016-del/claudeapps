@@ -52,6 +52,11 @@ class Phone(private val ctx: Context) {
     }
 
     private val stats get() = ctx.getSystemService(StorageStatsManager::class.java)
+    /** The private cache of one app right now, or null when it can't be measured. */
+    fun cacheOf(pkg: String): Long? = runCatching {
+        val s = stats.queryStatsForPackage(StorageManager.UUID_DEFAULT, pkg, Process.myUserHandle())
+        s.cacheBytes - if (Build.VERSION.SDK_INT >= 31) s.externalCacheBytes else 0L
+    }.getOrNull()
     fun total(): Long = runCatching { stats.getTotalBytes(StorageManager.UUID_DEFAULT) }.getOrDefault(root.totalSpace)
     fun free(): Long = runCatching { stats.getFreeBytes(StorageManager.UUID_DEFAULT) }.getOrDefault(root.freeSpace)
 
