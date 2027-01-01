@@ -98,6 +98,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -109,7 +110,7 @@ private val Red = Color(0xFFB3263F)
 private val Light = lightColorScheme(
     primary = Color(0xFF00705D), onPrimary = Color.White, background = Color.White, surface = Color.White,
     onBackground = Color(0xFF15211D), onSurface = Color(0xFF15211D), surfaceVariant = Color(0xFFEFF5F3),
-    onSurfaceVariant = Color(0xFF54645E), outlineVariant = Color(0xFFDBE4E1),
+    inverseSurface = Color(0xFF15211D), inversePrimary = Color(0xFF7FF0CF), onSurfaceVariant = Color(0xFF54645E), outlineVariant = Color(0xFFDBE4E1),
 )
 private val Dark = darkColorScheme(
     primary = Color(0xFF4FD8B4), onPrimary = Color(0xFF04211A), background = Color(0xFF161B1A), surface = Color(0xFF161B1A),
@@ -125,7 +126,14 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         PurgeJob.schedule(this)
         if (saved == null) model.checkUpdate()
-        setContent { MaterialTheme(if (isSystemInDarkTheme()) Dark else Light) { CleanerApp(model) } }
+        setContent {
+            val dark = isSystemInDarkTheme()
+            // White clock and battery on the green first page.
+            LaunchedEffect(dark, model.page) {
+                WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark && model.page != Page.Home
+            }
+            MaterialTheme(if (dark) Dark else Light) { CleanerApp(model) }
+        }
     }
 
     override fun onResume() { super.onResume(); model.resume() }
