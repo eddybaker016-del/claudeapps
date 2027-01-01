@@ -24,6 +24,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Android gives no app the right to clear another app's private cache. This does what a person would: opens each app's
@@ -74,15 +75,16 @@ class CacheService : AccessibilityService() {
                 ?: null.also { if (tries++ % 4 == 3) all(root).firstOrNull { it.isScrollable }?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) }
         } ?: return false
         if (pressable(row)?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true) return false
-        val button = wait(6000) { root -> all(root).firstOrNull { named(it, cacheNames) && (pressable(it) != null || !it.isEnabled) } } ?: return false
-        delay(300) // the button is gray until Android has measured the cache
-        val press = pressable(button)
-        if (press == null || !press.isEnabled) return true // nothing left to clear
-        if (!press.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return false
-        // Android turns the button gray when it is done.
-        wait(4000) { root -> all(root).firstOrNull { named(it, cacheNames) }?.takeIf { !it.isEnabled || pressable(it)?.isEnabled != true } }
-        return true
+        // The button stays gray until Android has measured the cache, and for good when there is none.
+        val press = wait(6000) { root -> all(root).filter { named(it, cacheNames) && it.isEnabled }.firstNotNullOfOrNull { n -> pressable(n)?.takeIf { it.isEnabled } } }
+        if (press?.performAction(AccessibilityNodeInfo.ACTION_CLICK) != true) return emptied(a) == true
+        // Only what Android measures afterwards counts as cleared.
+        repeat(15) { delay(300); when (emptied(a)) { true -> return true; null -> { delay(1000); return true }; else -> Unit } }
+        return false
     }
+
+    /** True when the cache of [a] is gone or at least halved, null when Android won't say. */
+    private suspend fun emptied(a: CacheInfo): Boolean? = withContext(Dispatchers.IO) { Phone(this@CacheService).cacheOf(a.pkg) }?.let { it < CACHE_MIN || it < a.size / 2 }
 
     private suspend fun <T> wait(ms: Long, look: (AccessibilityNodeInfo) -> T?): T? {
         repeat((ms / 200).toInt()) {
