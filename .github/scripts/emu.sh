@@ -23,17 +23,11 @@ adb shell "dd if=/dev/urandom of=$S/Documents/old-backup.bin bs=1M count=60" 2>/
 adb shell "touch -d 2025-01-01T00:00:00 $S/Download/movie.crdownload $S/DCIM/Camera/blurred.jpg $S/Pictures/Emptied"; adb shell ls -ld $S/Pictures/Emptied
 mkcache $D 40; adb shell am start -W -n org.mozilla.firefox/.App >/dev/null; sleep 12; adb shell am force-stop org.mozilla.firefox; mkcache org.mozilla.firefox 25; cachesize start
 adb shell appops set --uid $P MANAGE_EXTERNAL_STORAGE allow; adb shell appops set $P GET_USAGE_STATS allow
-fresh 18; shot 01-home; down; shot 02-home2; files before
-fresh; tapon 'text="Clean now, '; shot 03-ask; tapon 'text="Clean"'; sleep 2; shot 04-cleaned; files cleaned
-fresh 14; tapon 'text="Copies, look'; shot 05-photos; fresh; tapon 'text="WhatsApp, Tele'; shot 06-chats
-fresh; tapon 'text="Temporary files inside'; shot 07-cache-off
-fresh; tapon 'text="Browsers"'; shot 08-browsers; tapon 'text="Delete history and cookies"'; sleep 9; shot 09-firefox
-adb shell settings put secure enabled_accessibility_services $P/$P.CacheService; adb shell settings put secure accessibility_enabled 1; fresh; pic 10-home-ready
-adb shell am broadcast -n $P/.TestRun >/dev/null; for i in 1 2 3 4 5 6; do sleep 3; pic 11-run$i; done; sleep 20; pic 12-run-end; cachesize after; adb logcat -d -s TESTRUN | tail -2
-fresh; down; tapon 'text="(Size, last|[0-9]+ not opened in 3)'; shot 13-apps; tapon 'text="Most internet"'; shot 14-data; tapon 'text="A to Z"'; tapon 'text="Dashcam"'; tapon 'text="Firefox"'; tapon 'text="Uninstall 2'; shot 15-ask1; tapon 'text="OK"'; sleep 4; shot 16-ask2; tapon 'text="Cancel"'; shot 17-after; adb shell pm list packages | grep -E "dashcam|firefox"
-fresh; down; down; tapon 'text="Same photo'; shot 18-shrink; tapon 'content-desc="big.jpg"'; tapon 'text="Make 1 smaller'; sleep 8; shot 19-shrunk; adb shell ls -l $S/DCIM/Camera; adb pull $S/DCIM/Camera/big.jpg small.jpg; python3 .github/scripts/exif.py
-fresh; down; down; tapon 'text="See what takes'; shot 20-folders; tapon 'text="DCIM"'; shot 21-dcim; back; shot 22-up
-fresh; down; down; shot 23-tools; tapon 'text="Automatic cleaning"'; tapon 'text="Clean junk every'; shot 24-auto
-adb push README.md $S/Download/later.tmp; adb shell touch -d 2025-01-01T00:00:00 $S/Download/later.tmp; adb shell cmd jobscheduler run -f $P 1; sleep 6; files job
-fresh; down; down; tapon 'text="Battery, memory'; shot 25-status
+adb shell pm grant org.mozilla.firefox android.permission.POST_NOTIFICATIONS 2>/dev/null
+adb shell am start -W -n org.mozilla.firefox/.App >/dev/null; sleep 8
+for i in 1 2 3 4 5; do dump; grep -qE 'text="(Continue|Not now|Skip|Start browsing|Save and continue|Save and start browsing)"|content-desc="Close"' u.txt || break; tapon '(text="(Not now|Skip|Start browsing|Save and continue|Save and start browsing)"|content-desc="Close")' || true; grep -qE 'text="(Not now|Skip|Start browsing|Save)' u.txt || tapon 'text="Continue"'; sleep 2; done; shot 01-ffhome
+fresh 12; tapon 'text="Browsers"'; tapon 'text="Delete history and cookies"'; sleep 8; shot 02-ffdelete
+fresh 12; adb shell settings put secure enabled_accessibility_services $P/$P.CacheService; adb shell settings put secure accessibility_enabled 1; sleep 4; pic 03-ready
+adb shell am broadcast -n $P/.TestRun >/dev/null; for i in 1 2 3 4 5 6 7 8; do sleep 2; pic 04-run$i; done; sleep 25; pic 05-run-end; cachesize after; adb logcat -d -s TESTRUN | tail -2
+shot 06-end
 adb logcat -d | grep -E -A14 'FATAL EXCEPTION|ANR in com.example.cleaner' | head -60; true
