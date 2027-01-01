@@ -24,9 +24,6 @@ adb shell "touch -d 2025-01-01T00:00:00 $S/Download/movie.crdownload $S/DCIM/Cam
 mkcache $D 40; adb shell am start -W -n org.mozilla.firefox/.App >/dev/null; sleep 12; adb shell am force-stop org.mozilla.firefox; mkcache org.mozilla.firefox 25; cachesize start
 adb shell appops set --uid $P MANAGE_EXTERNAL_STORAGE allow; adb shell appops set $P GET_USAGE_STATS allow
 adb shell pm grant org.mozilla.firefox android.permission.POST_NOTIFICATIONS 2>/dev/null
-adb shell am start -W -n org.mozilla.firefox/.App >/dev/null; sleep 8
-for i in 1 2 3 4 5 6 7; do for b in Cancel "Not now" Skip "Start browsing" Continue; do dump; if grep -q "text=\"$b\"" u.txt; then tapon "text=\"$b\""; break; fi; done; sleep 1; done; shot 01-ffhome
-fresh 12; tapon 'text="Browsers"'; tapon 'text="Delete history and cookies"'; sleep 8; shot 02-ffdelete
 fresh 12; adb shell settings put secure enabled_accessibility_services $P/$P.CacheService; adb shell settings put secure accessibility_enabled 1; sleep 4; pic 03-ready
 adb shell am broadcast -n $P/.TestRun >/dev/null; for i in 1 2 3 4 5 6 7 8; do sleep 2; pic 04-run$i; done; sleep 25; pic 05-run-end; cachesize after; adb logcat -d -s TESTRUN | tail -2
 shot 06-end
