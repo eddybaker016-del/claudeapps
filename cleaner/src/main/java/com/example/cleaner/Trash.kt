@@ -48,10 +48,11 @@ class Trash(private val root: File) {
 
     fun list(): List<Trashed> = dir.listFiles().orEmpty().filter { it.isDirectory }.mapNotNull { slot ->
         val payload = File(slot, "item").listFiles()?.firstOrNull() ?: return@mapNotNull null
-        val j = runCatching { JSONObject(File(slot, INFO).readText()) }.getOrNull()
-        // Without its note, it can still be restored, to Download.
-        if (j == null) Trashed(slot.name, File(root, "Download/${payload.name}").path, payload.length(), slot.lastModified(), payload)
-        else Trashed(slot.name, j.getString("from"), j.getLong("size"), j.getLong("at"), payload)
+        // Without a complete note, it can still be restored, to Download.
+        runCatching {
+            val j = JSONObject(File(slot, INFO).readText())
+            Trashed(slot.name, j.getString("from"), j.getLong("size"), j.getLong("at"), payload)
+        }.getOrElse { Trashed(slot.name, File(root, "Download/${payload.name}").path, payload.length(), slot.lastModified(), payload) }
     }.sortedByDescending { it.at }
 
     /** Puts it back where it was. If something else has that name now, it goes beside it. Returns the new path. */

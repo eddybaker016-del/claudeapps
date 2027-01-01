@@ -149,6 +149,12 @@ class CleaningTest {
         t.purge(now + 31 * Rules.DAY); assertEquals(0, t.list().size)
     }
 
+    @Test fun incompleteNoteCanStillBeRestored() {
+        file("Download/old.pdf", daysOld = 91); val t = Trash(root); t.put(sorted().single(), now)
+        File(root, "${Rules.TRASH}/${t.list().single().id}/info.json").writeText("{\"size\":5}")
+        assertEquals(File(root, "Download/old.pdf").path, t.restore(t.list().single()))
+    }
+
     @Test fun damagedNoteCanStillBeRestored() {
         file("Download/old.pdf", daysOld = 91); val t = Trash(root); t.put(sorted().single(), now)
         File(root, "${Rules.TRASH}/${t.list().single().id}/info.json").writeText("{")
