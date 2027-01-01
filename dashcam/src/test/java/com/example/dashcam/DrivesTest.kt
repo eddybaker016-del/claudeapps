@@ -38,6 +38,14 @@ class DrivesTest {
         assertEquals(listOf(2, 2), drive.pieces.map { it.clips.size })
     }
 
+    @Test fun onlyAClipOfThisRecordingIsBeingFilmed() {
+        val at = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).parse("2026-12-30_19-00-00")!!.time + 700
+        val old = clip("18-00-00", 180)
+        assertEquals(emptySet<String>(), Drives.filming(listOf(old), setOf("back"), at))
+        val now = clip("19-00-00", 5)
+        assertEquals(setOf(now.file.path), Drives.filming(listOf(old, now), setOf("back"), at))
+    }
+
     @Test fun thePieceBeingFilmedStandsAlone() {
         val now = clip("18-06-00", 5)
         val drives = Drives.group(listOf(clip("18-00-00", 180), clip("18-03-00", 180), now), setOf(now.file.path))
