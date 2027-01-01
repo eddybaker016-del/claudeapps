@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A folded newspaper: headline, picture and lines of text. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+        android:pathData="M34,33h40c1.700,0 3,1.300 3,3v36c0,1.700 -1.300,3 -3,3h-40c-1.700,0 -3,-1.300 -3,-3v-36c0,-1.700 1.300,-3 3,-3z M37,39v7h34v-7z M37,51v17h15v-17z M57,51v3.500h14v-3.500z M57,57.700v3.500h14v-3.500z M57,64.500v3.500h14v-3.500z" />
+</vector>
