@@ -27,6 +27,21 @@ object Blur {
         return best
     }
 
+    /** A 64 bit fingerprint: for 9 by 8 blocks, is each one brighter than the next. 0 when the picture is too plain. */
+    fun print(gray: IntArray, w: Int, h: Int): Long {
+        val b = DoubleArray(72)
+        for (y in 0 until 8) for (x in 0 until 9) {
+            var sum = 0L; var c = 0
+            for (yy in h * y / 8 until h * (y + 1) / 8) for (xx in w * x / 9 until w * (x + 1) / 9) { sum += gray[yy * w + xx]; c++ }
+            b[y * 9 + x] = sum.toDouble() / maxOf(1, c)
+        }
+        val mean = b.average()
+        if (b.sumOf { (it - mean) * (it - mean) } / 72 < 100) return 0
+        var bits = 0L
+        for (y in 0 until 8) for (x in 0 until 8) bits = bits shl 1 or if (b[y * 9 + x] > b[y * 9 + x + 1]) 1L else 0L
+        return bits
+    }
+
     /** -1 (nothing but flat areas) is not called blurry. */
     fun isBlurry(score: Double) = score >= 0 && score < LIMIT
 
