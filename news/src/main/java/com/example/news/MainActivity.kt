@@ -104,7 +104,7 @@ class MainActivity : ComponentActivity() {
         if (saved == null) model.checkUpdate()
         setContent {
             val dark = isSystemInDarkTheme()
-            val darkIcons = !dark && (model.settings.tab == Tab.Economy || model.settings.tab == Tab.Global)
+            val darkIcons = !dark && (model.showing == Tab.Economy || model.showing == Tab.Global)
             LaunchedEffect(darkIcons, dark) {
                 WindowCompat.getInsetsController(window, window.decorView).run {
                     isAppearanceLightStatusBars = darkIcons
@@ -141,8 +141,11 @@ private fun NewsApp(m: NewsModel, dark: Boolean) {
     BackHandler(m.view != View.News) { m.view = View.News }
 
     val tab = if (m.view == View.News) Tab.entries[pager.currentPage] else m.settings.tab
+    SideEffect { m.showing = tab }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         Column(Modifier.fillMaxSize()) {
+            // Keeps the clock and battery readable while the page scrolls under them.
+            Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(look(tab, dark).field))
             Box(Modifier.weight(1f)) {
                 when (m.view) {
                     View.News -> HorizontalPager(pager, key = { it }) { NewsPage(m, Tab.entries[it], dark) }
@@ -181,7 +184,7 @@ private fun NewsApp(m: NewsModel, dark: Boolean) {
 @Composable
 private fun Head(m: NewsModel, title: String, under: String, look: Look, more: @Composable ColumnScope.() -> Unit = {}) {
     CompositionLocalProvider(LocalContentColor provides look.on) {
-        Column(Modifier.fillMaxWidth().background(look.field).statusBarsPadding().padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 14.dp)) {
+        Column(Modifier.fillMaxWidth().background(look.field).padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f).semantics { heading() }, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 for (v in listOf(View.Saved, View.Feeds)) {
@@ -214,7 +217,7 @@ private fun NewsPage(m: NewsModel, tab: Tab, dark: Boolean) {
     val look = look(tab, dark)
     val ctx = LocalContext.current
     val stories = m.stories(tab)
-    val lead = lead(stories)
+    val lead = lead(stories) { it in m.broken }
     var pulled by remember { mutableStateOf(false) }
     val loading = m.isLoading(tab)
     LaunchedEffect(loading) { if (!loading) pulled = false }
@@ -224,7 +227,7 @@ private fun NewsPage(m: NewsModel, tab: Tab, dark: Boolean) {
                 Head(m, tab.label, m.status(tab), look) {
                     if (lead != null) Column(Modifier.padding(top = 12.dp)) {
                         Column(Modifier.fillMaxWidth().clickable { openStory(ctx, m, lead, look.field) }) {
-                            Picture(lead, Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(14.dp)))
+                            Picture(m, lead, Modifier.fillMaxWidth().aspectRatio(16f / 9).clip(RoundedCornerShape(14.dp)))
                             Text(lead.title, Modifier.padding(top = 12.dp), fontFamily = Big, fontWeight = FontWeight.ExtraBold, fontSize = 31.sp, lineHeight = 34.sp)
                         }
                         Meta(m, lead, look.on)
@@ -271,7 +274,7 @@ private fun StoryRow(m: NewsModel, s: Story, look: Look) {
                 s.title, Modifier.weight(1f), color = if (read) c.onSurfaceVariant else c.onBackground, fontFamily = Headline,
                 fontWeight = if (read) FontWeight.Medium else FontWeight.SemiBold, fontSize = 18.sp, lineHeight = 23.sp, maxLines = 6, overflow = TextOverflow.Ellipsis,
             )
-            Picture(s, Modifier.size(104.dp, 78.dp).clip(RoundedCornerShape(10.dp)))
+            Picture(m, s, Modifier.size(104.dp, 78.dp).clip(RoundedCornerShape(10.dp)))
         }
         Meta(m, s, c.onSurfaceVariant)
         HorizontalDivider(color = c.outlineVariant)
@@ -280,13 +283,14 @@ private fun StoryRow(m: NewsModel, s: Story, look: Look) {
 
 /** Shows nothing at all when the feed has no picture or it can't be loaded. */
 @Composable
-private fun Picture(s: Story, modifier: Modifier) {
+private fun Picture(m: NewsModel, s: Story, modifier: Modifier) {
     val image = s.image ?: return
-    var step by remember(image) { mutableIntStateOf(0) }
-    val url = when (step) { 0 -> Pictures.small(image); 1 -> Pictures.full(image); else -> return }
+    if (image in m.broken) return
+    var full by remember(image) { mutableStateOf(false) }
+    val url = if (full) Pictures.full(image) else Pictures.small(image)
     AsyncImage(
         url, null, modifier.background(LocalContentColor.current.copy(alpha = 0.1f)), contentScale = ContentScale.Crop,
-        onError = { step = if (step == 0 && Pictures.full(image) != url) 1 else 2 },
+        onError = { if (!full && Pictures.full(image) != url) full = true else m.broken[image] = true },
     )
 }
 

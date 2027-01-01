@@ -96,6 +96,7 @@ class NewsTest {
         assertEquals(listOf("Future", "Same title!", "Old"), list.map { it.title })
         assertEquals(100L, list[0].time)
         assertEquals("p", lead(list.reversed())!!.image)
+        assertEquals("Future", lead(list) { it == "p" }!!.title)
     }
 
     @Test fun settingsSurviveARestart() {

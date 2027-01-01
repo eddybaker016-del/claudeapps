@@ -28,6 +28,11 @@ class NewsModel(app: Application) : AndroidViewModel(app) {
     var now by mutableStateOf(System.currentTimeMillis()); private set
     var message by mutableStateOf<String?>(null)
 
+    /** The tab on screen, which decides the colour of the clock and battery. */
+    var showing by mutableStateOf(settings.tab)
+    /** Pictures that couldn't be loaded; tried again after the next update. */
+    val broken = mutableStateMapOf<String, Boolean>()
+
     private val loaded = mutableStateMapOf<String, Loaded>()
     private val failed = mutableStateMapOf<String, Boolean>()
     private val loading = mutableStateMapOf<String, Boolean>()
@@ -61,11 +66,14 @@ class NewsModel(app: Application) : AndroidViewModel(app) {
         if (isLoading(tab)) return "Updating…"
         val at = on.mapNotNull { loaded[it.url]?.at }.maxOrNull()
         val bad = on.count(::failed)
-        val time = at?.let { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it)) }
+        val time = at?.let {
+            val d = Date(it)
+            if (now - it < 20 * 3_600_000L) DateFormat.getTimeInstance(DateFormat.SHORT).format(d) else DateFormat.getDateInstance(DateFormat.MEDIUM).format(d)
+        }
         return when {
             on.isEmpty() -> "All sources are off"
             bad == on.size && at == null -> "Couldn’t load. Check your internet, then pull down."
-            bad == on.size -> "Couldn’t update. Stories from ${age(at!!, now).replaceFirstChar(Char::lowercase)}"
+            bad == on.size -> "Couldn’t update. Stories from $time"
             bad > 0 -> "Updated $time. $bad ${if (bad == 1) "source" else "sources"} didn’t answer"
             else -> "Updated $time"
         }
@@ -91,6 +99,7 @@ class NewsModel(app: Application) : AndroidViewModel(app) {
                 val l = Loaded(at, stories.take(60).map { it.copy(time = it.time?.takeIf { t -> t <= at } ?: before[it.link] ?: at) })
                 loaded[f.url] = l
                 failed.remove(f.url)
+                stories.forEach { broken.remove(it.image) }
                 withContext(writer) { store.keep(f.url, l) }
             }.onFailure { failed[f.url] = true }
             loading.remove(f.url)

@@ -4,12 +4,10 @@ shot(){ dump; echo "TXT $1 :: $(grep -oE '(text|content-desc)="[^"]+"' u.txt | s
 tapon(){ dump; L=$(grep -E "$1" u.txt | ${2:-head} -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | tr '][,' '    '); set -- $L; [ -n "$4" ] && adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )) || echo "TAP MISSING"; sleep 1.5; }
 adb root >/dev/null; sleep 3; adb wait-for-device; adb shell settings put global window_animation_scale 0
 adb install news/build/outputs/apk/debug/news-debug.apk
+curl -s https://www.france24.com/en/rss | tr '\n' ' ' | sed 's/<item>/\n<item>/g' | grep -m2 -i 'presidential election has' | cut -c1-1500; echo
 adb shell am start -W -n $P/.MainActivity | grep Time; sleep 9
-tapon 'text="USA"' tail; sleep 8; tapon 'text="Feeds"'; dump; grep 'checkable="true"' u.txt | cut -c1-300 | head -3; tapon 'checkable="true"'; shot 01-nbc-off; adb shell input keyevent BACK; sleep 2; shot 02-usa
-tapon 'text="Feeds"'; adb shell input swipe 500 1700 500 500 200; sleep 1; tapon 'class="android.widget.EditText"'; adb shell input text www.theverge.com; adb shell input keyevent ENTER; sleep 6; adb shell input keyevent BACK; sleep 1; shot 03-added
-adb shell cat /data/data/$P/files/settings.json | cut -c1-600; echo
-adb shell am force-stop $P; adb shell svc wifi disable; adb shell svc data disable; sleep 2; adb shell am start -n $P/.MainActivity >/dev/null; sleep 4; shot 04-restart
-adb shell input swipe 500 700 500 1700 300; sleep 5; shot 05-no-internet; tapon 'text="Global"' tail; sleep 3; shot 06-never-loaded
-adb shell svc wifi enable; adb shell svc data enable; sleep 8; adb shell settings put system font_scale 1.3; sleep 3; adb shell input swipe 500 700 500 1700 300; sleep 9; shot 07-big-text
-adb shell settings put system accelerometer_rotation 0; adb shell settings put system user_rotation 1; sleep 4; shot 08-sideways
+tapon 'text="USA"' tail; sleep 7; tapon 'text="Feeds"'; tapon 'class="android.view.View".*checkable="true"'; shot 01-nbc-off; adb shell input keyevent BACK; sleep 2; shot 02-usa; adb shell cat /data/data/$P/files/settings.json | cut -c1-300; echo
+adb shell input swipe 500 1700 500 500 200; sleep 2; shot 03-scrolled
+tapon 'text="Canada' tail; sleep 7; adb shell input swipe 500 700 500 1700 300; sleep 0.5; shot 04-canada
+tapon 'text="Global"' tail; sleep 8; shot 05-global; adb shell input swipe 500 1700 500 700 200; sleep 2; shot 06-global-down
 adb logcat -d | grep -E -A14 'FATAL EXCEPTION|ANR in com.example.news' | head -60; true

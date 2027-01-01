@@ -229,7 +229,8 @@ fun merge(lists: List<List<Story>>, now: Long): List<Story> {
 }
 
 /** The story shown big on top: the newest one with a picture among the first few. */
-fun lead(stories: List<Story>): Story? = stories.take(6).firstOrNull { it.image != null } ?: stories.firstOrNull()
+fun lead(stories: List<Story>, broken: (String) -> Boolean = { false }): Story? =
+    stories.take(6).firstOrNull { it.image != null && !broken(it.image) } ?: stories.firstOrNull()
 
 fun age(time: Long, now: Long): String {
     val min = (now - time) / 60_000
