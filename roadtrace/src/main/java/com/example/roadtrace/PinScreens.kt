@@ -66,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,11 +99,12 @@ fun PinDialog(pinId: String, here: () -> GeoPoint, onClose: () -> Unit) {
         onClose()
         return
     }
-    var title by remember { mutableStateOf(p.title) }
-    var note by remember { mutableStateOf(p.note) }
+    // Kept when Android rebuilds the screen, for example when the phone is turned while its camera is open.
+    var title by rememberSaveable { mutableStateOf(p.title) }
+    var note by rememberSaveable { mutableStateOf(p.note) }
     var viewer by remember { mutableStateOf<Int?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
-    var pendingPhoto by remember { mutableStateOf<File?>(null) }
+    var pendingPhoto by rememberSaveable { mutableStateOf<String?>(null) }
 
     /** Changes that apply straight away (colour, icon, place, time). */
     fun update(change: (Pin) -> Pin) {
@@ -120,7 +122,7 @@ fun PinDialog(pinId: String, here: () -> GeoPoint, onClose: () -> Unit) {
     }
 
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val f = pendingPhoto
+        val f = pendingPhoto?.let(::File)
         pendingPhoto = null
         if (f != null) {
             if (ok) pin = Pins.attach(ctx, pinId, f) else f.delete()
@@ -165,7 +167,7 @@ fun PinDialog(pinId: String, here: () -> GeoPoint, onClose: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton({
                         val f = Pins.newPhotoFile(ctx, p)
-                        pendingPhoto = f
+                        pendingPhoto = f.path
                         try {
                             camera.launch(FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f))
                         } catch (e: Exception) {

@@ -88,6 +88,12 @@ Check 'crash files gone' (-not (Test-Path "$local\CrashDumps\fp.dmp") -and -not 
 '--- your choice'
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $r = Ask clean old bt history cookies recent; $r | ConvertTo-Json -Depth 4; "took $([int]$sw.Elapsed.TotalSeconds) s"
+# The Firefox of GitHub's machine sometimes updates itself in the background, and is then rightly left alone: clean again once it is done.
+$again = $r
+for ($i = 0; $i -lt 8 -and ($again.skipped | Where-Object name -eq 'Firefox history'); $i++) {
+    'note  Firefox was running: {0}' -f ((Get-CimInstance Win32_Process -Filter "Name='firefox.exe'").CommandLine -join ' | ')
+    Start-Sleep 15; $again = Ask clean history
+}
 if ($r.skipped | Where-Object why -match 'Restart the PC') { 'note  this machine waits for a restart, so Windows.old was rightly left alone' }
 else {
     Check 'Windows.old gone' (-not (Test-Path C:\Windows.old))

@@ -19,7 +19,8 @@ import java.io.File
 object CameraPicker {
     fun findId(cm: CameraManager, facing: Facing): String? {
         val want = if (facing == Facing.BACK) CameraMetadata.LENS_FACING_BACK else CameraMetadata.LENS_FACING_FRONT
-        return cm.cameraIdList.firstOrNull { id ->
+        // Asking for the list can fail while the camera service is restarting.
+        return runCatching { cm.cameraIdList }.getOrDefault(emptyArray()).firstOrNull { id ->
             runCatching { cm.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == want }.getOrDefault(false)
         }
     }
@@ -194,6 +195,7 @@ class CameraRig(
             recorderStarted = false
             recorderSurface = r.surface
             currentFile = file
+            RecorderService.clipsChanged()
             configure(done = null)
         } catch (e: Exception) {
             stopRecorder()

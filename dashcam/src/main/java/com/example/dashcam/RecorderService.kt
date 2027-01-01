@@ -121,10 +121,23 @@ class RecorderService : Service() {
         when (intent?.action) {
             ACTION_START -> begin(intent.getStringExtra(EXTRA_MODE)?.let { m -> runCatching { CameraMode.valueOf(m) }.getOrNull() })
             ACTION_STOP -> finish(null)
+            null -> wasKilled()
             else -> stopSelf()
         }
-        // If Android ever kills the service, don't restart it by itself: it could not get the camera.
-        return START_NOT_STICKY
+        // While filming, Android starts the service again if it ever kills it, so it can say that filming ended.
+        return if (_state.value.recording) START_STICKY else START_NOT_STICKY
+    }
+
+    /**
+     * Android killed the app while it was filming. Filming can't go on from the background (the camera is not
+     * allowed there), but the widget must not keep showing a running timer, and somebody has to be told.
+     */
+    private fun wasKilled() {
+        val why = "Android closed the Dashcam while it was filming. Press the red button to film again."
+        _state.update { it.copy(message = why) }
+        DashcamWidget.updateAll(this)
+        tellStopped(why)
+        stopSelf()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -188,7 +201,7 @@ class RecorderService : Service() {
         }
         var found = wanted.mapNotNull { f -> CameraPicker.findId(cm, f)?.let { f to it } }
         if (found.isEmpty()) {
-            main.post { finish("This phone has no ${wanted.first().tag} camera") }
+            main.post { finish("Couldn't find the ${wanted.first().tag} camera on this phone") }
             return
         }
         if (s.mode == CameraMode.DUAL) {

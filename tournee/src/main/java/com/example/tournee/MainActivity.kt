@@ -228,6 +228,8 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
     var status by remember { mutableStateOf<String?>(null) }
     var showSettings by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
+    // The date [day] was chosen on. The app can stay in memory for days, so a new date chooses again.
+    var chosenOn by remember { mutableStateOf(today()) }
     // The stop shown in the card (stop n°); null = first stop of the day not yet delivered.
     var cur by remember { mutableStateOf<Int?>(null) }
     var tomtomKey by remember { mutableStateOf(Store.tomtomKey(ctx)) }
@@ -261,6 +263,14 @@ fun App(holder: MapHolder, imported: MutableState<Uri?>, opened: Int, visible: B
     // The people at work, opened with the phone icon.
     var contacts by remember { mutableStateOf(parseContacts(Store.contacts(ctx))) }
     var showContacts by remember { mutableStateOf(false) }
+
+    LaunchedEffect(opened) {
+        val now = today()
+        if (now != chosenOn) {
+            chosenOn = now
+            tour?.let { day = startDay(it, done); cur = null }
+        }
+    }
 
     fun use(name: String, text: String, t: Tour) {
         // A corrected tour can have other stop numbers: the green stops follow their client.
