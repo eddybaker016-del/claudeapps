@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path name="updates" path="updates/" />
+    <!-- Only used to open one file you tapped in a viewer. -->
+    <external-path name="phone" path="." />
+</paths>
