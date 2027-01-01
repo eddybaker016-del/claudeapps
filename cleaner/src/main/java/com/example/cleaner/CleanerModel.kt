@@ -198,7 +198,7 @@ class CleanerModel(app: Application) : AndroidViewModel(app) {
             tellGalleries((deleted + moved).map { it.path })
             val text = listOfNotNull(
                 deleted.sumOf { it.size }.let { if (deleted.isNotEmpty()) "${size(it)} freed" else null },
-                if (moved.isNotEmpty()) "${moved.size} copies moved to trash" else null,
+                if (moved.isNotEmpty()) "${moved.size} ${if (moved.size == 1) "copy" else "copies"} moved to trash" else null,
             )
             if (text.isNotEmpty()) message = Message(text.joinToString(", "))
             next()

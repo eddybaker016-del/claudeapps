@@ -803,12 +803,14 @@ fun ChangePasswordDialog(onClose: (String?) -> Unit) {
                     val o = old.toCharArray()
                     val n = p1.toCharArray()
                     val ok = withContext(Dispatchers.Default) {
-                        if (v.checkPassword(o)) { v.changePassword(n); true } else false
+                        runCatching { if (v.checkPassword(o)) { v.changePassword(n); true } else false }
                     }
                     o.fill(' '); n.fill(' ')
                     busy = false
-                    if (ok) onClose("Password changed. Old backups still open with the old password.")
-                    else error = "The current password is wrong."
+                    ok.onSuccess {
+                        if (it) onClose("Password changed. Old backups still open with the old password.")
+                        else error = "The current password is wrong."
+                    }.onFailure { error = "The password was not changed: ${it.message ?: "unknown error"}" }
                 }
             }) { Text(if (busy) "Saving…" else "Change") }
         },

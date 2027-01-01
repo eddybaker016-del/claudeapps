@@ -81,6 +81,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -196,7 +197,8 @@ private fun Screen(holder: MapHolder) {
     var showSync by remember { mutableStateOf(false) }
     val bgStep by SyncLog.now.collectAsState()
     var gap by remember { mutableStateOf<UnsureGap?>(null) }
-    var openPin by remember { mutableStateOf<String?>(null) }
+    // Kept when Android rebuilds the screen: turning the phone while its camera is open would lose the photo.
+    var openPin by rememberSaveable { mutableStateOf<String?>(null) }
     var reload by remember { mutableStateOf(0) }
 
     holder.onGapTapped = { gap = it }
@@ -261,11 +263,12 @@ private fun Screen(holder: MapHolder) {
     }
 
     val tick by setupTick.collectAsState()
-    val enabled = remember(tick, reload) { Recorder.enabled(ctx) }
+    val switched by Recorder.switched.collectAsState()
+    val enabled = remember(tick, reload, switched) { Recorder.enabled(ctx) }
     val needsSetup = remember(tick) { !Recorder.locationOn(ctx) || !hasLocation(ctx) || !hasBackground(ctx) || !ignoresBattery(ctx) }
     var showSetup by remember { mutableStateOf(false) }
     var showPause by remember { mutableStateOf(false) }
-    val resumeAt = remember(tick, reload, enabled) { Recorder.resumeAt(ctx) }
+    val resumeAt = remember(tick, reload, switched) { Recorder.resumeAt(ctx) }
     // First open after this update: show what always-on needs.
     LaunchedEffect(Unit) { if (needsSetup && Recorder.enabled(ctx)) showSetup = true }
     fun sync() {
@@ -273,7 +276,10 @@ private fun Screen(holder: MapHolder) {
         syncing = true
         scope.launch {
             status = try {
-                withContext(Dispatchers.IO) { Sync.run(ctx) { s -> scope.launch { status = s } } }
+                withContext(Dispatchers.IO) { Sync.run(ctx) { s -> scope.launch { status = s } } }.also {
+                    // The red button was pressed after this sync had passed its signal step.
+                    if (RedLine.wanted(ctx)) SyncWorker.soon(ctx)
+                }
             } catch (e: Exception) {
                 SyncWorker.soon(ctx) // keep trying in the background
                 e.message ?: "Sync failed"

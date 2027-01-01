@@ -46,6 +46,10 @@ object Recorder {
         _live.value = v
     }
 
+    private val _switched = MutableStateFlow(0)
+    /** Counts up when recording is paused or resumed, also from the notification or by the clock, so an open screen shows it. */
+    val switched: StateFlow<Int> = _switched
+
     /** Recording runs all the time unless Eddy pauses it from the menu. */
     fun enabled(ctx: Context) = prefs(ctx).getBoolean("always_on", true)
     fun setEnabled(ctx: Context, on: Boolean) {
@@ -53,6 +57,7 @@ object Recorder {
         // After a pause the car may have gone anywhere: don't draw a line from the old parking spot.
         if (on) e.remove("park_lat").remove("park_lon")
         e.apply()
+        _switched.value++
         Watchdog.schedule(ctx)
         if (on) {
             androidx.work.WorkManager.getInstance(ctx).cancelUniqueWork("resume")
@@ -74,6 +79,7 @@ object Recorder {
     internal fun markPaused(ctx: Context, hours: Int) {
         prefs(ctx).edit().putBoolean("always_on", false)
             .putLong("resume_at", System.currentTimeMillis() + hours * 3_600_000L).apply()
+        _switched.value++
         val req = androidx.work.OneTimeWorkRequestBuilder<ResumeWorker>()
             .setInitialDelay(hours.toLong(), java.util.concurrent.TimeUnit.HOURS)
             .build()
@@ -468,6 +474,8 @@ class RecordService : Service(), LocationListener {
         }
         writer = null
         id = null
+        // The finished drive is drawn from its file; left here, this line would cover its red line until the next trip.
+        synchronized(Recorder.line) { Recorder.line.clear() }
         Recorder.set(null)
         RecorderLog.add(this, "Trip saved")
         rememberSpot()

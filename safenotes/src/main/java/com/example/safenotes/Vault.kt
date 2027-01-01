@@ -1,13 +1,13 @@
 package com.example.safenotes
 
 import android.content.Context
-import android.util.Base64
 import org.bouncycastle.crypto.generators.Argon2BytesGenerator
 import org.bouncycastle.crypto.params.Argon2Parameters
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.SecureRandom
+import java.util.Base64
 import java.util.UUID
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
@@ -131,8 +131,8 @@ object Crypto {
     }
 }
 
-internal fun b64(b: ByteArray): String = Base64.encodeToString(b, Base64.NO_WRAP)
-internal fun unb64(s: String): ByteArray = Base64.decode(s, Base64.NO_WRAP)
+internal fun b64(b: ByteArray): String = Base64.getEncoder().encodeToString(b)
+internal fun unb64(s: String): ByteArray = Base64.getDecoder().decode(s)
 
 /**
  * The notes on disk, in the app's private storage:
@@ -142,8 +142,9 @@ internal fun unb64(s: String): ByteArray = Base64.decode(s, Base64.NO_WRAP)
  */
 const val NOTE_FILE_AAD = "safenotes-note-file-v1"
 
-class Vault(ctx: Context) {
-    private val dir = File(ctx.filesDir, "vault")
+class Vault(private val dir: File) {
+    constructor(ctx: Context) : this(File(ctx.filesDir, "vault"))
+
     private val notesDir = File(dir, "notes")
     private val headerFile = File(dir, "header.json")
 
@@ -192,6 +193,7 @@ class Vault(ctx: Context) {
         key = vaultKey
     }
 
+    @Synchronized
     fun lock() {
         key?.fill(0)
         key = null
@@ -206,11 +208,16 @@ class Vault(ctx: Context) {
     }
 
     fun changePassword(newPassword: CharArray) {
-        val k = key ?: error("Locked")
+        // Its own copy: stretching the password takes a second, and locking the app in that second wipes [key].
+        // Wrapping the wiped key would make every note unreadable.
+        val k = currentKey()
         val kdf = KdfParams.fresh()
-        val kek = Crypto.deriveKey(newPassword, kdf)
-        val wrapped = Crypto.seal(kek, k, Crypto.WRAP_AAD)
-        kek.fill(0)
+        val wrapped = try {
+            val kek = Crypto.deriveKey(newPassword, kdf)
+            Crypto.seal(kek, k, Crypto.WRAP_AAD).also { kek.fill(0) }
+        } finally {
+            k.fill(0)
+        }
         writeHeader(header().put("kdf", kdf.toJson()).put("wrapped", b64(wrapped)))
     }
 
@@ -224,15 +231,17 @@ class Vault(ctx: Context) {
         writeHeader(h)
     }
 
-    /** The vault key, only so the fingerprint step can wrap it. */
+    /** A copy of the vault key, for the fingerprint step and for work that must survive a lock halfway. */
+    @Synchronized
     fun currentKey(): ByteArray = key?.copyOf() ?: error("Locked")
 
     // ---- notes ----
 
     private fun aad(id: String) = "note:$id"
 
-    fun loadAll(): List<Note> {
-        val k = key ?: error("Locked")
+    fun loadAll(): List<Note> = load(key ?: error("Locked"))
+
+    private fun load(k: ByteArray): List<Note> {
         return notesDir.listFiles { f -> f.name.endsWith(".note") }.orEmpty().mapNotNull { f ->
             val id = f.name.removeSuffix(".note")
             runCatching { decodeNote(id, Crypto.open(k, f.readBytes(), aad(id))) }.getOrNull()
@@ -289,7 +298,7 @@ class Vault(ctx: Context) {
         val now = System.currentTimeMillis()
         // Always a new note (new id), so opening the same file twice never overwrites anything.
         val n = decodeNote(newId(), plain).copy(updated = now)
-        save(n)
+        saveAll(listOf(n))
         return n
     }
 
@@ -335,19 +344,19 @@ class Vault(ctx: Context) {
             notesDir.mkdirs()
             writeHeader(JSONObject().put("v", 1).put("kdf", kdf.toJson()).put("wrapped", b64(wrapped)))
             key = backupKey
-            incoming.forEach { save(it) }
+            saveAll(incoming)
             return incoming.size
         }
         backupKey.fill(0)
-        val mine = loadAll().associateBy { it.id }
-        var n = 0
-        for (note in incoming) {
-            val have = mine[note.id]
-            if (have == null || note.updated > have.updated) {
-                save(note)
-                n++
-            }
+        // One copy of the key from start to end, so locking the app halfway can't make a note unreadable.
+        val k = currentKey()
+        try {
+            val mine = load(k).associateBy { it.id }
+            val newer = incoming.filter { note -> mine[note.id].let { it == null || note.updated > it.updated } }
+            newer.forEach { write(k, it) }
+            return newer.size
+        } finally {
+            k.fill(0)
         }
-        return n
     }
 }

@@ -528,10 +528,7 @@ private fun VideosScreen(rec: RecState, onPlay: (Drive) -> Unit) {
     val clips by produceState(emptyList<Clip>(), rec.clipsVersion, refresh) {
         value = withContext(Dispatchers.IO) { Clips.list(ctx) }
     }
-    // While recording, the newest clip of each camera is still being written.
-    val busy = if (rec.recording) {
-        rec.recordingTags.mapNotNull { tag -> clips.filter { !it.locked && it.name.endsWith("_$tag.mp4") }.maxByOrNull { it.name }?.file?.path }.toSet()
-    } else emptySet()
+    val busy = if (rec.recording) Drives.filming(clips, rec.recordingTags, rec.startedAt) else emptySet()
     val recordings = remember(clips, busy) { Drives.group(clips, busy) }
     // Paths of the videos picked for deleting. Press and hold a recording to start picking.
     var selected by remember { mutableStateOf(emptySet<String>()) }
