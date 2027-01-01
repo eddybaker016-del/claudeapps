@@ -74,7 +74,7 @@ fun ZoomableImage(
             contentScale = ContentScale.Fit,
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
+                .pointerInput(w, h) { // measured again when the phone is turned
                     detectTapGestures(
                         onDoubleTap = { tap ->
                             if (scale > 1.01f) {
