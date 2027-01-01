@@ -21,7 +21,12 @@ static class Program
         using var show = new EventWaitHandle(false, EventResetMode.AutoReset, "Footprint-Show", out var first);
         if (!first) { show.Set(); return 0; } // already open: bring that one to the front
         using var w = new MainWindow(args.SkipWhile(a => a != "--smoke").Skip(1).FirstOrDefault());
-        new Thread(() => { while (true) { show.WaitOne(); w.BeginInvoke(w.Open); } }) { IsBackground = true }.Start();
+        // Only once the window is there: until then it can't be asked anything. A signal sent before waits for it.
+        w.Shown += (_, _) => new Thread(() =>
+        {
+            try { while (true) { show.WaitOne(); w.BeginInvoke(w.Open); } }
+            catch (InvalidOperationException) { } // the window is closing
+        }) { IsBackground = true }.Start();
         Application.Run(w);
         return w.Failed ? 1 : 0;
     }
