@@ -21,8 +21,6 @@ APPS = (  # module folder, APK name, version file
     ("roadtrace", "RoadTrace.apk", "roadtrace-version.json"),
     ("tournee", "Tournee.apk", "tournee-version.json"),
     ("safenotes", "SafeNotes.apk", "safenotes-version.json"),
-    ("cleaner", "Cleaner.apk", "cleaner-version.json"),
-    ("news", "News.apk", "news-version.json"),
 )
 
 

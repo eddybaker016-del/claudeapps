@@ -28,7 +28,7 @@ jobs:
       - name: Build debug APKs
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          gradle :photos:assembleDebug :dashcam:assembleDebug :approw:assembleDebug :roadtrace:assembleDebug :tournee:assembleDebug :safenotes:assembleDebug :cleaner:assembleDebug :news:assembleDebug :dashcam:testDebugUnitTest :approw:testDebugUnitTest :roadtrace:testDebugUnitTest :tournee:testDebugUnitTest :safenotes:testDebugUnitTest :cleaner:testDebugUnitTest :news:testDebugUnitTest --no-daemon --stacktrace
+          gradle :photos:assembleDebug :dashcam:assembleDebug :approw:assembleDebug :roadtrace:assembleDebug :tournee:assembleDebug :safenotes:assembleDebug :dashcam:testDebugUnitTest :approw:testDebugUnitTest :roadtrace:testDebugUnitTest :tournee:testDebugUnitTest :safenotes:testDebugUnitTest --no-daemon --stacktrace
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -40,6 +40,4 @@ jobs:
             roadtrace/build/outputs/apk/debug/*.apk
             tournee/build/outputs/apk/debug/*.apk
             safenotes/build/outputs/apk/debug/*.apk
-            cleaner/build/outputs/apk/debug/*.apk
-            news/build/outputs/apk/debug/*.apk
           retention-days: 7

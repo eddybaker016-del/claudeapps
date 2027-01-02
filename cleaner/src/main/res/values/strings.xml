@@ -1,4 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="cache_service">Lets Cleaner clear the cache of your apps in one go. When you press the button in Cleaner, it opens each app\'s page in Android\'s settings and presses "Clear cache" for you. It only looks at the settings app, only while it is cleaning, and never presses "Clear data".</string>
-</resources>
